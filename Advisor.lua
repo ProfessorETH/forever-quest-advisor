@@ -4,24 +4,26 @@ local ADDON = ...
 local marketItems = {7057, 10019, 10021, 10041, 4329, 10042, 14106, 14111, 14112, 14136, 14140,
     13001, 13002, 13006, 13013, 13019, 13020, 13024, 13027, 13034, 13036, 13039, 13044, 13046,
     13066, 13072, 13074, 13082, 13108}
+local marketItemIDs = {}
+for _, id in ipairs(marketItems) do marketItemIDs[id] = true end
 -- The final reward can be worth pursuing before it appears in the quest log.
 -- Riverglades steps verified against the Forever quest records. The installed
 -- QuestieDB build does not carry these quest IDs.
 local RIVERGLADES = 2548
-local clugfist = {64.5, 14.8, "Клагфист"}
-local jezap = {65.6, 21.4, "Джезап"}
-local gobam = {66.8, 17.2, "Гобам"}
-local tranGul = {59.5, 44.0, "Тран’гул"}
-local sunnyglade = {50.0, 47.0, "Клабтоу"}
+local clugfist = {64.5, 14.8, "Клагфист", 255829}
+local jezap = {65.6, 21.4, "Джезап", 257062}
+local gobam = {66.8, 17.2, "Гобам", 257058}
+local tranGul = {59.5, 44.0, "Тран’гул", 256710}
+local sunnyglade = {50.0, 47.0, "Клабтоу", 260931}
 local cellar = {49.9, 46.0, "Лестница в подвал у большого дерева"}
 local twilightBrute = {49.2, 46.7, "Тело сумеречного огра в кругу рун"}
-local whizzbuzz = {79.5, 52.7, "Пороховой порт"}
+local whizzbuzz = {79.5, 52.7, "Начальник порта Виззбазз", 259961}
 local riverQuests = {
     [94727] = {40, "Докопаться до истины", tranGul, sunnyglade, sunnyglade},
     [95417] = {40, "Лиловые", sunnyglade, twilightBrute, twilightBrute},
     [95601] = {40, "Лиловые", twilightBrute, sunnyglade, {47.9, 49.9, "Огры и ритуалисты в тоннелях"}},
     [95602] = {40, "Sickening Lights", sunnyglade, sunnyglade, {47.9, 49.9, "Ритуальные круги в тоннелях"}},
-    [95427] = {41, "Twilight No More!", sunnyglade, sunnyglade, {47.0, 50.0, "Чогг’Зак в тоннелях"}},
+    [95427] = {41, "Twilight No More!", sunnyglade, sunnyglade, {47.0, 50.0, "Чогг’Зак в тоннелях", 256899}},
     [95418] = {41, "Spread the Word", sunnyglade, tranGul, tranGul},
     [95420] = {41, "Land of Giants", tranGul, clugfist, clugfist},
     [95424] = {41, "Might Makes Right", clugfist, clugfist, {75.5, 27.3, "Сектанты у восточной пещеры"}},
@@ -37,7 +39,7 @@ local riverQuests = {
     [94737] = {41, "A Treat for a Friend", gobam, jezap, jezap},
     [94965] = {44, "Bloodmaster’s Ring — бой 5", jezap, jezap, jezap, true},
     [95063] = {45, "Bloodmaster’s Ring — финал", jezap, clugfist, jezap, true},
-    [95124] = {45, "Адмирал Ламора", whizzbuzz, whizzbuzz, {90.6, 30.3, "Корабль Ламоры"}, true},
+    [95124] = {45, "Адмирал Ламора", whizzbuzz, whizzbuzz, {90.6, 30.3, "Адмирал Ламора", 257861}, true},
     [95165] = {44, "Бывайте, прощелыги!", whizzbuzz, whizzbuzz},
 }
 local cellarInstructions = {
@@ -182,6 +184,7 @@ local function entityPoint(groups, context, objectives)
             local candidate = closest(db.spawns(id), context, best)
             if candidate ~= best then
                 candidate.npc = db.name(id)
+                candidate.npcID = group == 1 and id or nil
                 best = candidate
             end
         end
@@ -330,7 +333,7 @@ local function gearUpgrade(item, level)
             end
         end
         table.sort(deltas, function(a, b) return a.impact > b.impact end)
-        return {id = item, name = name, link = link, icon = icon, gain = value - equipped, level = minimum,
+        return {id = item, name = name, link = link, icon = icon, equip = equip, gain = value - equipped, level = minimum,
             quality = quality, worn = worn, deltas = deltas}
     end
 end
@@ -384,6 +387,7 @@ local function riverPoint(id, record, active, ready, context)
     if not point then return end
     local spot = mapPoint(RIVERGLADES, point[1], point[2], context)
     spot.npc = point[3]
+    spot.npcID = point[4]
     return spot
 end
 
@@ -559,6 +563,8 @@ end
 
 local function auctionRows(level)
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    local snapshot = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.marketSnapshot or {}
+    local now = GetServerTime()
     local rows = {}
     for _, id in ipairs(marketItems) do
         local item = gearUpgrade(id, level)
@@ -566,6 +572,12 @@ local function auctionRows(level)
             local price = api and api.GetAuctionPriceByItemID(ADDON, id)
             if price and price <= 0 then price = nil end
             local age = api and api.GetAuctionAgeByItemID(ADDON, id)
+            local observed = snapshot[id]
+            local observedAge = observed and math.max(0, math.floor((now - observed.at) / 86400))
+            if observed and (not price or not age or observedAge <= age) then
+                price, age = observed.price, observedAge
+                item.ownPrice = true
+            end
             item.price, item.age = price, age
             item.affordable = price and age and age <= 1 and price <= GetMoney() and item.level <= level
             rows[#rows + 1] = item
@@ -610,13 +622,13 @@ local function auctionActivity()
     local db = ForeverQuestAdvisorDB or {}
     local visited = db.lastAuctionVisit and date("%d.%m %H:%M", db.lastAuctionVisit) or "ещё нет записи"
     local updated = db.lastAuctionUpdate and date("%d.%m %H:%M", db.lastAuctionUpdate) or "ещё нет записи"
-    return ("Визит к аукционисту — %s   ·   Обновление цен — %s"):format(visited, updated)
+    return ("Визит к аукционисту — %s   •   Обновление цен — %s"):format(visited, updated)
 end
 
 local function priceCaption(row)
     if not row.price then return "Цена неизвестна" end
     local freshness = row.age == 0 and "сегодня" or (row.age and row.age .. " дн. назад" or "возраст неизвестен")
-    return money(row.price) .. "  ·  " .. freshness
+    return money(row.price) .. "  •  " .. freshness
 end
 
 local function questScore(q)
@@ -833,7 +845,7 @@ render = function()
         end
         return
     elseif mode == 4 then
-        draw(auctionRows(level), "Снимок Auctionator. Нажми предмет у аукциониста для поиска.")
+        draw(auctionRows(level), "Цены из просмотренных лотов. Выбери вещь и запусти поиск у аукциониста.")
         return
     end
     local context = questContext(mode == 3)
@@ -897,6 +909,23 @@ local function control(parent, caption, width, callback)
     return button
 end
 
+local function iconControl(parent, icon, caption, size, callback)
+    local button = control(parent, "", size, callback)
+    button:SetSize(size, size)
+    local texture = button:CreateTexture(nil, "ARTWORK")
+    texture:SetPoint("TOPLEFT", 4, -4)
+    texture:SetPoint("BOTTOMRIGHT", -4, 4)
+    texture:SetTexture("Interface\\Icons\\" .. icon)
+    texture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    button:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(caption)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", GameTooltip_Hide)
+    return button
+end
+
 local function showDefaultJournal()
     if InCombatLockdown() then return end
     panel:Hide()
@@ -909,10 +938,56 @@ end
 
 local function auctionSearch(row)
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
-    if api and AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+    if AuctionFrame and AuctionFrame:IsShown() and BrowseName and AuctionFrameTab1 and AuctionFrameBrowse_Search then
+        AuctionFrameTab1:Click()
+        BrowseName:SetText(row.name)
+        AuctionFrameBrowse_Search()
+        panel:Hide()
+    elseif api and AuctionHouseFrame and AuctionHouseFrame:IsShown() then
         api.MultiSearchExact(ADDON, {row.name})
+        panel:Hide()
+    elseif AuctionHouseFrame and AuctionHouseFrame:IsShown() and C_AuctionHouse
+        and C_AuctionHouse.MakeItemKey and C_AuctionHouse.SendSearchQuery then
+        C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(row.id), {}, true)
     else
         print("Куда дальше: открой аукцион и повтори поиск.")
+    end
+end
+
+local function compareItem(owner, item)
+    if not item or not item.link then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+    GameTooltip:SetHyperlink(item.link)
+    GameTooltip:Show()
+    if GameTooltip_ShowCompareItem then GameTooltip_ShowCompareItem(GameTooltip) end
+end
+
+local function tryCardItem(model)
+    if model:IsVisible() and model.previewLink then model:TryOn(model.previewLink) end
+end
+
+local function showCardPreview(card, row, gearView)
+    local item = gearView and row or nil
+    local npc = (not gearView and row and row.spot and row.spot.npcID) or nil
+    local visible = gearView or npc ~= nil
+    card.preview:SetShown(visible)
+    card.itemButton:SetShown(item ~= nil)
+    card.itemButton.item = item
+    card.itemButton.icon:SetTexture(item and item.icon or nil)
+    for _, text in ipairs(card.previewText) do text:SetWidth(visible and 183 or 297) end
+    if card.preview.isGear == gearView and card.preview.link == (item and item.link)
+        and card.preview.npc == npc then return end
+    card.preview.isGear, card.preview.link, card.preview.npc = gearView, item and item.link, npc
+    card.hero:SetShown(gearView)
+    card.target:SetShown(npc ~= nil)
+    if gearView then
+        card.hero.previewLink = item and item.link
+        card.hero:SetUnit("player")
+        card.hero:Dress()
+        tryCardItem(card.hero)
+    elseif npc then
+        card.target:ClearModel()
+        card.target:SetCreature(npc)
     end
 end
 
@@ -925,6 +1000,11 @@ drawDetails = function(row)
             chosen and 0.19 or 0.13, 1)
     end
     local card = panel.card
+    if mode == CHARACTER and characterView == "spells" then
+        showCardPreview(card, nil, false)
+    else
+        showCardPreview(card, row, mode == CHARACTER or mode == 4)
+    end
     card.characterToggle:SetShown(mode == CHARACTER)
     card.primary:SetShown(row ~= nil)
     card.track:SetShown(row and row.active or false)
@@ -933,7 +1013,9 @@ drawDetails = function(row)
         local role, profile = playerRole()
         local build = profile.talent and ("%s · %d очк."):format(profile.talent, profile.points) or "Ветка пока не определена"
         card.heading:SetText(row and row.name or "Текущий персонаж")
-        card.kicker:SetText(("%s  ·  уровень %d"):format(profile.className, UnitLevel("player")))
+        local slot = row and row.equip and _G[row.equip]
+        card.kicker:SetText(("%s  •  уровень %d%s"):format(profile.className, UnitLevel("player"),
+            slot and ("  •  " .. slot) or ""))
         card.kicker:SetTextColor(0.63, 0.93, 0.76)
         local roleLabel = roleNames[role] or role
         card.summary:SetText(build .. "\nОценка для роли: " .. roleLabel)
@@ -948,7 +1030,7 @@ drawDetails = function(row)
             card.note:SetText("Ранги читаются из твоей книги заклинаний.")
             card.primary.label:SetText("Подсказка заклинания")
         elseif row then
-            card.reward:SetText(priceCaption(row) .. ("  ·  +%.1f к оценке"):format(row.gain))
+            card.reward:SetText(priceCaption(row) .. ("  •  +%.1f к оценке"):format(row.gain))
             local details = #row.worn > 0 and {"Вместо " .. table.concat(row.worn, " + ")} or {"Свободный слот"}
             for index, delta in ipairs(row.deltas) do
                 if index > 5 then break end
@@ -963,7 +1045,7 @@ drawDetails = function(row)
         else
             card.reward:SetText("")
             card.objectives:SetText("В подборке нет доступной по уровню вещи с положительной оценкой для этой роли.")
-            card.note:SetText("Цены появятся после обновления данных Auctionator.")
+            card.note:SetText("Цены появятся после просмотра лотов у аукциониста.")
         end
         return
     end
@@ -977,7 +1059,7 @@ drawDetails = function(row)
         return
     end
     if mode == 4 then
-        card.kicker:SetText("Снимок Auctionator")
+        card.kicker:SetText(row.ownPrice and "Последний просмотр лотов" or (row.price and "Снимок Auctionator" or "Цена ещё неизвестна"))
         card.kicker:SetTextColor(0.95, 0.76, 0.43)
         card.heading:SetText(row.name)
         card.summary:SetText(("Требуется уровень %d\nПрибавка по оценке статов +%.1f"):format(row.level, row.gain))
@@ -1045,7 +1127,7 @@ end
 
 local function createPanel()
     panel = CreateFrame("Frame", "ForeverQuestAdvisorFrame", UIParent)
-    panel:SetSize(826, 554)
+    panel:SetSize(712, 478)
     panel:SetPoint("CENTER", 0, 27)
     panel:SetFrameStrata("DIALOG")
     panel:SetClampedToScreen(true)
@@ -1060,7 +1142,7 @@ local function createPanel()
     local header = CreateFrame("Frame", nil, panel)
     header:SetPoint("TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", -1, -1)
-    header:SetHeight(49)
+    header:SetHeight(41)
     surface(header, {0.055, 0.085, 0.108, 1})
     header:EnableMouse(true)
     header:RegisterForDrag("LeftButton")
@@ -1070,38 +1152,38 @@ local function createPanel()
     title:SetPoint("LEFT", 19, 0)
     title:SetText("Куда дальше")
     title:SetTextColor(0.86, 0.95, 0.92)
-    local close = control(header, "×", 34, function() panel:Hide() end)
-    close:SetPoint("RIGHT", -14, 0)
+    local close = control(header, "×", 27, function() panel:Hide() end)
+    close:SetPoint("RIGHT", -12, 0)
+    local refresh = iconControl(header, "Spell_Nature_TimeStop", "Обновить список", 27, render)
+    refresh:SetPoint("RIGHT", close, "LEFT", -5, 0)
     tinsert(UISpecialFrames, panel:GetName())
 
     panel.tabs = {}
     for i, name in ipairs(modes) do
-        local tab = control(panel, name, 100, function() setMode(i) end)
-        tab:SetPoint("TOPLEFT", 18 + (i - 1) * 106, -58)
+        local tab = control(panel, name, 110, function() setMode(i) end)
+        tab:SetPoint("TOPLEFT", 14 + (i - 1) * 114, -49)
         panel.tabs[i] = tab
     end
-    local refresh = control(panel, "Обновить", 101, render)
-    refresh:SetPoint("TOPRIGHT", -18, -58)
-    panel.status = label(panel, "GameFontHighlightSmall", 780)
-    panel.status:SetPoint("TOPLEFT", 19, -99)
+    panel.status = label(panel, "GameFontHighlightSmall", 684)
+    panel.status:SetPoint("TOPLEFT", 15, -86)
     panel.status:SetTextColor(0.68, 0.77, 0.83)
 
     panel.rows = {}
     for i = 1, ROW_COUNT do
         local button = CreateFrame("Button", nil, panel)
-        button:SetSize(411, 43)
-        button:SetPoint("TOPLEFT", 18, -121 - (i - 1) * 46)
+        button:SetSize(345, 38)
+        button:SetPoint("TOPLEFT", 14, -106 - (i - 1) * 40)
         button.fill = surface(button, {0.075, 0.10, 0.13, 1})
         surface(button, {0.43, 0.8, 0.72, 0.09}, "HIGHLIGHT")
         button.rail = button:CreateTexture(nil, "ARTWORK")
         button.rail:SetPoint("TOPLEFT", 0, -6)
         button.rail:SetPoint("BOTTOMLEFT", 0, 6)
         button.rail:SetWidth(2)
-        button.title = label(button, "GameFontHighlight", 389)
+        button.title = label(button, "GameFontHighlight", 325)
         button.title:SetPoint("TOPLEFT", 10, -5)
         button.title:SetWordWrap(false)
-        button.detail = label(button, "GameFontHighlightSmall", 389)
-        button.detail:SetPoint("TOPLEFT", 10, -23)
+        button.detail = label(button, "GameFontHighlightSmall", 325)
+        button.detail:SetPoint("TOPLEFT", 10, -21)
         button.detail:SetTextColor(0.70, 0.79, 0.86)
         button.detail:SetWordWrap(false)
         button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -1115,22 +1197,20 @@ local function createPanel()
         button:SetScript("OnEnter", function(self)
             local item = self.data
             if not (item and item.link and (mode == 4 or mode == CHARACTER)) then return end
-            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetHyperlink(item.link)
-            GameTooltip:Show()
+            compareItem(self, item)
         end)
         button:SetScript("OnLeave", GameTooltip_Hide)
         panel.rows[i] = button
     end
 
     panel.previous = control(panel, "‹", 29, function() turnPage(-1) end)
-    panel.previous:SetPoint("TOPLEFT", 18, -495)
+    panel.previous:SetPoint("BOTTOMLEFT", 14, 12)
     panel.next = control(panel, "›", 29, function() turnPage(1) end)
     panel.next:SetPoint("LEFT", panel.previous, "RIGHT", 65, 0)
     panel.pageNumber = label(panel, "GameFontHighlightSmall")
     panel.pageNumber:SetPoint("CENTER", panel.previous, "CENTER", 47, 0)
-    local original = control(panel, "Обычный журнал", 127, showDefaultJournal)
-    original:SetPoint("BOTTOMRIGHT", -18, 19)
+    local original = iconControl(panel, "INV_Misc_Book_09", "Обычный журнал", 29, showDefaultJournal)
+    original:SetPoint("BOTTOMRIGHT", -14, 12)
     local bind = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
     bind:SetSize(23, 23)
     bind:SetPoint("RIGHT", original, "LEFT", -153, 0)
@@ -1152,27 +1232,55 @@ local function createPanel()
 
     local card = CreateFrame("Frame", nil, panel)
     panel.card = card
-    card:SetPoint("TOPLEFT", 444, -121)
-    card:SetPoint("BOTTOMRIGHT", -18, 69)
+    card:SetPoint("TOPLEFT", 369, -106)
+    card:SetPoint("BOTTOMRIGHT", -14, 54)
     surface(card, {0.06, 0.09, 0.116, 1})
-    card.kicker = label(card, "GameFontHighlightSmall", 325)
+    card.kicker = label(card, "GameFontHighlightSmall", 297)
     card.kicker:SetPoint("TOPLEFT", 16, -14)
-    card.heading = label(card, "GameFontNormalLarge", 326)
+    card.heading = label(card, "GameFontNormalLarge", 297)
     card.heading:SetPoint("TOPLEFT", 16, -33)
     card.heading:SetTextColor(0.9, 0.96, 0.94)
-    card.summary = label(card, "GameFontHighlight", 326)
+    card.summary = label(card, "GameFontHighlight", 297)
     card.summary:SetPoint("TOPLEFT", card.heading, "BOTTOMLEFT", 0, -10)
     card.summary:SetTextColor(0.71, 0.81, 0.87)
-    card.reward = label(card, "GameFontHighlight", 326)
+    card.reward = label(card, "GameFontHighlight", 297)
     card.reward:SetPoint("TOPLEFT", card.summary, "BOTTOMLEFT", 0, -10)
     card.reward:SetTextColor(0.63, 0.93, 0.76)
-    card.objectives = label(card, "GameFontHighlightSmall", 326)
+    card.objectives = label(card, "GameFontHighlightSmall", 297)
     card.objectives:SetPoint("TOPLEFT", card.reward, "BOTTOMLEFT", 0, -12)
     card.objectives:SetMaxLines(8)
     card.objectives:SetSpacing(3)
-    card.note = label(card, "GameFontHighlightSmall", 326)
+    card.note = label(card, "GameFontHighlightSmall", 297)
     card.note:SetPoint("BOTTOMLEFT", 16, 55)
     card.note:SetTextColor(0.87, 0.75, 0.51)
+    card.previewText = {card.heading, card.summary, card.reward, card.objectives}
+    card.preview = CreateFrame("Frame", nil, card)
+    card.preview:SetPoint("TOPRIGHT", -10, -12)
+    card.preview:SetSize(107, 226)
+    surface(card.preview, {0.037, 0.062, 0.079, 1})
+    card.hero = CreateFrame("DressUpModel", nil, card.preview)
+    card.hero:SetPoint("TOPLEFT", 2, -2)
+    card.hero:SetPoint("BOTTOMRIGHT", -2, 2)
+    card.hero:SetKeepModelOnHide(true)
+    card.hero:SetScript("OnModelLoaded", function(self)
+        C_Timer.After(0, function() tryCardItem(self) end)
+    end)
+    card.hero:SetScript("OnShow", function(self)
+        C_Timer.After(0, function() tryCardItem(self) end)
+    end)
+    card.target = CreateFrame("PlayerModel", nil, card.preview)
+    card.target:SetPoint("TOPLEFT", 2, -2)
+    card.target:SetPoint("BOTTOMRIGHT", -2, 2)
+    card.target:SetPortraitZoom(0.35)
+    card.itemButton = CreateFrame("Button", nil, card.preview)
+    card.itemButton:SetFrameLevel(card.hero:GetFrameLevel() + 2)
+    card.itemButton:SetPoint("BOTTOM", 0, 7)
+    card.itemButton:SetSize(29, 29)
+    card.itemButton.icon = card.itemButton:CreateTexture(nil, "ARTWORK")
+    card.itemButton.icon:SetAllPoints()
+    card.itemButton:SetScript("OnEnter", function(self) compareItem(self, self.item) end)
+    card.itemButton:SetScript("OnLeave", GameTooltip_Hide)
+    card.preview:Hide()
     card.primary = control(card, "Поставить метку", 148, function()
         if not panel.selected or InCombatLockdown() then return end
         if mode == CHARACTER and characterView == "spells" then
@@ -1187,7 +1295,7 @@ local function createPanel()
     end)
     card.primary.fill:SetColorTexture(0.12, 0.29, 0.24, 1)
     card.primary:SetPoint("BOTTOMLEFT", 16, 16)
-    card.track = control(card, "Отслеживать", 142, function()
+    card.track = control(card, "Отслеживать", 132, function()
         local row = panel.selected
         if not row or not row.active or InCombatLockdown() then return end
         if C_QuestLog.GetQuestWatchType(row.id) then C_QuestLog.RemoveQuestWatch(row.id)
@@ -1195,7 +1303,7 @@ local function createPanel()
         drawDetails(row)
     end)
     card.track:SetPoint("BOTTOMRIGHT", -16, 16)
-    card.characterToggle = control(card, "Заклинания", 142, function()
+    card.characterToggle = control(card, "Заклинания", 132, function()
         characterView = characterView == "gear" and "spells" or "gear"
         setMode(CHARACTER)
     end)
@@ -1809,11 +1917,9 @@ local function createCompact()
     compact.next:SetPoint("BOTTOMLEFT", 115, 7)
     compact.range = label(compact.body, "GameFontHighlightSmall")
     compact.range:SetPoint("CENTER", compact.previous, "CENTER", 53, 0)
-    local overview = control(compact.body, "Обзор", 81, function() expandReview() end)
-    overview:SetSize(81, 24)
+    local overview = iconControl(compact.body, "INV_Misc_Map_01", "Обзор", 24, function() expandReview() end)
     overview:SetPoint("BOTTOMRIGHT", -9, 7)
-    local character = control(compact.body, "Персонаж", 86, function() expandReview(CHARACTER) end)
-    character:SetSize(86, 24)
+    local character = iconControl(compact.body, "INV_Misc_Book_11", "Персонаж", 24, function() expandReview(CHARACTER) end)
     character:SetPoint("RIGHT", overview, "LEFT", -5, 0)
 
     navigation = CreateFrame("Frame", "ForeverQuestAdvisorNavigation", UIParent)
@@ -1950,6 +2056,44 @@ for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDING
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
     "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED"}) do events:RegisterEvent(event) end
 local refreshQueued, auctionListener
+local auctionOpen
+local function captureAuctionPage(event, itemKey)
+    local prices = {}
+    if event == "AUCTION_ITEM_LIST_UPDATE" then
+        local count = GetNumAuctionItems("list")
+        if count > 100 then return end -- A complete scan belongs to the add-on that requested it.
+        for index = 1, count do
+            local _, _, quantity, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = GetAuctionItemInfo("list", index)
+            if marketItemIDs[id] and buyout and buyout > 0 and quantity and quantity > 0 then
+                local price = math.ceil(buyout / quantity)
+                if not prices[id] or price < prices[id] then prices[id] = price end
+            end
+        end
+    elseif itemKey and marketItemIDs[itemKey.itemID] and (itemKey.itemSuffix or 0) == 0 then
+        for index = 1, C_AuctionHouse.GetNumItemSearchResults(itemKey) do
+            local result = C_AuctionHouse.GetItemSearchResultInfo(itemKey, index)
+            local price = result and result.buyoutAmount
+            if price and price > 0 and (not prices[itemKey.itemID] or price < prices[itemKey.itemID]) then
+                prices[itemKey.itemID] = price
+            end
+        end
+    end
+    if not next(prices) then return end
+    local now = GetServerTime()
+    ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+    local db = ForeverQuestAdvisorDB
+    db.marketSnapshot = db.marketSnapshot or {}
+    for id, price in pairs(prices) do db.marketSnapshot[id] = {price = price, at = now} end
+    db.lastAuctionUpdate = now
+    if mode == CHARACTER or mode == 4 then render() end
+end
+
+events:RegisterEvent("AUCTION_HOUSE_CLOSED")
+if GetNumAuctionItems and GetAuctionItemInfo then events:RegisterEvent("AUCTION_ITEM_LIST_UPDATE") end
+if C_AuctionHouse and C_AuctionHouse.GetNumItemSearchResults and C_AuctionHouse.GetItemSearchResultInfo then
+    events:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
+end
+
 local function trackAuctionUpdates()
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if auctionListener or not (api and api.RegisterForDBUpdate) then return end
@@ -1961,8 +2105,14 @@ local function trackAuctionUpdates()
     auctionListener = true
 end
 events:SetScript("OnEvent", function(_, event, item)
+    if event == "AUCTION_ITEM_LIST_UPDATE" or event == "ITEM_SEARCH_RESULTS_UPDATED" then
+        if auctionOpen then captureAuctionPage(event, item) end
+        return
+    end
+    if event == "AUCTION_HOUSE_CLOSED" then auctionOpen = false; return end
     if event == "PLAYER_LOGIN" or event == "AUCTION_HOUSE_SHOW" then trackAuctionUpdates() end
     if event == "AUCTION_HOUSE_SHOW" then
+        auctionOpen = true
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.lastAuctionVisit = GetServerTime()
     end
@@ -1991,6 +2141,7 @@ events:SetScript("OnEvent", function(_, event, item)
     if event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_EQUIPMENT_CHANGED" then
         offset = 0
     end
+    if event == "PLAYER_EQUIPMENT_CHANGED" and panel then panel.card.preview.isGear = nil end
     if refreshQueued or not ((panel and panel:IsShown()) or (compact and compact:IsShown())) then return end
     refreshQueued = true
     C_Timer.After(0.35, function()
