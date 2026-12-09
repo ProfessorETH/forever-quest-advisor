@@ -2,6 +2,16 @@
 
 Бета для World of Warcraft Forever. Панель заданий показывает ближайшие цели, награды, координаты и причину приоритета. Наведи курсор на моба, чтобы увидеть, для какого активного задания его нужно убить и сколько целей уже засчитано.
 
+**English:** A quest tracker and character companion for WoW Forever 1.60.1. Prioritizes quests, shows rewards, guides you with an arrow, and compares gear against what you're wearing. The in-game interface is currently in Russian.
+
+## Как выглядит
+
+| Обзор заданий | Стрелка маршрута |
+|---|---|
+| ![Обзор журнала, цели и награда за задание](.previews/quest-journal.png) | ![Направление к цели и расстояние](.previews/route-arrow.png) |
+
+Скриншоты из ранней беты.
+
 ## Установка
 
 **С автообновлением через WowUp.** Выбери клиент WoW Forever. Открой **Get Addons → Install from URL** и вставь URL GitHub-репозитория проекта. Для бета-версии выбери канал **Beta**. Затем в **My Addons** нажми ПКМ по аддону и включи **Auto Update**.
@@ -26,6 +36,13 @@
 
 Если появляется ошибка Lua, приложи её текст и укажи, что было открыто или нажато непосредственно перед ошибкой. Для проблем с меткой полезны название и этап задания.
 
+## Обратная связь и идеи
+
+- **В игре** — напиши в личку **Очкобус-Парк**. Отзывы, идеи и просто «спасибо» приветствуются.
+- **На GitHub** — открой [Issue](https://github.com/ProfessorETH/forever-quest-advisor/issues/new) для ошибки или предложения. Исправления и дополнения можно обсудить там же или прислать через Pull Request.
+
 ## Выпуск обновлений
 
 Измени `## Version` в TOC и обнови `release/CHANGELOG.md`. Отправь в GitHub тег `v<версия>` на коммите с этими изменениями. GitHub Actions проверит версию, соберёт архив с суффиксом `-forever.zip` и опубликует его с контрольной суммой. Теги с суффиксом вроде `-beta.1` создают предварительный релиз. Локальная сборка запускается через `./release/Build-Release.ps1`.
+
+Для публикации того же архива в CurseForge настрой переменную GitHub Actions `CURSEFORGE_PROJECT_ID` и секрет `CF_API_TOKEN`. После публикации GitHub-релиза сборка проверит архив и отправит его в CurseForge на проверку. Порядок и правила загрузки описаны в [документации CurseForge](https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api).
