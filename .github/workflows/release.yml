@@ -1,0 +1,38 @@
+name: Publish Forever release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify ZIP
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = ./release/Build-Release.ps1
+          $expected = "ForeverQuestAdvisor-$($env:GITHUB_REF_NAME.Substring(1))-forever.zip"
+          if ((Split-Path -Leaf $archive) -ne $expected) {
+            throw 'The tag version must match ## Version in the TOC.'
+          }
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+      - name: Publish ZIP and checksum
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADDON_ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          $releaseOptions = @()
+          if ($env:GITHUB_REF_NAME.Contains('-')) { $releaseOptions += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME $env:ADDON_ARCHIVE "$env:ADDON_ARCHIVE.sha256" --verify-tag --title $env:GITHUB_REF_NAME --notes-file release/CHANGELOG.md @releaseOptions
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

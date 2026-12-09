@@ -1,0 +1,2001 @@
+local ADDON = ...
+
+-- Fixed-stat BoE items. Generic auction prices cannot identify random suffixes.
+local marketItems = {7057, 10019, 10021, 10041, 4329, 10042, 14106, 14111, 14112, 14136, 14140,
+    13001, 13002, 13006, 13013, 13019, 13020, 13024, 13027, 13034, 13036, 13039, 13044, 13046,
+    13066, 13072, 13074, 13082, 13108}
+-- The final reward can be worth pursuing before it appears in the quest log.
+-- Riverglades steps verified against the Forever quest records. The installed
+-- QuestieDB build does not carry these quest IDs.
+local RIVERGLADES = 2548
+local clugfist = {64.5, 14.8, "Клагфист"}
+local jezap = {65.6, 21.4, "Джезап"}
+local gobam = {66.8, 17.2, "Гобам"}
+local tranGul = {59.5, 44.0, "Тран’гул"}
+local sunnyglade = {50.0, 47.0, "Клабтоу"}
+local cellar = {49.9, 46.0, "Лестница в подвал у большого дерева"}
+local twilightBrute = {49.2, 46.7, "Тело сумеречного огра в кругу рун"}
+local whizzbuzz = {79.5, 52.7, "Пороховой порт"}
+local riverQuests = {
+    [94727] = {40, "Докопаться до истины", tranGul, sunnyglade, sunnyglade},
+    [95417] = {40, "Лиловые", sunnyglade, twilightBrute, twilightBrute},
+    [95601] = {40, "Лиловые", twilightBrute, sunnyglade, {47.9, 49.9, "Огры и ритуалисты в тоннелях"}},
+    [95602] = {40, "Sickening Lights", sunnyglade, sunnyglade, {47.9, 49.9, "Ритуальные круги в тоннелях"}},
+    [95427] = {41, "Twilight No More!", sunnyglade, sunnyglade, {47.0, 50.0, "Чогг’Зак в тоннелях"}},
+    [95418] = {41, "Spread the Word", sunnyglade, tranGul, tranGul},
+    [95420] = {41, "Land of Giants", tranGul, clugfist, clugfist},
+    [95424] = {41, "Might Makes Right", clugfist, clugfist, {75.5, 27.3, "Сектанты у восточной пещеры"}},
+    [95425] = {42, "Unworthy Champion", clugfist, clugfist, {76.0, 26.0, "Вход в пещеру Кланка"}},
+    [94668] = {41, "Bloodmaster’s Ring — к Джезапу", clugfist, jezap, jezap},
+    [94669] = {41, "Pay to Play", jezap, jezap, jezap},
+    [94670] = {41, "Bloodmaster’s Ring — бой 1", jezap, jezap, jezap, true},
+    [94739] = {42, "Bloodmaster’s Ring — бой 2", jezap, jezap, jezap, true},
+    [94962] = {42, "Bloodmaster’s Ring — бой 3", jezap, jezap, jezap, true},
+    [94964] = {43, "Bloodmaster’s Ring — бой 4", jezap, jezap, jezap, true},
+    [94733] = {41, "Our Ogre Friend", jezap, gobam, gobam},
+    [94734] = {41, "A Boar’s Delight", gobam, gobam},
+    [94737] = {41, "A Treat for a Friend", gobam, jezap, jezap},
+    [94965] = {44, "Bloodmaster’s Ring — бой 5", jezap, jezap, jezap, true},
+    [95063] = {45, "Bloodmaster’s Ring — финал", jezap, clugfist, jezap, true},
+    [95124] = {45, "Адмирал Ламора", whizzbuzz, whizzbuzz, {90.6, 30.3, "Корабль Ламоры"}, true},
+    [95165] = {44, "Бывайте, прощелыги!", whizzbuzz, whizzbuzz},
+}
+local cellarInstructions = {
+    [94727] = "Спустись по лестнице в разрушенном доме у большого дерева и поговори с Клабтоу.",
+    [95417] = "Спустись в подвал и найди тело огра в кругу рун. Нажми на тело.",
+    [95601] = "Спустись в подвал и иди глубже мимо тела огра. Цели находятся в тоннелях.",
+    [95602] = "Спустись в подвал. Нажимай на светящиеся ритуальные круги в тоннелях.",
+    [95427] = "Спустись в подвал и иди по тоннелям на запад к Чогг’Заку.",
+}
+local ships = {{88.3, 25.8, "Первый корабль"}, {90.6, 29.6, "Второй корабль"}, {90.9, 39.4, "Третий корабль"}}
+local ringSteps = {94727, 95417, 95601, 95427, 95418, 95420, 95424, 95425, 94668, 94669, 94670,
+    94739, 94962, 94964, 94733, 94734, 94737, 94965, 95063}
+local slots = {
+    INVTYPE_HEAD = {1}, INVTYPE_NECK = {2}, INVTYPE_SHOULDER = {3}, INVTYPE_CLOAK = {15},
+    INVTYPE_CHEST = {5}, INVTYPE_ROBE = {5}, INVTYPE_WRIST = {9}, INVTYPE_HAND = {10},
+    INVTYPE_WAIST = {6}, INVTYPE_LEGS = {7}, INVTYPE_FEET = {8}, INVTYPE_FINGER = {11, 12},
+    INVTYPE_TRINKET = {13, 14}, INVTYPE_RANGEDRIGHT = {18}, INVTYPE_2HWEAPON = {16, 17},
+    INVTYPE_WEAPON = {16}, INVTYPE_WEAPONMAINHAND = {16}, INVTYPE_WEAPONOFFHAND = {17},
+    INVTYPE_HOLDABLE = {17}, INVTYPE_SHIELD = {17}, INVTYPE_RANGED = {18}, INVTYPE_THROWN = {18},
+}
+local JOURNAL, CHARACTER = 5, 6
+local modes = {"Маршрут", "Золото", "Шмот", "Аукцион", "Журнал", "Персонаж"}
+local mode, panel, render, nativeQuestPoint, startNavigation = 1
+local page, selectedID, displayed = 1, nil, {}
+local characterView, characterProfile = "gear", nil
+local questie, areaMaps, parentAreas, xpDB, provider
+local scanGeneration = 0
+local classRole = {MAGE = "fire", WARLOCK = "caster", PRIEST = "caster", DRUID = "caster",
+    SHAMAN = "caster", PALADIN = "melee", WARRIOR = "melee", ROGUE = "agility", HUNTER = "ranged"}
+local armorLimit = {WARRIOR = 4, PALADIN = 4, SHAMAN = 3, HUNTER = 3, ROGUE = 2,
+    DRUID = 2, MAGE = 1, PRIEST = 1, WARLOCK = 1}
+local roleWeights = {
+    fire = {power = 1, fire = 0.9, int = 0.42, spirit = 0.24, stamina = 0.12, crit = 0.5, hit = 0.6},
+    caster = {power = 1, int = 0.52, spirit = 0.27, stamina = 0.15, crit = 0.5, hit = 0.6},
+    healer = {power = 0.48, healing = 0.68, int = 0.62, spirit = 0.48, stamina = 0.16, crit = 0.45, regen = 1},
+    melee = {str = 0.95, agi = 0.50, stamina = 0.31, attack = 0.45, crit = 0.65, hit = 0.8, dps = 3},
+    agility = {str = 0.44, agi = 1, stamina = 0.27, attack = 0.48, crit = 0.65, hit = 0.8, dps = 3},
+    ranged = {agi = 1, int = 0.28, stamina = 0.31, attack = 0.39, ranged = 0.5, crit = 0.65, hit = 0.8, rangedDps = 3},
+    tank = {str = 0.57, agi = 0.55, stamina = 1, attack = 0.22, armor = 0.055, defense = 0.9, dps = 1.8},
+}
+local roleNames = {fire = "маг огня", caster = "заклинатель", healer = "лекарь", melee = "ближний бой",
+    agility = "ближний бой · ловкость", ranged = "дальний бой", tank = "танк"}
+local treeRoles = {MAGE = {"caster", "fire", "caster"}, PALADIN = {"healer", "tank", "melee"},
+    DRUID = {"caster", "agility", "healer"}, PRIEST = {"healer", "healer", "caster"},
+    SHAMAN = {"caster", "melee", "healer"}, WARRIOR = {"melee", "melee", "tank"}}
+
+local function noSecret(value)
+    if not issecretvalue or not issecretvalue(value) then return value end
+end
+
+local function playerRole()
+    if not characterProfile then
+        local className, class = UnitClass("player")
+        local talent, points, tree = nil, 0, nil
+        local spec = C_SpecializationInfo
+        if spec and spec.GetSpecializationInfo then
+            for index = 1, (spec.GetNumSpecializations and spec.GetNumSpecializations() or 3) do
+                local id, name, _, _, _, _, spent = spec.GetSpecializationInfo(index)
+                id = noSecret(id)
+                if not id or id == 0 then break end
+                spent = noSecret(spent)
+                if type(spent) == "number" and spent > points then talent, points, tree = noSecret(name), spent, index end
+            end
+        end
+        local detected = tree and treeRoles[class] and treeRoles[class][tree]
+        characterProfile = {className = className, class = class, talent = talent, points = points,
+            role = detected or classRole[class] or "caster"}
+    end
+    local manual = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.gearRole
+    return manual or characterProfile.role, characterProfile
+end
+local ROW_COUNT = 8
+local reloadingItems = {}
+
+local function money(copper)
+    if copper >= 10000 then return ("%d з %02d с"):format(math.floor(copper / 10000), math.floor(copper / 100) % 100) end
+    if copper >= 100 then return ("%d с"):format(math.floor(copper / 100)) end
+    return ("%d м"):format(copper)
+end
+
+local function rewardCoins(copper)
+    local parts = {}
+    for _, coin in ipairs({
+        {10000, "Gold", "ffd37d"},
+        {100, "Silver", "e4edf7"},
+        {1, "Copper", "e8ab85"},
+    }) do
+        local count = math.floor(copper / coin[1])
+        copper = copper % coin[1]
+        if count > 0 then
+            parts[#parts + 1] = ("|cff%s%d|r|TInterface\\MoneyFrame\\UI-%sIcon:12:12:1:0|t")
+                :format(coin[3], count, coin[2])
+        end
+    end
+    return table.concat(parts, " ")
+end
+
+local function playerLocation()
+    local map = C_Map.GetBestMapForUnit("player")
+    local point = map and C_Map.GetPlayerMapPosition(map, "player")
+    if not point then return map end
+    local continent, world = C_Map.GetWorldPosFromMapPos(map, point)
+    return map, continent, world, point
+end
+
+local function mapPoint(map, x, y, context)
+    local c, world = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(x / 100, y / 100))
+    local yards = map == context.map and 1500 or 24000
+    local measured = c and world and context.continent == c and context.world
+    local north, east
+    if measured then
+        local px, py = context.world:GetXY()
+        local wx, wy = world:GetXY()
+        -- C_Map's world vector is ordered north, west.
+        north, east = wx - px, py - wy
+        yards = math.sqrt(north^2 + east^2)
+    end
+    return {map = map, x = x, y = y, yards = yards, measured = not not measured, north = north, east = east}
+end
+
+local function closest(spawns, context, best)
+    for area, points in pairs(spawns or {}) do
+        local map = areaMaps and (areaMaps[area] or areaMaps[parentAreas[area]])
+        if map and map > 0 then
+            for _, point in ipairs(points) do
+                local x, y = point[1], point[2]
+                if x and y and x > 0 and x <= 100 and y > 0 and y <= 100 then
+                    local candidate = mapPoint(map, x, y, context)
+                    if not best or candidate.yards < best.yards then best = candidate end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function entityPoint(groups, context, objectives)
+    local best
+    for group, db in ipairs({provider.Npc, provider.Object}) do
+        for _, entry in ipairs(groups and groups[group] or {}) do
+            local id = objectives and entry[1] or entry
+            local candidate = closest(db.spawns(id), context, best)
+            if candidate ~= best then
+                candidate.npc = db.name(id)
+                best = candidate
+            end
+        end
+    end
+    return best
+end
+
+local function itemPoint(id, context, best)
+    local bestDrop = entityPoint({provider.Item.npcDrops(id), provider.Item.objectDrops(id)}, context)
+    if bestDrop and (not best or bestDrop.yards < best.yards) then return bestDrop end
+    return best
+end
+
+local function objectivePoint(id, context)
+    local db = provider.Quest
+    local objectives = db.objectives(id)
+    local best = entityPoint(objectives, context, true)
+    for _, item in ipairs(objectives and objectives[3] or {}) do
+        best = itemPoint(item[1], context, best)
+    end
+    local trigger = db.triggerEnd(id)
+    return closest(trigger and trigger[2], context, best)
+end
+
+local function collectProgress(id)
+    local left, total, lines, pending = 0, 0, {}, {}
+    for _, objective in ipairs(C_QuestLog.GetQuestObjectives(id) or {}) do
+        local required = noSecret(objective.numRequired) or 1
+        local finished = noSecret(objective.finished)
+        local fulfilled = noSecret(objective.numFulfilled) or 0
+        total = total + math.max(required, 1)
+        if not finished then left = left + math.max(required - fulfilled, 1) end
+        local text = noSecret(objective.text)
+        if text and text ~= "" then
+            lines[#lines + 1] = text
+            if not finished then pending[#pending + 1] = text end
+        end
+    end
+    return left, total, lines, pending
+end
+
+local function readItem(item)
+    local name, link, quality, _, minimum, _, _, _, equip, icon, _, class, subclass =
+        C_Item.GetItemInfo(item)
+    if not name and type(item) == "number" and not reloadingItems[item] then
+        reloadingItems[item] = true
+        C_Item.RequestLoadItemDataByID(item)
+    end
+    return name, link, quality, minimum, equip, icon, class, subclass
+end
+
+local weaponSkills = {
+    WARRIOR = {[0]=true,[1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[6]=true,[7]=true,[8]=true,[10]=true,[13]=true,[15]=true,[16]=true,[18]=true},
+    PALADIN = {[0]=true,[1]=true,[4]=true,[5]=true,[6]=true,[7]=true,[8]=true},
+    HUNTER = {[0]=true,[1]=true,[2]=true,[3]=true,[6]=true,[7]=true,[8]=true,[10]=true,[13]=true,[15]=true,[16]=true,[18]=true},
+    ROGUE = {[2]=true,[3]=true,[4]=true,[7]=true,[13]=true,[15]=true,[16]=true,[18]=true},
+    PRIEST = {[4]=true,[10]=true,[15]=true,[19]=true},
+    SHAMAN = {[0]=true,[1]=true,[4]=true,[5]=true,[10]=true,[13]=true,[15]=true},
+    MAGE = {[7]=true,[10]=true,[15]=true,[19]=true},
+    WARLOCK = {[7]=true,[10]=true,[15]=true,[19]=true},
+    DRUID = {[4]=true,[5]=true,[10]=true,[13]=true,[15]=true},
+}
+local shieldClasses = {WARRIOR = true, PALADIN = true, SHAMAN = true}
+local rangedWeapon = {INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true}
+local scoreStats = {
+    {"power", "сила заклинаний"}, {"fire", "урон огнём"}, {"healing", "сила исцеления"},
+    {"dps", "DPS оружия"}, {"rangedDps", "DPS дальнего оружия"},
+    {"str", "сила"}, {"agi", "ловкость"}, {"int", "интеллект"}, {"spirit", "дух"},
+    {"stamina", "выносливость"}, {"attack", "сила атаки"}, {"ranged", "сила дальней атаки"},
+    {"armor", "броня"}, {"defense", "защита"}, {"regen", "восстановление маны"},
+    {"crit", "рейтинг крита"}, {"hit", "рейтинг меткости"},
+}
+
+local function gearPoint(link, weights, equip)
+    if not link then return 0, {} end
+    local stat = C_Item.GetItemStats(link) or {}
+    local power = math.max(stat.ITEM_MOD_SPELL_POWER_SHORT or 0, stat.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT or 0)
+    local fire = stat.ITEM_MOD_FIRE_DAMAGE_SHORT or 0
+    if not equip and C_Item.GetItemInfoInstant then equip = select(4, C_Item.GetItemInfoInstant(link)) end
+    local damageWeight = (rangedWeapon[equip] and weights.rangedDps or not rangedWeapon[equip] and weights.dps) or 0
+    local tooltip = C_TooltipInfo and (weights.power or weights.fire or damageWeight > 0) and C_TooltipInfo.GetHyperlink(link)
+    local dps = 0
+    for _, line in ipairs(tooltip and tooltip.lines or {}) do
+        local lineText = noSecret(line.leftText) or ""
+        if lineText:find("заклинаний огня", 1, true) or lineText:find("Fire spells", 1, true) then
+            fire = math.max(fire, tonumber(lineText:match("(%d+)")) or 0)
+        elseif lineText:find("магических эффектов", 1, true) or lineText:find("magical spells and effects", 1, true) then
+            power = math.max(power, tonumber(lineText:match("(%d+)")) or 0)
+        elseif damageWeight > 0 and (lineText:find("damage per second", 1, true)
+            or lineText:find("урон в секунду", 1, true) or lineText:find("урона в секунду", 1, true)) then
+            local amount = lineText:match("(%d+[,.]?%d*)")
+            if amount then dps = tonumber((amount:gsub(",", "."))) or 0 end
+        end
+    end
+    local caster = weights.power ~= nil
+    local metrics = {power = power, fire = fire, dps = not rangedWeapon[equip] and dps or nil,
+        rangedDps = rangedWeapon[equip] and dps or nil, healing = stat.ITEM_MOD_SPELL_HEALING_DONE_SHORT,
+        int = stat.ITEM_MOD_INTELLECT_SHORT, spirit = stat.ITEM_MOD_SPIRIT_SHORT, stamina = stat.ITEM_MOD_STAMINA_SHORT,
+        str = stat.ITEM_MOD_STRENGTH_SHORT, agi = stat.ITEM_MOD_AGILITY_SHORT, attack = stat.ITEM_MOD_ATTACK_POWER_SHORT,
+        ranged = stat.ITEM_MOD_RANGED_ATTACK_POWER_SHORT, armor = stat.RESISTANCE0_NAME,
+        defense = stat.ITEM_MOD_DEFENSE_SKILL_RATING_SHORT, regen = stat.ITEM_MOD_MANA_REGENERATION_SHORT,
+        crit = stat.ITEM_MOD_CRIT_RATING_SHORT or stat[caster and "ITEM_MOD_SPELL_CRIT_RATING_SHORT" or "ITEM_MOD_CRIT_MELEE_RATING_SHORT"],
+        hit = stat.ITEM_MOD_HIT_RATING_SHORT or stat[caster and "ITEM_MOD_SPELL_HIT_RATING_SHORT" or "ITEM_MOD_HIT_MELEE_RATING_SHORT"]}
+    local score = 0
+    for key, weight in pairs(weights) do score = score + (metrics[key] or 0) * weight end
+    return score, metrics
+end
+
+local function gearUpgrade(item, level)
+    local name, link, quality, minimum, equip, icon, class, subclass = readItem(item)
+    local classArmor, classWeapon = Enum.ItemClass.Armor, Enum.ItemClass.Weapon
+    if not name or not slots[equip] or not minimum or minimum > level + 4 then return end
+    local role, profile = playerRole()
+    local playerClass, weights = profile.class, roleWeights[role] or roleWeights.caster
+    local maxArmor = armorLimit[playerClass] or 1
+    if level < 40 and maxArmor >= 3 then maxArmor = maxArmor - 1 end
+    if class == classArmor and subclass >= 1 and subclass <= 4 and subclass > maxArmor then return end
+    if equip == "INVTYPE_SHIELD" and not shieldClasses[playerClass] then return end
+    if class == classWeapon and not (weaponSkills[playerClass] and weaponSkills[playerClass][subclass]) then return end
+    if playerClass == "MAGE" and class == classWeapon and subclass ~= 10 and subclass ~= 19 then return end
+    if equip == "INVTYPE_WEAPONOFFHAND" and not (CanDualWield and CanDualWield()) then return end
+    local value, metrics = gearPoint(link, weights, equip)
+    if value <= 0 then return end
+    local equipped = math.huge
+    local oldMetrics, worn
+    for _, slot in ipairs(slots[equip]) do
+        if GetInventoryItemID("player", slot) == item then return end
+        local oldLink = GetInventoryItemLink("player", slot)
+        local old, stat = gearPoint(oldLink, weights)
+        if equip == "INVTYPE_2HWEAPON" then
+            if equipped == math.huge then equipped, oldMetrics, worn = 0, {}, {} end
+            equipped = equipped + old
+            for key, count in pairs(stat) do oldMetrics[key] = (oldMetrics[key] or 0) + count end
+            if oldLink then worn[#worn + 1] = oldLink end
+        elseif old < equipped then
+            equipped, oldMetrics, worn = old, stat, oldLink and {oldLink} or {}
+        end
+    end
+    if value > equipped + 0.3 then
+        local deltas = {}
+        for _, entry in ipairs(scoreStats) do
+            local key, label = unpack(entry)
+            local change = (metrics[key] or 0) - (oldMetrics[key] or 0)
+            if change ~= 0 and weights[key] then
+                deltas[#deltas + 1] = {label = label, change = change, impact = math.abs(change * weights[key])}
+            end
+        end
+        table.sort(deltas, function(a, b) return a.impact > b.impact end)
+        return {id = item, name = name, link = link, icon = icon, gain = value - equipped, level = minimum,
+            quality = quality, worn = worn, deltas = deltas}
+    end
+end
+
+local function questItemReward(id, level)
+    local best
+    for _, source in ipairs({
+        {GetNumQuestLogRewards, GetQuestLogRewardInfo, "reward"},
+        {GetNumQuestLogChoices, GetQuestLogChoiceInfo, "choice"},
+    }) do
+        for index = 1, source[1](id) or 0 do
+            local _, icon, _, quality, _, item = source[2](index, id)
+            if icon and item then
+                local candidate = gearUpgrade(item, level)
+                if candidate and candidate.level <= level and (not best or candidate.gain > best.gain) then
+                    candidate.kind, candidate.index, candidate.questID = source[3], index, id
+                    candidate.quality = quality
+                    best = candidate
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function rewards(id, active, level)
+    local xp = active and noSecret(GetQuestLogRewardXP(id)) or nil
+    local estimate = xpDB and xpDB[id]
+    if xp == nil and estimate and estimate[1] > 0 then
+        xp = math.floor(estimate[2] * math.max(0.1, math.min(1, (estimate[1] - level + 10) / 5)))
+    end
+    local gold = active and noSecret(GetQuestLogRewardMoney(id)) or nil
+    return xp or 0, gold
+end
+
+local function riverPoint(id, record, active, ready, context)
+    if not record then return end
+    local point = ready and record[4] or (not active and record[3]) or record[5]
+    if not point and id == 95165 and active then
+        local closest
+        for i, objective in ipairs(C_QuestLog.GetQuestObjectives(id) or {}) do
+            local ship = ships[i]
+            if ship and noSecret(objective.finished) == false then
+                local candidate = mapPoint(RIVERGLADES, ship[1], ship[2], context)
+                candidate.npc = ship[3]
+                if not closest or candidate.yards < closest.yards then closest = candidate end
+            end
+        end
+        return closest
+    end
+    if not point then return end
+    local spot = mapPoint(RIVERGLADES, point[1], point[2], context)
+    spot.npc = point[3]
+    return spot
+end
+
+local function makeQuest(id, info, context)
+    local db = provider and provider.Quest
+    local river = riverQuests[id]
+    local active = info ~= nil
+    local level = (info and (info.difficultyLevel or info.level)) or (river and river[1])
+        or (db and db.questLevel(id)) or context.level
+    local ready = active and C_QuestLog.ReadyForTurnIn(id) == true
+    local left, total, lines, pending = 0, 0, {}, {}
+    if active then left, total, lines, pending = collectProgress(id) end
+    local spot, handIn
+    if river then
+        spot = riverPoint(id, river, active, ready, context)
+        handIn = riverPoint(id, river, true, true, context)
+    elseif db then
+        handIn = entityPoint(db.finishedBy(id), context)
+        if ready then spot = handIn
+        elseif active then spot = objectivePoint(id, context)
+        else spot = entityPoint(db.startedBy(id), context) end
+    end
+    if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
+    if not active and not spot then return end
+    local title = info and info.title or C_QuestLog.GetTitleForQuestID(id)
+    if not title or title == "" then title = (river and river[2]) or (db and db.GetRaw(id, "name")) end
+    if not title or title == "" then title = "#" .. id end
+    local xp, gold = rewards(id, active, context.level)
+    local tag = C_QuestLog.GetQuestTagInfo(id)
+    local tagID = tag and tag.tagID
+    local group = (info and (info.groupSize or 0) > 1)
+        or (river and river[6])
+        or tagID == 1 or tagID == 81 or tagID == 62
+        or (questie and (questie.IsDungeonQuest(id) or questie.IsGroupQuest(id) or questie.IsRaidQuest(id)))
+    local minutes = 0.35 + (spot and spot.yards / 540 or 10)
+    if not ready then
+        minutes = minutes + math.max(1.5, (active and left or 11) * 0.27)
+        if not active then minutes = minutes + 1 end
+        if spot and handIn and spot.measured and handIn.measured then
+            minutes = minutes + math.sqrt((spot.north - handIn.north)^2 + (spot.east - handIn.east)^2) / 540
+        end
+        if group then minutes = minutes + 9 end
+        if level > context.level + 2 then minutes = minutes + (level - context.level - 2) * 1.6 end
+    end
+    local cellarGuide = (active or id ~= 94727) and cellarInstructions[id]
+    return {
+        id = id, title = title, level = level, active = active, ready = ready, left = left, total = total,
+        lines = lines, pending = pending, spot = spot, xp = xp, gold = gold, group = group, minutes = minutes,
+        cellarGuide = cellarGuide, cellarRoute = cellarGuide and cellar or nil,
+        upgrade = active and context.includeGear and questItemReward(id, context.level) or nil,
+    }
+end
+
+local function completeSet()
+    local done = {}
+    for _, id in ipairs(C_QuestLog.GetAllCompletedQuestIDs() or {}) do done[id] = true end
+    return done
+end
+
+local function loadProviders()
+    if LibQuestieDB and provider ~= LibQuestieDB then
+        provider = LibQuestieDB
+        local support = provider.Support.Get("QuestXP")
+        xpDB = support and support.db
+        local maps = provider.Support.Get("ZoneDB")
+        local private = maps and maps.private
+        local function decode(value)
+            if type(value) == "table" then return value end
+            local chunk = type(value) == "string" and loadstring(value)
+            return chunk and chunk() or {}
+        end
+        if private then
+            areaMaps, parentAreas = {}, {}
+            for key, value in pairs(decode(private.areaIdToUiMapId)) do areaMaps[key] = value end
+            for key, value in pairs(decode(private.areaIdToUiMapIdOverride)) do areaMaps[key] = value end
+            for key, value in pairs(decode(private.subZoneToParentZone)) do parentAreas[key] = value end
+            for key, value in pairs(decode(private.subZoneToParentZoneOverride)) do parentAreas[key] = value end
+        end
+    end
+    questie = nil
+    if QuestieLoader and Questie and Questie.started then
+        questie = QuestieLoader:ImportModule("QuestieDB")
+    end
+end
+
+local function available(id, active, done, context)
+    if done[id] or active[id] then return false end
+    local q = provider.Quest
+    local minimum, maximum = q.requiredLevel(id) or 0, q.requiredMaxLevel(id)
+    if minimum > context.level or (maximum and maximum > 0 and maximum < context.level) then return false end
+    if questie then return questie.IsDoable(id) end
+
+    local races, classes = q.requiredRaces(id) or 0, q.requiredClasses(id) or 0
+    if races > 0 and bit.band(races, context.raceMask) == 0 then return false end
+    if classes > 0 and bit.band(classes, context.classMask) == 0 then return false end
+    if bit.band(q.specialFlags(id) or 0, 2) ~= 0 or q.requiredSkill(id) or q.requiredRanks(id)
+        or q.requiredMinRep(id) or q.requiredMaxRep(id) then return false end
+    local parent, blocked = q.parentQuest(id), q.disabledByQuest(id)
+    local ending, enabling = q.availableUntilCompleted(id), q.availableStartingWith(id)
+    local nextID, breadcrumb = q.nextQuestInChain(id), q.breadcrumbForQuestId(id)
+    if parent and parent ~= 0 and not active[parent] then return false end
+    if active[blocked] or done[ending] or active[nextID] or done[nextID] or active[breadcrumb] or done[breadcrumb] then return false end
+    if enabling and enabling ~= 0 and not active[enabling] and not done[enabling] then return false end
+    for _, step in ipairs(q.preQuestGroup(id) or {}) do
+        if not done[step] then return false end
+    end
+    for _, step in ipairs(q.exclusiveTo(id) or {}) do
+        if active[step] or done[step] then return false end
+    end
+    for _, step in ipairs(q.breadcrumbs(id) or {}) do if active[step] then return false end end
+    local requiresSpell = q.requiredSpell(id) or 0
+    if requiresSpell ~= 0 then
+        local known = C_SpellBook.IsSpellKnown(math.abs(requiresSpell))
+        if (requiresSpell > 0) ~= (not not known) then return false end
+    end
+    local alternatives = q.preQuestSingle(id)
+    if not alternatives or #alternatives == 0 then return true end
+    for _, step in ipairs(alternatives) do
+        if (step > 0 and done[step]) or (step < 0 and active[-step]) then return true end
+    end
+    return false
+end
+
+local function nextRingStage(active, done)
+    if done[95063] then return end
+    local currentStage, completedStage = 0, 0
+    for i, id in ipairs(ringSteps) do
+        if active[id] then currentStage = i end
+        if done[id] then completedStage = i end
+    end
+    local stage = currentStage > completedStage and currentStage or completedStage + 1
+    -- Both Clugfist errands are required even if one of them was turned in first.
+    if stage <= 9 and (done[95424] or done[95425]) then
+        if not done[95424] then stage = 7 elseif not done[95425] then stage = 8 end
+    end
+    return ringSteps[stage], stage
+end
+
+local function addGearRoutes(rows, active, context)
+    if context.level < 36 or UnitFactionGroup("player") ~= "Horde" then return end
+    local done = completeSet()
+    local id, stage = nextRingStage(active, done)
+    if not id then return end
+    local gear = gearUpgrade(275043, context.level)
+    if not gear then return end
+    local row = makeQuest(id, active[id], context)
+    if not row then return end
+    for i = #rows, 1, -1 do if rows[i].id == id then table.remove(rows, i) end end
+    row.upgrade = gear
+    row.minutes = row.minutes + math.max(3, (#ringSteps - stage) * 2)
+    row.note = ("Кольцо за финал цепочки. Этап %d/%d. На бои арены нужна группа."):format(stage, #ringSteps)
+    if not done[94669] then row.note = row.note .. " Вход — 1 з." end
+    rows[#rows + 1] = row
+end
+
+local function activeRows(context)
+    local rows, active = {}, {}
+    local count, total = C_QuestLog.GetNumQuestLogEntries()
+    local section
+    for index = 1, count do
+        local info = C_QuestLog.GetInfo(index)
+        if info and info.isHeader then
+            section = info.title
+        elseif info and info.questID and info.questID > 0 then
+            active[info.questID] = info
+            local row = makeQuest(info.questID, info, context)
+            row.section = section
+            if not context.includeGear or row.upgrade then rows[#rows + 1] = row end
+        end
+    end
+    return rows, active, total
+end
+
+local function auctionRows(level)
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    local rows = {}
+    for _, id in ipairs(marketItems) do
+        local item = gearUpgrade(id, level)
+        if item then
+            local price = api and api.GetAuctionPriceByItemID(ADDON, id)
+            if price and price <= 0 then price = nil end
+            local age = api and api.GetAuctionAgeByItemID(ADDON, id)
+            item.price, item.age = price, age
+            item.affordable = price and age and age <= 1 and price <= GetMoney() and item.level <= level
+            rows[#rows + 1] = item
+        end
+    end
+    table.sort(rows, function(a, b)
+        if (not not a.affordable) ~= (not not b.affordable) then return a.affordable end
+        if a.affordable and a.gain / a.price ~= b.gain / b.price then return a.gain / a.price > b.gain / b.price end
+        if a.gain ~= b.gain then return a.gain > b.gain end
+        return a.id < b.id
+    end)
+    return rows
+end
+
+local function knownSpellRows()
+    local book = C_SpellBook
+    local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+    local spellType = Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+    local rows, names = {}, {}
+    if not (book and bank and spellType and book.GetNumSpellBookSkillLines and book.GetSpellBookItemInfo) then return rows end
+    for line = 1, (book.GetNumSpellBookSkillLines() or 0) do
+        local group = book.GetSpellBookSkillLineInfo(line)
+        if group and not group.offSpecID then
+            for slot = group.itemIndexOffset + 1, group.itemIndexOffset + group.numSpellBookItems do
+                local spell = book.GetSpellBookItemInfo(slot, bank)
+                local kind = book.GetSpellBookItemType and book.GetSpellBookItemType(slot, bank) or (spell and spell.itemType)
+                if spell and kind == spellType and spell.name and spell.spellID
+                    and not names[spell.name]
+                    and not (book.IsSpellBookItemPassive and book.IsSpellBookItemPassive(slot, bank))
+                    and not (book.IsSpellBookItemLowRank and book.IsSpellBookItemLowRank(slot, bank)) then
+                    names[spell.name] = true
+                    rows[#rows + 1] = {id = spell.spellID, name = spell.name, rank = spell.subName, school = group.name}
+                end
+            end
+        end
+    end
+    table.sort(rows, function(a, b) return a.name < b.name end)
+    return rows
+end
+
+local function auctionActivity()
+    local db = ForeverQuestAdvisorDB or {}
+    local visited = db.lastAuctionVisit and date("%d.%m %H:%M", db.lastAuctionVisit) or "ещё нет записи"
+    local updated = db.lastAuctionUpdate and date("%d.%m %H:%M", db.lastAuctionUpdate) or "ещё нет записи"
+    return ("Визит к аукционисту — %s   ·   Обновление цен — %s"):format(visited, updated)
+end
+
+local function priceCaption(row)
+    if not row.price then return "Цена неизвестна" end
+    local freshness = row.age == 0 and "сегодня" or (row.age and row.age .. " дн. назад" or "возраст неизвестен")
+    return money(row.price) .. "  ·  " .. freshness
+end
+
+local function questScore(q)
+    if mode == 2 then return (q.gold or 0) / q.minutes end
+    if mode == 3 then return q.upgrade.gain / q.minutes end
+    return q.xp / q.minutes
+end
+
+local function showPoint(spot)
+    if not spot then return end
+    if C_Map.CanSetUserWaypointOnMap(spot.map) then
+        C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(spot.map, spot.x / 100, spot.y / 100))
+        C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+    else
+        print(("Forever Advisor: %.1f, %.1f"):format(spot.x, spot.y))
+    end
+end
+
+local drawDetails
+
+local function statusFor(row)
+    if row.ready then return "К сдаче", 0.39, 0.87, 0.68 end
+    if row.active then return "В процессе", 0.51, 0.72, 0.92 end
+    return "Доступно", 0.95, 0.76, 0.43
+end
+
+local priorities = {
+    {label = "Сейчас", color = {0.52, 0.94, 0.72}},
+    {label = "Потом", color = {0.98, 0.77, 0.42}},
+    {label = "Пропустить", color = {0.61, 0.67, 0.73}},
+}
+
+local function rankQuest(row, level)
+    local spot = row.spot
+    local distance = spot and spot.measured and spot.yards
+    local gear = row.itemUpgrade or row.chainReward or row.upgrade
+    local rate = distance and math.floor(row.xp / row.minutes) or 0
+    local gold = row.gold or 0
+    local rewardPace = row.xp / row.minutes + gold * 0.12 / row.minutes
+    local gearValue = gear and gear.gain * 55 or 0
+    row.gearRoute = nil
+    row.priorityScore = rewardPace + math.min(row.xp, 9000) / 30 + gearValue
+    row.xpRate = rate > 0 and rate or nil
+    local rank, short, reason
+    if not row.ready and row.group then
+        rank, short, reason = 2, "Нужна группа", "Задание рассчитано на группу. Возьми его на заход с пати."
+    elseif not row.ready and row.level >= level + 4 then
+        rank, short, reason = 2, "Высокий уровень", "Задание на четыре уровня или больше выше твоего. Вернись позже."
+    elseif row.chainReward and distance and distance <= 6500 then
+        row.gearRoute = true
+        rank, short, reason = 1, "Цепочка на кольцо", row.chainNote
+    elseif row.ready and distance and (distance <= 1800 or rewardPace >= 700) then
+        rank, short, reason = 1, "Готово к сдаче", "Все цели закрыты. Награду можно забрать сразу после дороги."
+    elseif gear and distance and (gear.gain >= 5 or distance <= 2600) then
+        rank, short, reason = 1, "Полезная вещь", "Подходящая награда для твоей экипировки: " .. gear.name .. "."
+    elseif gear then
+        rank, short, reason = 2, "Есть апгрейд", "Задание стоит сохранить ради награды: " .. gear.name .. "."
+    elseif row.ready then
+        rank, short, reason = 2, "Сдать по пути", "Задание уже выполнено. Забери награду, когда будешь рядом."
+    elseif distance and (rewardPace >= 550 or (row.xp >= 4500 and row.minutes <= 11)) then
+        if gold > 0 and rate < 550 and row.xp < 4500 then
+            rank, short, reason = 1, "Выгодно по деньгам", "Опыт и денежная награда вместе окупают время на выполнение."
+        else
+            rank, short, reason = 1, "Хороший опыт", "Награда опытом высокая для предполагаемого времени на дорогу и выполнение."
+        end
+    elseif row.xp > 0 and ((distance and rewardPace < 250 and row.xp < 2500)
+        or (row.level <= level - 6 and row.xp <= 1600)) and gold < 5000 then
+        rank, short, reason = 3, "Слабая награда", "Для прокачки слабая награда за время. Можно пропустить, если продолжение тебе не нужно."
+    elseif not distance then
+        rank, short, reason = 2, "Проверить цель", "Расстояние до цели неизвестно, темп пока оценить нельзя."
+    elseif row.xp <= 0 then
+        rank, short, reason = 2, "Опыт неизвестен", "Для этого задания пока нет подтверждённой награды опытом."
+    elseif distance > 3000 then
+        rank, short, reason = 2, "Далеко ехать", "Награда есть, но дорога снижает опыт за минуту. Вернись, когда будешь ближе."
+    elseif (row.left or 0) > 1 then
+        rank, short, reason = 2, ("Осталось %d целей"):format(row.left), "Сначала возьми задания, которые можно быстрее закончить или сдать."
+    else
+        rank, short, reason = 2, "Есть опыт", "Задание принесёт опыт, но зелёные варианты сейчас выгоднее по времени или награде."
+    end
+    row.priority, row.priorityShort, row.priorityReason = rank, short, reason
+end
+
+local function sortPriority(rows)
+    table.sort(rows, function(a, b)
+        if a.priority ~= b.priority then return a.priority < b.priority end
+        if a.gearRoute ~= b.gearRoute then return a.gearRoute == true end
+        if a.priorityScore ~= b.priorityScore then return a.priorityScore > b.priorityScore end
+        if a.minutes ~= b.minutes then return a.minutes < b.minutes end
+        return a.id < b.id
+    end)
+end
+
+local function draw(rows, note)
+    displayed = rows
+    local pages = math.max(1, math.ceil(#rows / ROW_COUNT))
+    page = math.max(1, math.min(page, pages))
+    panel.status:SetText(note)
+    panel.pageNumber:SetText(("%d / %d"):format(page, pages))
+    panel.previous:SetEnabled(page > 1)
+    panel.next:SetEnabled(page < pages)
+    for i, tab in ipairs(panel.tabs) do
+        tab.fill:SetColorTexture(i == mode and 0.12 or 0.085, i == mode and 0.28 or 0.113,
+            i == mode and 0.24 or 0.15, 1)
+        tab.label:SetTextColor(i == mode and 0.58 or 0.77, i == mode and 0.95 or 0.82, i == mode and 0.79 or 0.89)
+    end
+    local selection
+    for i, button in ipairs(panel.rows) do
+        local row = rows[(page - 1) * ROW_COUNT + i]
+        button.data = row
+        button:SetShown(row ~= nil)
+        if row and row.id == selectedID then selection = row end
+        if row and mode == CHARACTER and characterView == "spells" then
+            button.title:SetText(row.name)
+            button.detail:SetText(row.school or row.rank or "")
+            button.rail:SetColorTexture(0.52, 0.79, 0.92, 1)
+        elseif row and (mode == 4 or mode == CHARACTER) then
+            button.title:SetText(row.name)
+            local price = row.price and money(row.price) or "нет цены"
+            local freshness = row.age == 0 and "сегодня" or (row.age and row.age .. " дн.") or "возраст неизвестен"
+            local budget = row.price and row.age and row.age <= 1 and row.price - GetMoney()
+            if budget and budget > 0 then freshness = "не хватает " .. money(budget) end
+            if row.affordable then freshness = "по карману • " .. freshness end
+            button.detail:SetText(("%s  •  ур. %d  •  %s"):format(price, row.level, freshness))
+            button.rail:SetColorTexture(0.9, 0.70, 0.39, 1)
+        elseif row then
+            local status, red, green, blue = statusFor(row)
+            local map = row.spot and C_Map.GetMapInfo(row.spot.map)
+            local where = mode == JOURNAL and row.section or (map and map.name) or "Без метки"
+            local reward = row.upgrade and row.upgrade.name or
+                (row.xp > 0 and ((row.active and "" or "≈") .. row.xp .. " опыта") or "опыт неизвестен")
+            if row.gold and row.gold > 0 then reward = reward .. "  •  " .. money(row.gold) end
+            button.title:SetText(("[%d] %s"):format(row.level, row.title))
+            button.detail:SetText(status .. "  •  " .. where .. "  •  " .. reward)
+            button.rail:SetColorTexture(red, green, blue, 1)
+        end
+    end
+    selection = selection or rows[(page - 1) * ROW_COUNT + 1]
+    drawDetails(selection)
+end
+
+local function sortQuests(rows, note)
+    table.sort(rows, function(a, b)
+        local aa, bb = questScore(a), questScore(b)
+        if aa == bb then return a.minutes < b.minutes end
+        return aa > bb
+    end)
+    draw(rows, note)
+end
+
+local function questContext(includeGear)
+    local map, continent, world = playerLocation()
+    local _, _, classID = UnitClass("player")
+    local _, _, raceID = UnitRace("player")
+    local raceMasks = provider and provider.Enum.raceMaskById
+    return {
+        map = map, continent = continent, world = world, level = UnitLevel("player"), includeGear = includeGear,
+        raceMask = raceMasks and raceMasks[raceID] or 0,
+        classMask = classID and 2 ^ (classID - 1) or 0,
+    }
+end
+
+local function scanNearby(context, active, isCurrent, finished)
+    if not provider or not areaMaps then finished({}); return end
+    local done, ids = completeSet(), provider.Quest.GetAllIds()
+    local index, found, level = 1, {}, context.level
+    local function scan()
+        if not isCurrent() or InCombatLockdown() then return end
+        local last = math.min(index + 149, #ids)
+        for i = index, last do
+            local id = ids[i]
+            local base = xpDB and xpDB[id]
+            if base and base[2] > 0 and base[1] >= level - 5 and base[1] <= level + 3
+                and available(id, active, done, context) then
+                local row = makeQuest(id, nil, context)
+                if row and row.spot.yards <= 5000 then found[#found + 1] = row end
+            end
+        end
+        index = last + 1
+        if index <= #ids then
+            C_Timer.After(0, scan)
+        else
+            if context.level >= 36 and UnitFactionGroup("player") == "Horde" then
+                local nextID, stage = nextRingStage(active, done)
+                if nextID and not active[nextID] and not done[nextID] and (stage > 1 or done[94680]) then
+                    local known = makeQuest(nextID, nil, context)
+                    if known and known.spot.yards <= 5000 then
+                        local listed
+                        for _, row in ipairs(found) do if row.id == nextID then listed = true; break end end
+                        if not listed then found[#found + 1] = known end
+                    end
+                end
+            end
+            finished(found)
+        end
+    end
+    scan()
+end
+
+render = function()
+    if not panel or not panel:IsShown() then return end
+    scanGeneration = scanGeneration + 1
+    if InCombatLockdown() then draw({}, "Обновление после боя"); return end
+    loadProviders()
+    local level = UnitLevel("player")
+    if mode == CHARACTER then
+        if characterView == "spells" then
+            draw(knownSpellRows(), "Изученные активные заклинания. Показан наивысший известный ранг.")
+        else
+            local gear = {}
+            for _, item in ipairs(auctionRows(level)) do
+                if item.level <= level then gear[#gear + 1] = item end
+            end
+            draw(gear, auctionActivity())
+        end
+        return
+    elseif mode == 4 then
+        draw(auctionRows(level), "Снимок Auctionator. Нажми предмет у аукциониста для поиска.")
+        return
+    end
+    local context = questContext(mode == 3)
+    local rows, active, total = activeRows(context)
+    if mode == JOURNAL then
+        table.sort(rows, function(a, b)
+            if a.ready ~= b.ready then return a.ready end
+            if a.section ~= b.section then return (a.section or "") < (b.section or "") end
+            return a.title < b.title
+        end)
+        local readyCount = 0
+        for _, row in ipairs(rows) do if row.ready then readyCount = readyCount + 1 end end
+        draw(rows, ("%d заданий  •  %d к сдаче"):format(total or #rows, readyCount))
+        return
+    end
+    if mode == 3 then
+        addGearRoutes(rows, active, context)
+        sortQuests(rows, #rows > 0 and "Улучшения из журнала и известных цепочек." or "Доступных улучшений пока не найдено.")
+        return
+    end
+    if mode == 2 then
+        local paying = {}
+        for _, row in ipairs(rows) do if (row.gold or 0) > 0 then paying[#paying + 1] = row end end
+        sortQuests(paying, "Золото за сдачу активных квестов с учётом дороги.")
+        return
+    end
+    sortQuests(rows, areaMaps and "Проверяю доступные квесты поблизости…" or "Для точек и новых квестов включи QuestieDB.")
+    if not provider or not areaMaps then return end
+    local generation = scanGeneration
+    scanNearby(context, active, function() return generation == scanGeneration and panel:IsShown() end, function(found)
+        for _, row in ipairs(found) do rows[#rows + 1] = row end
+        sortQuests(rows, "Опыт с учётом дороги и оставшихся целей.")
+    end)
+end
+
+local function surface(parent, color, layer)
+    local fill = parent:CreateTexture(nil, layer or "BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetColorTexture(unpack(color))
+    return fill
+end
+
+local function label(parent, template, width)
+    local text = parent:CreateFontString(nil, "OVERLAY", template)
+    if width then text:SetWidth(width) end
+    text:SetJustifyH("LEFT")
+    return text
+end
+
+local function control(parent, caption, width, callback)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(width, 29)
+    button.fill = surface(button, {0.085, 0.113, 0.15, 1})
+    surface(button, {0.42, 0.75, 0.66, 0.14}, "HIGHLIGHT")
+    button.label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    button.label:SetPoint("CENTER")
+    button.label:SetText(caption)
+    button:SetScript("OnClick", callback)
+    button:SetScript("OnDisable", function(self) self:SetAlpha(0.35) end)
+    button:SetScript("OnEnable", function(self) self:SetAlpha(1) end)
+    return button
+end
+
+local function showDefaultJournal()
+    if InCombatLockdown() then return end
+    panel:Hide()
+    if QuestLogMicroButton then
+        QuestLogMicroButton:Click()
+    elseif ToggleQuestLog then
+        ToggleQuestLog()
+    end
+end
+
+local function auctionSearch(row)
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    if api and AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+        api.MultiSearchExact(ADDON, {row.name})
+    else
+        print("Куда дальше: открой аукцион и повтори поиск.")
+    end
+end
+
+drawDetails = function(row)
+    panel.selected = row
+    selectedID = row and row.id or nil
+    for _, button in ipairs(panel.rows) do
+        local chosen = row and button.data == row
+        button.fill:SetColorTexture(chosen and 0.105 or 0.075, chosen and 0.21 or 0.10,
+            chosen and 0.19 or 0.13, 1)
+    end
+    local card = panel.card
+    card.characterToggle:SetShown(mode == CHARACTER)
+    card.primary:SetShown(row ~= nil)
+    card.track:SetShown(row and row.active or false)
+    card.reward:SetShown(row and (row.upgrade or row.xp or row.price) ~= nil or false)
+    if mode == CHARACTER then
+        local role, profile = playerRole()
+        local build = profile.talent and ("%s · %d очк."):format(profile.talent, profile.points) or "Ветка пока не определена"
+        card.heading:SetText(row and row.name or "Текущий персонаж")
+        card.kicker:SetText(("%s  ·  уровень %d"):format(profile.className, UnitLevel("player")))
+        card.kicker:SetTextColor(0.63, 0.93, 0.76)
+        local roleLabel = roleNames[role] or role
+        card.summary:SetText(build .. "\nОценка для роли: " .. roleLabel)
+        card.characterToggle.label:SetText(characterView == "spells" and "Экипировка" or "Заклинания")
+        card.track:Hide()
+        card.reward:Show()
+        card.primary:SetShown(row ~= nil)
+        card.primary:SetEnabled(row ~= nil)
+        if characterView == "spells" then
+            card.reward:SetText(row and row.rank or "")
+            card.objectives:SetText(row and row.school or "Книга заклинаний пока не вернула список.")
+            card.note:SetText("Ранги читаются из твоей книги заклинаний.")
+            card.primary.label:SetText("Подсказка заклинания")
+        elseif row then
+            card.reward:SetText(priceCaption(row) .. ("  ·  +%.1f к оценке"):format(row.gain))
+            local details = #row.worn > 0 and {"Вместо " .. table.concat(row.worn, " + ")} or {"Свободный слот"}
+            for index, delta in ipairs(row.deltas) do
+                if index > 5 then break end
+                local value = ("%+.1f"):format(delta.change):gsub("%.0$", "")
+                details[#details + 1] = (delta.change > 0 and "|cff9ce7c7" or "|cffffa27b")
+                    .. value .. "|r " .. delta.label
+            end
+            card.objectives:SetText(table.concat(details, "\n"))
+            card.note:SetText(row.price and row.price > GetMoney() and ("До покупки не хватает " .. money(row.price - GetMoney()))
+                or "Оценка по статам роли. Цену лота проверь перед покупкой.")
+            card.primary.label:SetText("Поиск на аукционе")
+        else
+            card.reward:SetText("")
+            card.objectives:SetText("В подборке нет доступной по уровню вещи с положительной оценкой для этой роли.")
+            card.note:SetText("Цены появятся после обновления данных Auctionator.")
+        end
+        return
+    end
+    if not row then
+        card.kicker:SetText("")
+        card.heading:SetText("Выбрать задание")
+        card.summary:SetText("Когда появятся подходящие записи, они будут в списке слева.")
+        card.reward:SetText("")
+        card.objectives:SetText("")
+        card.note:SetText("")
+        return
+    end
+    if mode == 4 then
+        card.kicker:SetText("Снимок Auctionator")
+        card.kicker:SetTextColor(0.95, 0.76, 0.43)
+        card.heading:SetText(row.name)
+        card.summary:SetText(("Требуется уровень %d\nПрибавка по оценке статов +%.1f"):format(row.level, row.gain))
+        card.reward:SetText(row.price and ("Цена " .. money(row.price)) or "Цена пока неизвестна")
+        card.objectives:SetText("В кошельке " .. money(GetMoney()))
+        card.note:SetText("Актуальные лоты увидишь через поиск у аукциониста.")
+        card.primary.label:SetText("Поиск на аукционе")
+        card.primary:SetEnabled(true)
+        return
+    end
+    local status, red, green, blue = statusFor(row)
+    card.kicker:SetText(status .. (row.group and not row.ready and "  •  Группа" or ""))
+    card.kicker:SetTextColor(red, green, blue)
+    card.heading:SetText(row.title)
+    local detail = "Уровень " .. row.level
+    if row.spot then
+        local info = C_Map.GetMapInfo(row.spot.map)
+        detail = detail .. ("\n%s  %.1f, %.1f"):format(info and info.name or "", row.spot.x, row.spot.y)
+        if row.spot.npc then detail = detail .. "\n" .. row.spot.npc end
+    elseif row.section then
+        detail = detail .. "\n" .. row.section
+    end
+    card.summary:SetText(detail)
+    local reward = row.xp > 0 and ((row.active and "" or "≈ ") .. row.xp .. " опыта") or ""
+    if row.gold and row.gold > 0 then reward = reward .. (reward ~= "" and "  •  " or "") .. money(row.gold) end
+    if row.upgrade then reward = row.upgrade.name .. (reward ~= "" and "\n" .. reward or "") end
+    card.reward:SetText(reward)
+    local lines = row.lines
+    local objectives = {}
+    for i = 1, math.min(6, #lines) do objectives[i] = "• " .. lines[i] end
+    if #lines > 6 then objectives[7] = "… ещё " .. (#lines - 6) end
+    if #objectives == 0 then
+        objectives[1] = row.ready and "Задание можно сдавать." or (row.active and "" or "Возьми задание у указанного NPC.")
+    end
+    card.objectives:SetText(table.concat(objectives, "\n"))
+    card.note:SetText(row.note or "")
+    card.primary.label:SetText("Поставить метку")
+    card.primary:SetEnabled(row.spot ~= nil)
+    card.track.label:SetText(row.active and C_QuestLog.GetQuestWatchType(row.id) and "Скрыть из трекера" or "Отслеживать")
+end
+
+local function turnPage(amount)
+    local target = math.min(math.max(1, math.ceil(#displayed / ROW_COUNT)), math.max(1, page + amount))
+    if target ~= page then
+        page, selectedID = target, nil
+        draw(displayed, panel.status:GetText())
+    end
+end
+
+local function setMode(nextMode)
+    mode, page, selectedID = nextMode, 1, nil
+    render()
+end
+
+local journalBinding
+local function applyJournalBinding()
+    if InCombatLockdown() then return end
+    ClearOverrideBindings(journalBinding)
+    if ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey then
+        for _, key in ipairs({GetBindingKey("TOGGLEQUESTLOG")}) do
+            SetOverrideBindingClick(journalBinding, true, key, journalBinding:GetName())
+        end
+    end
+end
+
+local function createPanel()
+    panel = CreateFrame("Frame", "ForeverQuestAdvisorFrame", UIParent)
+    panel:SetSize(826, 554)
+    panel:SetPoint("CENTER", 0, 27)
+    panel:SetFrameStrata("DIALOG")
+    panel:SetClampedToScreen(true)
+    panel:EnableMouse(true)
+    panel:SetMovable(true)
+    local shell = surface(panel, {0.36, 0.47, 0.47, 1})
+    local inset = panel:CreateTexture(nil, "BORDER")
+    inset:SetPoint("TOPLEFT", shell, "TOPLEFT", 1, -1)
+    inset:SetPoint("BOTTOMRIGHT", shell, "BOTTOMRIGHT", -1, 1)
+    inset:SetColorTexture(0.038, 0.055, 0.072, 1)
+
+    local header = CreateFrame("Frame", nil, panel)
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(49)
+    surface(header, {0.055, 0.085, 0.108, 1})
+    header:EnableMouse(true)
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function() panel:StartMoving() end)
+    header:SetScript("OnDragStop", function() panel:StopMovingOrSizing() end)
+    local title = label(header, "GameFontNormalHuge")
+    title:SetPoint("LEFT", 19, 0)
+    title:SetText("Куда дальше")
+    title:SetTextColor(0.86, 0.95, 0.92)
+    local close = control(header, "×", 34, function() panel:Hide() end)
+    close:SetPoint("RIGHT", -14, 0)
+    tinsert(UISpecialFrames, panel:GetName())
+
+    panel.tabs = {}
+    for i, name in ipairs(modes) do
+        local tab = control(panel, name, 100, function() setMode(i) end)
+        tab:SetPoint("TOPLEFT", 18 + (i - 1) * 106, -58)
+        panel.tabs[i] = tab
+    end
+    local refresh = control(panel, "Обновить", 101, render)
+    refresh:SetPoint("TOPRIGHT", -18, -58)
+    panel.status = label(panel, "GameFontHighlightSmall", 780)
+    panel.status:SetPoint("TOPLEFT", 19, -99)
+    panel.status:SetTextColor(0.68, 0.77, 0.83)
+
+    panel.rows = {}
+    for i = 1, ROW_COUNT do
+        local button = CreateFrame("Button", nil, panel)
+        button:SetSize(411, 43)
+        button:SetPoint("TOPLEFT", 18, -121 - (i - 1) * 46)
+        button.fill = surface(button, {0.075, 0.10, 0.13, 1})
+        surface(button, {0.43, 0.8, 0.72, 0.09}, "HIGHLIGHT")
+        button.rail = button:CreateTexture(nil, "ARTWORK")
+        button.rail:SetPoint("TOPLEFT", 0, -6)
+        button.rail:SetPoint("BOTTOMLEFT", 0, 6)
+        button.rail:SetWidth(2)
+        button.title = label(button, "GameFontHighlight", 389)
+        button.title:SetPoint("TOPLEFT", 10, -5)
+        button.title:SetWordWrap(false)
+        button.detail = label(button, "GameFontHighlightSmall", 389)
+        button.detail:SetPoint("TOPLEFT", 10, -23)
+        button.detail:SetTextColor(0.70, 0.79, 0.86)
+        button.detail:SetWordWrap(false)
+        button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        button:EnableMouseWheel(true)
+        button:SetScript("OnMouseWheel", function(_, delta) turnPage(delta < 0 and 1 or -1) end)
+        button:SetScript("OnClick", function(self, mouse)
+            if not self.data then return end
+            drawDetails(self.data)
+            if mouse == "RightButton" and mode ~= 4 and mode ~= CHARACTER then startNavigation(self.data, false) end
+        end)
+        button:SetScript("OnEnter", function(self)
+            local item = self.data
+            if not (item and item.link and (mode == 4 or mode == CHARACTER)) then return end
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetHyperlink(item.link)
+            GameTooltip:Show()
+        end)
+        button:SetScript("OnLeave", GameTooltip_Hide)
+        panel.rows[i] = button
+    end
+
+    panel.previous = control(panel, "‹", 29, function() turnPage(-1) end)
+    panel.previous:SetPoint("TOPLEFT", 18, -495)
+    panel.next = control(panel, "›", 29, function() turnPage(1) end)
+    panel.next:SetPoint("LEFT", panel.previous, "RIGHT", 65, 0)
+    panel.pageNumber = label(panel, "GameFontHighlightSmall")
+    panel.pageNumber:SetPoint("CENTER", panel.previous, "CENTER", 47, 0)
+    local original = control(panel, "Обычный журнал", 127, showDefaultJournal)
+    original:SetPoint("BOTTOMRIGHT", -18, 19)
+    local bind = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    bind:SetSize(23, 23)
+    bind:SetPoint("RIGHT", original, "LEFT", -153, 0)
+    bind:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey)
+    local bindLabel = label(panel, "GameFontHighlightSmall")
+    bindLabel:SetPoint("LEFT", bind, "RIGHT", 2, 0)
+    local key = GetBindingKey("TOGGLEQUESTLOG")
+    bindLabel:SetText(key and ("Журнал на " .. key) or "Назначь клавишу журналу")
+    bind:SetEnabled(key ~= nil)
+    bind:SetScript("OnClick", function(self)
+        if InCombatLockdown() then
+            self:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey)
+            return
+        end
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.journalKey = not not self:GetChecked()
+        applyJournalBinding()
+    end)
+
+    local card = CreateFrame("Frame", nil, panel)
+    panel.card = card
+    card:SetPoint("TOPLEFT", 444, -121)
+    card:SetPoint("BOTTOMRIGHT", -18, 69)
+    surface(card, {0.06, 0.09, 0.116, 1})
+    card.kicker = label(card, "GameFontHighlightSmall", 325)
+    card.kicker:SetPoint("TOPLEFT", 16, -14)
+    card.heading = label(card, "GameFontNormalLarge", 326)
+    card.heading:SetPoint("TOPLEFT", 16, -33)
+    card.heading:SetTextColor(0.9, 0.96, 0.94)
+    card.summary = label(card, "GameFontHighlight", 326)
+    card.summary:SetPoint("TOPLEFT", card.heading, "BOTTOMLEFT", 0, -10)
+    card.summary:SetTextColor(0.71, 0.81, 0.87)
+    card.reward = label(card, "GameFontHighlight", 326)
+    card.reward:SetPoint("TOPLEFT", card.summary, "BOTTOMLEFT", 0, -10)
+    card.reward:SetTextColor(0.63, 0.93, 0.76)
+    card.objectives = label(card, "GameFontHighlightSmall", 326)
+    card.objectives:SetPoint("TOPLEFT", card.reward, "BOTTOMLEFT", 0, -12)
+    card.objectives:SetMaxLines(8)
+    card.objectives:SetSpacing(3)
+    card.note = label(card, "GameFontHighlightSmall", 326)
+    card.note:SetPoint("BOTTOMLEFT", 16, 55)
+    card.note:SetTextColor(0.87, 0.75, 0.51)
+    card.primary = control(card, "Поставить метку", 148, function()
+        if not panel.selected or InCombatLockdown() then return end
+        if mode == CHARACTER and characterView == "spells" then
+            GameTooltip:SetOwner(card.primary, "ANCHOR_TOP")
+            GameTooltip:SetSpellByID(panel.selected.id)
+            GameTooltip:Show()
+        elseif mode == 4 or mode == CHARACTER then
+            auctionSearch(panel.selected)
+        else
+            startNavigation(panel.selected, false)
+        end
+    end)
+    card.primary.fill:SetColorTexture(0.12, 0.29, 0.24, 1)
+    card.primary:SetPoint("BOTTOMLEFT", 16, 16)
+    card.track = control(card, "Отслеживать", 142, function()
+        local row = panel.selected
+        if not row or not row.active or InCombatLockdown() then return end
+        if C_QuestLog.GetQuestWatchType(row.id) then C_QuestLog.RemoveQuestWatch(row.id)
+        else C_QuestLog.AddQuestWatch(row.id) end
+        drawDetails(row)
+    end)
+    card.track:SetPoint("BOTTOMRIGHT", -16, 16)
+    card.characterToggle = control(card, "Заклинания", 142, function()
+        characterView = characterView == "gear" and "spells" or "gear"
+        setMode(CHARACTER)
+    end)
+    card.characterToggle:SetPoint("BOTTOMRIGHT", -16, 16)
+    card.characterToggle:Hide()
+end
+
+local MINI_WIDTH, MINI_ROWS, MINI_HEIGHT = 342, 10, 478
+local compact, navigation, destination, arrival
+local ROUTE_TIMEOUT, ARRIVAL_RADIUS, ARROW_FRAMES = 20, 22, 32
+local tab, offset, visibleRows = "now", 0, {}
+local miniGeneration = 0
+local oldTrackers, hookedTrackers = {}, {}
+local expandReview, drawCompact
+local euiSuppressed
+
+local function replaceTracker()
+    return not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.classicTracker)
+end
+
+local function syncTrackers()
+    if InCombatLockdown() then return end
+    if _EQT_SetSuppressed then
+        local enabled = compact ~= nil and replaceTracker()
+        if euiSuppressed ~= enabled then
+            _EQT_SetSuppressed(ADDON, enabled)
+            euiSuppressed = enabled
+        end
+        return
+    end
+    for _, name in ipairs({"EUI_CustomQuestTracker", "ObjectiveTrackerFrame", "EllesmereUIQTBackground"}) do
+        local tracker = _G[name]
+        if tracker and not hookedTrackers[tracker] then
+            hookedTrackers[tracker] = true
+            tracker:HookScript("OnShow", function(frame)
+                if compact and replaceTracker() then
+                    C_Timer.After(0, function()
+                        if replaceTracker() and not InCombatLockdown() and frame:IsShown() then
+                            oldTrackers[frame] = true
+                            frame:Hide()
+                        end
+                    end)
+                end
+            end)
+        end
+        if tracker and compact and replaceTracker() and tracker:IsShown() then
+            oldTrackers[tracker] = true
+            tracker:Hide()
+        elseif tracker and not replaceTracker() and oldTrackers[tracker] then
+            oldTrackers[tracker] = nil
+            tracker:Show()
+        end
+    end
+end
+
+nativeQuestPoint = function(id, context)
+    local map, x, y = C_QuestLog.GetNextWaypoint(id)
+    if map and map > 0 and x and y and x > 0 and x <= 1 and y > 0 and y <= 1 then
+        return mapPoint(map, x * 100, y * 100, context), map
+    end
+    if not map or map == 0 then map = GetQuestUiMapID and GetQuestUiMapID(id) end
+    if (not map or map == 0) and areaMaps and provider then
+        local area = provider.Quest.zoneOrSort(id)
+        if area and area > 0 then map = areaMaps[area] or areaMaps[parentAreas[area]] end
+    end
+    if map and map > 0 then return nil, map end
+end
+
+local function relativeBearing(point, facing)
+    local sinFacing, cosFacing = math.sin(facing), math.cos(facing)
+    return math.atan2(point.east * cosFacing + point.north * sinFacing,
+        point.north * cosFacing - point.east * sinFacing)
+end
+
+local function arrowCell(texture, frame)
+    if texture.frame == frame then return end
+    local column, row = frame % 8, math.floor(frame / 8)
+    texture:SetTexCoord(column / 8, (column + 1) / 8, row / 4, (row + 1) / 4)
+    texture.frame = frame
+end
+
+local function updateArrow(delta)
+    local facing = noSecret(GetPlayerFacing())
+    local bearing = navigation.point and facing and relativeBearing(navigation.point, facing)
+    navigation.arrow:SetShown(bearing ~= nil)
+    navigation.arrowBlend:SetShown(bearing ~= nil)
+    if not bearing then return end
+    local angle = navigation.displayBearing or bearing
+    local turn = (bearing - angle + math.pi) % (2 * math.pi) - math.pi
+    angle = angle + turn * (1 - math.exp(-17 * delta))
+    navigation.displayBearing = angle % (2 * math.pi)
+    local cell = navigation.displayBearing * ARROW_FRAMES / (2 * math.pi)
+    local index = math.floor(cell)
+    local mix = cell - index
+    arrowCell(navigation.arrow, index % ARROW_FRAMES)
+    arrowCell(navigation.arrowBlend, (index + 1) % ARROW_FRAMES)
+    navigation.arrow:SetAlpha(1 - mix * mix)
+    navigation.arrowBlend:SetAlpha(mix)
+end
+
+local function hideNavigation()
+    navigation:Hide()
+end
+
+local function ownsWaypoint(spot)
+    local pin = C_Map.GetUserWaypoint()
+    local point = pin and pin.uiMapID == spot.map and pin.position
+    if not point then return false end
+    local x, y = noSecret(point.x), noSecret(point.y)
+    if x == nil and y == nil and point.GetXY then x, y = point:GetXY() end
+    return type(x) == "number" and type(y) == "number"
+        and math.abs(x - spot.x / 100) < 0.0001 and math.abs(y - spot.y / 100) < 0.0001
+end
+
+local function coordinatePair(x, y)
+    return (("%.1f / %.1f"):format(x, y):gsub("%.", ","))
+end
+
+local function updateCoordinates()
+    if not compact or not compact:IsShown() then return end
+    local map = C_Map.GetBestMapForUnit("player")
+    local point = map and C_Map.GetPlayerMapPosition(map, "player")
+    local x, y
+    if point then x, y = point:GetXY() end
+    x, y = noSecret(x), noSecret(y)
+    local target = destination and destination.spot
+    local currentText = x and y and ("Ты  " .. coordinatePair(x * 100, y * 100)) or "Ты  —"
+    local targetText = target and ("Цель  " .. coordinatePair(target.x, target.y))
+    local coords = compact.coordinates
+    if coords.current:GetText() ~= currentText then coords.current:SetText(currentText) end
+    if coords.target:GetText() ~= targetText then coords.target:SetText(targetText) end
+    if coords.targetVisible ~= (target ~= nil) then
+        coords.targetVisible = target ~= nil
+        coords.current:SetPoint("RIGHT", 0, target and 7 or 0)
+        coords.target:SetShown(target ~= nil)
+    end
+    if target then
+        local sameMap = target.map == map
+        if coords.sameMap ~= sameMap then
+            coords.sameMap = sameMap
+            if sameMap then coords.target:SetTextColor(0.67, 0.94, 0.81)
+            else coords.target:SetTextColor(0.99, 0.75, 0.46) end
+        end
+    end
+end
+
+local function updateNavigation()
+    if not destination or InCombatLockdown() then return end
+    if destination.waypoint and not ownsWaypoint(destination.spot) then
+        destination = nil
+        hideNavigation()
+        return
+    end
+    local map, continent, world, mapPosition = playerLocation()
+    local spot = destination.spot
+    local mapInfo = C_Map.GetMapInfo(destination.map)
+    local text = mapInfo and mapInfo.name or ""
+    local current = spot and mapPoint(spot.map, spot.x, spot.y, {map = map, continent = continent, world = world})
+    if current and current.measured and current.yards <= ARRIVAL_RADIUS then
+        local reached = destination
+        destination = nil
+        hideNavigation()
+        if reached.waypoint then
+            C_Map.ClearUserWaypoint()
+        elseif C_SuperTrack.GetSuperTrackedQuestID() == reached.id then
+            C_SuperTrack.SetSuperTrackedQuestID(0)
+        end
+        arrival = reached.row
+        if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
+        return
+    end
+    navigation.point = current and current.measured and current or nil
+    if not navigation.point and spot and map == spot.map and mapPosition then
+        local x, y = mapPosition:GetXY()
+        local width, height
+        if C_Map.GetMapWorldSize then width, height = C_Map.GetMapWorldSize(map) end
+        x, y = noSecret(x), noSecret(y)
+        if x and y then
+            navigation.point = {east = (spot.x / 100 - x) * (noSecret(width) or 1),
+                north = (y - spot.y / 100) * (noSecret(height) or 1)}
+        end
+    end
+    if not navigation:IsShown() then return end
+    if not navigation.point then navigation.displayBearing = nil end
+    if current then
+        if current.measured then
+            local meters = current.yards * 0.9144
+            text = meters < 1000 and ("%d м"):format(math.floor(meters + 0.5))
+                or (("%.1f км"):format(meters / 1000):gsub("%.", ","))
+        elseif map == destination.map then
+            text = ("%.1f, %.1f"):format(spot.x, spot.y)
+        end
+    elseif not spot then
+        text = C_QuestLog.GetNextWaypointText(destination.id) or text
+    end
+    navigation.detail:SetText(text)
+end
+
+startNavigation = function(row, openMap)
+    if InCombatLockdown() then
+        print("Куда дальше: открой маршрут после боя.")
+        return
+    end
+    local spot = row.spot
+    local nativeMap
+    if row.cellarRoute then
+        local x, y = row.cellarRoute[1], row.cellarRoute[2]
+        spot = {map = RIVERGLADES, x = x, y = y, npc = row.cellarRoute[3]}
+    end
+    if not spot and row.active then spot, nativeMap = nativeQuestPoint(row.id, questContext(false)) end
+    local map = spot and spot.map or nativeMap
+    local waypoint = spot and C_Map.CanSetUserWaypointOnMap(spot.map)
+    if waypoint then
+        showPoint(spot)
+        waypoint = ownsWaypoint(spot)
+    elseif row.active and map then
+        C_SuperTrack.SetSuperTrackedQuestID(row.id)
+    end
+    if spot then
+        destination = {id = row.id, row = row, map = map, spot = spot, waypoint = waypoint, expires = GetTime() + ROUTE_TIMEOUT}
+        arrival = nil
+        if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
+        navigation.pin:Hide()
+        navigation:SetAlpha(1)
+        navigation.displayBearing = nil
+        navigation.point = nil
+        navigation:Show()
+        updateNavigation()
+        if navigation:IsShown() then updateArrow(0) end
+    else
+        if destination and destination.waypoint and ownsWaypoint(destination.spot) then
+            C_Map.ClearUserWaypoint()
+        end
+        destination = nil
+        hideNavigation()
+        arrival = row
+        if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
+    end
+    if openMap then
+        if not spot and row.active and QuestMapFrame_OpenToQuestDetails then
+            QuestMapFrame_OpenToQuestDetails(row.id)
+        else
+            local current = map or C_Map.GetBestMapForUnit("player")
+            if current then C_Map.OpenWorldMap(current) end
+        end
+    end
+    updateCoordinates()
+end
+
+local function experienceReward(row, maximum)
+    if row.xp <= 0 then return "" end
+    local fraction = row.xp / maximum
+    local color = fraction >= 0.04 and "85f3a5" or (fraction >= 0.02 and "f2d579" or "a8b2bc")
+    return ("|TInterface\\AddOns\\%s\\Experience.tga:13:13:0:0|t |cff%s%s%d|r")
+        :format(ADDON, color, row.active and "" or "~", row.xp)
+end
+
+local ARRIVAL_HEIGHT = 53
+
+local function questInstructions(row)
+    if row.ready then return {"Сдай задание" .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
+    if not row.active then return {"Возьми задание" .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
+    if row.pending and #row.pending > 0 then return row.pending end
+    return {"Открой описание задания на карте."}
+end
+
+local function showQuestTooltip(owner, quest)
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+    GameTooltip:SetText(quest.title)
+    GameTooltip:AddLine("Что сделать", 0.62, 0.93, 0.81)
+    if quest.cellarGuide then
+        GameTooltip:AddLine(quest.cellarGuide, 0.93, 0.96, 1, true)
+        GameTooltip:AddLine("Вход в подвал — 49,9 · 46,0", 0.71, 0.81, 0.86)
+    end
+    for _, line in ipairs(questInstructions(quest)) do
+        GameTooltip:AddLine("• " .. line, 0.93, 0.96, 1, true)
+    end
+    if quest.spot then
+        local map = C_Map.GetMapInfo(quest.spot.map)
+        local place = quest.spot.npc or (map and map.name) or ""
+        if quest.spot.npc and map then place = place .. " · " .. map.name end
+        GameTooltip:AddLine(("%s  %.1f, %.1f"):format(place, quest.spot.x, quest.spot.y), 0.71, 0.81, 0.86, true)
+    end
+    if quest.priorityReason then
+        GameTooltip:AddLine(" ")
+        local priority = priorities[quest.priority or 2]
+        local r, g, b = unpack(priority.color)
+        GameTooltip:AddLine(priority.label, r, g, b)
+        GameTooltip:AddLine(quest.priorityReason, 0.90, 0.93, 0.97, true)
+    end
+    if quest.chainNote and quest.chainNote ~= quest.priorityReason then
+        GameTooltip:AddLine(quest.chainNote, 0.74, 0.85, 0.88, true)
+    end
+    if quest.xpRate then
+        GameTooltip:AddLine(("Примерно %d опыта/мин с дорогой"):format(quest.xpRate), 0.71, 0.81, 0.86)
+    end
+    GameTooltip:Show()
+end
+
+drawCompact = function(rows, emptyMessage)
+    visibleRows = rows
+    offset = math.max(0, math.min(offset, #rows - MINI_ROWS))
+    local arrivalIndex = 0
+    if arrival then
+        for i, row in ipairs(rows) do
+            if row.id == arrival.id then
+                arrival = row
+                if i > offset and i <= offset + MINI_ROWS then arrivalIndex = i - offset end
+                break
+            end
+        end
+        local card = compact.arrival
+        local goals = questInstructions(arrival)
+        card:SetPoint("TOPLEFT", 9, -43 - arrivalIndex * 36)
+        card.title:SetText(arrivalIndex == 0 and arrival.title or "Что сделать")
+        card.goal:SetText(arrival.cellarGuide or (goals[1] .. (#goals > 1 and ("  +%d"):format(#goals - 1) or "")))
+    end
+    compact.arrival:SetShown(arrival ~= nil)
+    compact:SetHeight(MINI_HEIGHT + (arrival and ARRIVAL_HEIGHT or 0))
+    compact.message:SetText(#rows == 0 and not arrival and (emptyMessage or "В этом списке пока пусто.") or "")
+    compact.range:SetText(#rows == 0 and "" or ("%d–%d / %d"):format(offset + 1, math.min(offset + MINI_ROWS, #rows), #rows))
+    compact.previous:SetEnabled(offset > 0)
+    compact.next:SetEnabled(offset + MINI_ROWS < #rows)
+    for name, button in pairs(compact.tabs) do
+        local selected = name == tab
+        button.fill:SetColorTexture(selected and 0.14 or 0.085, selected and 0.28 or 0.113,
+            selected and 0.23 or 0.15, 1)
+    end
+    local maximum = math.max(1, noSecret(UnitXPMax("player")) or 1)
+    for i, button in ipairs(compact.rows) do
+        button:SetPoint("TOPLEFT", 9, -43 - (i - 1) * 36 - (arrival and i > arrivalIndex and ARRIVAL_HEIGHT or 0))
+        local row = rows[offset + i]
+        button.data = row
+        button:SetShown(row ~= nil)
+        if row then
+            local priority = priorities[row.priority or 2]
+            local r, g, b = unpack(priority.color)
+            button.rail:SetColorTexture(r, g, b, 0.95)
+            button.symbol:SetText(row.ready and "?" or (row.active and "-" or "!"))
+            button.symbol:SetTextColor(r, g, b)
+            button.title:SetText(("[%d] %s"):format(row.level, row.title))
+            button.title:SetTextColor(r, g, b)
+            button.detail:SetTextColor(r, g, b)
+            local giver = not row.active and row.spot and row.spot.npc
+            button.detail:SetText(giver and not row.chainReward and ("Взять у " .. giver) or row.priorityShort)
+            local reward = experienceReward(row, maximum)
+            if row.gold and row.gold > 0 then
+                reward = reward .. (reward ~= "" and "   " or "") .. rewardCoins(row.gold)
+            end
+            local tile = button.item
+            tile.reward = row.chainReward or row.itemUpgrade
+            button.rewards:SetPoint("TOPRIGHT", tile.reward and -37 or -8, -18)
+            button.rewards:SetText(reward)
+            tile:SetShown(tile.reward ~= nil)
+            if tile.reward then
+                tile.icon:SetTexture(tile.reward.icon)
+                local qualityColor = C_Item.GetItemQualityColor or GetItemQualityColor
+                local r, g, b = qualityColor(tile.reward.quality or 1)
+                if tile.reward.gain then r, g, b = 0.42, 0.92, 0.70 end
+                tile.border:SetColorTexture(r or 0.37, g or 0.48, b or 0.54, 1)
+            end
+        end
+    end
+end
+
+local function refreshCompact()
+    if not compact or not compact:IsShown() or not compact.body:IsShown() or InCombatLockdown() then return end
+    miniGeneration = miniGeneration + 1
+    loadProviders()
+    local context = questContext(false)
+    local rows, active, total = activeRows(context)
+    local ringID, stage, ring
+    if context.level >= 36 and UnitFactionGroup("player") == "Horde" then
+        ringID, stage = nextRingStage(active, completeSet())
+        if ringID then ring = gearUpgrade(275043, context.level) end
+    end
+    local function prepare(row)
+        if row.active then
+            row.itemUpgrade = questItemReward(row.id, context.level)
+        end
+        if ring and row.id == ringID then
+            row.chainReward = ring
+            row.chainNote = ("Этап %d из %d. Награда в финале — %s. На бои арены нужна группа.")
+                :format(stage, #ringSteps, ring.name)
+        end
+        rankQuest(row, context.level)
+    end
+    local ready, work = {}, {}
+    for _, row in ipairs(rows) do
+        prepare(row)
+        if row.ready then ready[#ready + 1] = row else work[#work + 1] = row end
+    end
+    compact.count:SetText(("%d  /  %d к сдаче"):format(total or #rows, #ready))
+    if tab == "new" or tab == "now" then
+        local generation = miniGeneration
+        local recommended = tab == "now"
+        if recommended and #visibleRows == 0 then
+            sortPriority(rows)
+            drawCompact(rows, "Ищу подходящие задания…")
+        else
+            drawCompact(visibleRows, "Ищу подходящие задания…")
+        end
+        scanNearby(context, active, function()
+            return compact:IsShown() and compact.body:IsShown() and miniGeneration == generation
+        end, function(found)
+            for _, row in ipairs(found) do prepare(row) end
+            if recommended then
+                for _, row in ipairs(found) do rows[#rows + 1] = row end
+            else
+                rows = found
+            end
+            sortPriority(rows)
+            drawCompact(rows, recommended and "Подходящих заданий пока нет." or "Новых заданий поблизости нет.")
+        end)
+        return
+    end
+    local list = tab == "ready" and ready or work
+    sortPriority(list)
+    drawCompact(list, tab == "ready" and "Нет заданий к сдаче." or "Нет активных заданий.")
+end
+
+local function scrollCompact(amount)
+    offset = offset + amount
+    drawCompact(visibleRows)
+end
+
+local function setCompactExpanded(expanded)
+    compact.body:SetShown(expanded)
+    compact:SetHeight(expanded and MINI_HEIGHT or 38)
+    compact.expand.label:SetText(expanded and "-" or "+")
+    if expanded then refreshCompact() end
+end
+
+local function pinCompactTop()
+    local right, top = compact:GetRight(), compact:GetTop()
+    local screenRight, screenTop = UIParent:GetRight(), UIParent:GetTop()
+    if not right or not top or not screenRight or not screenTop then return end
+    local x, y = right - screenRight, math.max(top, MINI_HEIGHT) - screenTop
+    compact:ClearAllPoints()
+    compact:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+    ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+    ForeverQuestAdvisorDB.trackerPosition = {"TOPRIGHT", "TOPRIGHT", x, y}
+end
+
+local function createCompact()
+    if compact then return end
+    compact = CreateFrame("Frame", "ForeverQuestAdvisorCompact", UIParent)
+    compact:SetSize(MINI_WIDTH, MINI_HEIGHT)
+    compact:SetPoint("TOPRIGHT", Minimap or UIParent, "BOTTOMRIGHT", 0, -28)
+    compact:SetFrameStrata("MEDIUM")
+    compact:SetClampedToScreen(true)
+    compact:SetMovable(true)
+    local edge = surface(compact, {0.27, 0.42, 0.40, 0.9})
+    local backdrop = compact:CreateTexture(nil, "BORDER")
+    backdrop:SetPoint("TOPLEFT", edge, "TOPLEFT", 1, -1)
+    backdrop:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -1, 1)
+    backdrop:SetColorTexture(0.038, 0.057, 0.074, 0.97)
+    local header = CreateFrame("Frame", nil, compact)
+    header:SetPoint("TOPLEFT")
+    header:SetPoint("TOPRIGHT")
+    header:SetHeight(38)
+    surface(header, {0.073, 0.113, 0.136, 1})
+    local accent = header:CreateTexture(nil, "ARTWORK")
+    accent:SetPoint("LEFT", 1, 0)
+    accent:SetSize(3, 21)
+    accent:SetColorTexture(0.38, 0.83, 0.67, 1)
+    header:EnableMouse(true)
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function() compact:StartMoving() end)
+    header:SetScript("OnDragStop", function()
+        compact:StopMovingOrSizing()
+        pinCompactTop()
+    end)
+    local saved = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.trackerPosition
+    if saved then
+        compact:ClearAllPoints()
+        compact:SetPoint(saved[1], UIParent, saved[2], saved[3], saved[4])
+        if saved[1] ~= "TOPRIGHT" then pinCompactTop() end
+    end
+    local heading = label(header, "GameFontHighlightLarge")
+    heading:SetPoint("LEFT", 10, 0)
+    heading:SetText("Задания")
+    compact.count = label(header, "GameFontHighlightSmall", 102)
+    compact.count:SetPoint("LEFT", heading, "RIGHT", 11, 0)
+    compact.count:SetTextColor(0.65, 0.77, 0.81)
+    compact.count:SetWordWrap(false)
+    compact.expand = control(header, "-", 28, function() setCompactExpanded(not compact.body:IsShown()) end)
+    compact.expand:SetPoint("RIGHT", -5, 0)
+    local coords = CreateFrame("Frame", nil, header)
+    coords:SetSize(115, 36)
+    coords:SetPoint("RIGHT", compact.expand, "LEFT", -7, 0)
+    coords.current = label(coords, "GameFontHighlight")
+    coords.current:SetPoint("RIGHT", 0, 0)
+    coords.current:SetTextColor(0.89, 0.95, 0.98)
+    coords.target = label(coords, "GameFontHighlightSmall")
+    coords.target:SetPoint("RIGHT", 0, -8)
+    coords.target:Hide()
+    coords:EnableMouse(true)
+    coords:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Координаты карты")
+        local map = C_Map.GetBestMapForUnit("player")
+        local here = map and C_Map.GetMapInfo(map)
+        local spot = destination and destination.spot
+        local there = spot and C_Map.GetMapInfo(spot.map)
+        if here then GameTooltip:AddLine("Ты — " .. here.name, 0.89, 0.95, 0.98) end
+        if there then GameTooltip:AddLine("Цель — " .. there.name, 0.67, 0.94, 0.81) end
+        GameTooltip:AddLine("X — слева направо, Y — сверху вниз.", 0.75, 0.83, 0.9)
+        GameTooltip:Show()
+    end)
+    coords:SetScript("OnLeave", GameTooltip_Hide)
+    compact.coordinates = coords
+
+    compact.body = CreateFrame("Frame", nil, compact)
+    compact.body:SetPoint("TOPLEFT", 0, -38)
+    compact.body:SetPoint("BOTTOMRIGHT")
+    compact.tabs, compact.rows = {}, {}
+    for i, spec in ipairs({{"now", "Сейчас"}, {"work", "В работе"}, {"ready", "? Сдать"}, {"new", "! Взять"}}) do
+        local key = spec[1]
+        local button = control(compact.body, spec[2], 77, function()
+            tab, offset, visibleRows = key, 0, {}
+            refreshCompact()
+        end)
+        button:SetPoint("TOPLEFT", 9 + (i - 1) * 82, -7)
+        compact.tabs[key] = button
+    end
+    compact.message = label(compact.body, "GameFontHighlightSmall", 270)
+    compact.message:SetPoint("TOPLEFT", 13, -51)
+    local arrivalCard = CreateFrame("Frame", nil, compact.body)
+    arrivalCard:SetSize(MINI_WIDTH - 18, ARRIVAL_HEIGHT - 4)
+    surface(arrivalCard, {0.09, 0.18, 0.18, 1})
+    arrivalCard.title = label(arrivalCard, "GameFontHighlightSmall", 268)
+    arrivalCard.title:SetPoint("TOPLEFT", 9, -5)
+    arrivalCard.title:SetTextColor(0.59, 0.93, 0.78)
+    arrivalCard.goal = label(arrivalCard, "GameFontHighlight", 295)
+    arrivalCard.goal:SetPoint("TOPLEFT", 9, -19)
+    arrivalCard.goal:SetMaxLines(2)
+    arrivalCard:EnableMouse(true)
+    arrivalCard:SetScript("OnEnter", function(self) if arrival then showQuestTooltip(self, arrival) end end)
+    arrivalCard:SetScript("OnLeave", GameTooltip_Hide)
+    local closeArrival = control(arrivalCard, "×", 22, function()
+        arrival = nil
+        drawCompact(visibleRows)
+    end)
+    closeArrival:SetSize(22, 19)
+    closeArrival:SetPoint("TOPRIGHT", -4, -3)
+    arrivalCard:Hide()
+    compact.arrival = arrivalCard
+    for i = 1, MINI_ROWS do
+        local row = CreateFrame("Button", nil, compact.body)
+        row:SetSize(MINI_WIDTH - 18, 34)
+        row:SetPoint("TOPLEFT", 9, -43 - (i - 1) * 36)
+        surface(row, i % 2 == 0 and {0.068, 0.099, 0.126, 1} or {0.078, 0.113, 0.140, 1})
+        surface(row, {0.42, 0.75, 0.66, 0.14}, "HIGHLIGHT")
+        row.rail = row:CreateTexture(nil, "BORDER")
+        row.rail:SetPoint("TOPLEFT", 0, -3)
+        row.rail:SetPoint("BOTTOMLEFT", 0, 3)
+        row.rail:SetWidth(2)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row:EnableMouseWheel(true)
+        row:SetScript("OnMouseWheel", function(_, delta) scrollCompact(delta > 0 and -1 or 1) end)
+        row.symbol = label(row, "GameFontNormalLarge")
+        row.symbol:SetPoint("LEFT", 7, 0)
+        row.title = label(row, "GameFontHighlight", 262)
+        row.title:SetPoint("TOPLEFT", 25, -3)
+        row.title:SetWordWrap(false)
+        row.detail = label(row, "GameFontHighlightSmall", 132)
+        row.detail:SetPoint("TOPLEFT", 25, -18)
+        row.detail:SetTextColor(0.65, 0.76, 0.82)
+        row.detail:SetWordWrap(false)
+        row.rewards = label(row, "GameFontHighlightSmall", 133)
+        row.rewards:SetPoint("TOPRIGHT", -37, -18)
+        row.rewards:SetJustifyH("RIGHT")
+        row.rewards:SetWordWrap(false)
+        local item = CreateFrame("Frame", nil, row)
+        item:SetSize(26, 26)
+        item:SetPoint("RIGHT", -5, 0)
+        item:EnableMouse(true)
+        item.border = surface(item, {0.37, 0.48, 0.54, 1})
+        item.icon = item:CreateTexture(nil, "ARTWORK")
+        item.icon:SetPoint("TOPLEFT", 1, -1)
+        item.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+        item.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        item:SetScript("OnEnter", function(self)
+            local reward = self.reward
+            if not reward then return end
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            if reward.kind then
+                GameTooltip:SetQuestLogItem(reward.kind, reward.index, reward.questID)
+            else
+                GameTooltip:SetHyperlink(reward.link)
+                GameTooltip:AddLine("Награда за финал цепочки.", 0.54, 0.94, 0.73, true)
+            end
+            if reward.gain then GameTooltip:AddLine("Апгрейд по оценке статов выбранной роли.", 0.54, 0.94, 0.73, true) end
+            GameTooltip:Show()
+        end)
+        item:SetScript("OnLeave", GameTooltip_Hide)
+        row.item = item
+        row:SetScript("OnClick", function(self, button)
+            if self.data then startNavigation(self.data, button ~= "RightButton") end
+        end)
+        row:SetScript("OnEnter", function(self) if self.data then showQuestTooltip(self, self.data) end end)
+        row:SetScript("OnLeave", GameTooltip_Hide)
+        compact.rows[i] = row
+    end
+    compact.previous = control(compact.body, "‹", 25, function() scrollCompact(-MINI_ROWS) end)
+    compact.previous:SetSize(25, 24)
+    compact.previous:SetPoint("BOTTOMLEFT", 9, 7)
+    compact.next = control(compact.body, "›", 25, function() scrollCompact(MINI_ROWS) end)
+    compact.next:SetSize(25, 24)
+    compact.next:SetPoint("BOTTOMLEFT", 115, 7)
+    compact.range = label(compact.body, "GameFontHighlightSmall")
+    compact.range:SetPoint("CENTER", compact.previous, "CENTER", 53, 0)
+    local overview = control(compact.body, "Обзор", 81, function() expandReview() end)
+    overview:SetSize(81, 24)
+    overview:SetPoint("BOTTOMRIGHT", -9, 7)
+    local character = control(compact.body, "Персонаж", 86, function() expandReview(CHARACTER) end)
+    character:SetSize(86, 24)
+    character:SetPoint("RIGHT", overview, "LEFT", -5, 0)
+
+    navigation = CreateFrame("Frame", "ForeverQuestAdvisorNavigation", UIParent)
+    navigation:SetSize(198, 82)
+    navigation:SetPoint("TOP", 0, -26)
+    navigation:SetFrameStrata("MEDIUM")
+    for i, key in ipairs({"arrow", "arrowBlend"}) do
+        local texture = navigation:CreateTexture(nil, "ARTWORK", nil, i)
+        texture:SetSize(68, 68)
+        texture:SetPoint("CENTER", 0, 6)
+        texture:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\RouteArrow.tga")
+        texture:SetSnapToPixelGrid(false)
+        texture:SetTexelSnappingBias(0)
+        navigation[key] = texture
+    end
+    navigation.detail = label(navigation, "GameFontHighlightLarge", 198)
+    navigation.detail:SetPoint("BOTTOM", 0, 3)
+    navigation.detail:SetJustifyH("CENTER")
+    navigation.detail:SetTextColor(0.91, 1, 0.98)
+    local font, size = navigation.detail:GetFont()
+    navigation.detail:SetFont(font, size, "THICKOUTLINE")
+    navigation.detail:SetShadowColor(0, 0.08, 0.10, 0.95)
+    navigation.detail:SetShadowOffset(0, -1)
+    navigation.detail:SetWordWrap(false)
+    navigation.pin = label(navigation, "GameFontHighlightSmall")
+    navigation.pin:SetPoint("TOP", navigation.detail, "BOTTOM", 0, -2)
+    navigation.pin:SetText("Закреплено")
+    navigation.pin:SetTextColor(0.60, 0.91, 0.78)
+    navigation.pin:SetShadowOffset(1, -1)
+    local routeButton = CreateFrame("Button", nil, navigation)
+    routeButton:SetSize(112, 70)
+    routeButton:SetPoint("CENTER")
+    routeButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    routeButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Маршрут")
+        GameTooltip:AddLine("ЛКМ — скрыть стрелку. ПКМ — закрепить на экране.", 0.83, 0.91, 0.93, true)
+        GameTooltip:Show()
+    end)
+    routeButton:SetScript("OnLeave", GameTooltip_Hide)
+    routeButton:SetScript("OnClick", function(_, button)
+        if not destination then return end
+        if button == "LeftButton" then
+            GameTooltip_Hide()
+            hideNavigation()
+        else
+            destination.pinned = not destination.pinned
+            destination.expires = GetTime() + ROUTE_TIMEOUT
+            navigation.pin:SetShown(destination.pinned)
+            navigation:SetAlpha(1)
+        end
+    end)
+    navigation:SetScript("OnUpdate", function(_, delta)
+        if not destination then return end
+        if not destination.pinned then
+            local remaining = destination.expires - GetTime()
+            if remaining <= 0 then hideNavigation(); return end
+            navigation:SetAlpha(math.min(1, remaining / 0.6))
+        end
+        updateArrow(delta)
+    end)
+    navigation:Hide()
+end
+
+expandReview = function(nextMode)
+    if not panel then createPanel() end
+    panel:Show()
+    if nextMode then setMode(nextMode) else render() end
+end
+
+local function toggleCompact(fromJournal)
+    createCompact()
+    if fromJournal and panel and panel:IsShown() then panel:Hide() end
+    if not replaceTracker() then
+        expandReview()
+        return
+    end
+    local expanded = compact.body:IsShown()
+    if not compact:IsShown() then compact:Show(); expanded = false end
+    setCompactExpanded(not expanded)
+end
+
+SLASH_FOREVERQUESTADVISOR1 = "/fqa"
+SlashCmdList.FOREVERQUESTADVISOR = function(command)
+    local role = command:match("^role%s+(%S+)%s*$")
+    if command == "tracker" then
+        if InCombatLockdown() then return end
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.classicTracker = replaceTracker()
+        createCompact()
+        compact:SetShown(replaceTracker())
+        syncTrackers()
+        if replaceTracker() then refreshCompact() end
+    elseif role then
+        if role ~= "auto" and not roleWeights[role] then
+            print("Роли: auto, fire, caster, healer, melee, agility, ranged, tank.")
+            return
+        end
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.gearRole = role ~= "auto" and role or nil
+        print("Оценка экипировки — " .. role)
+        refreshCompact()
+        render()
+    elseif command == "role" then
+        print("Роли: auto, fire, caster, healer, melee, agility, ranged, tank.")
+    elseif command == "targets" then
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.hideUnitObjectives = not ForeverQuestAdvisorDB.hideUnitObjectives
+        print(ForeverQuestAdvisorDB.hideUnitObjectives and "Подсказки целей выключены." or "Подсказки целей включены.")
+    elseif command == "character" then
+        expandReview(CHARACTER)
+    elseif command == "обзор" or command == "review" then
+        expandReview()
+    else
+        toggleCompact(false)
+    end
+end
+
+journalBinding = CreateFrame("Button", "ForeverQuestAdvisorJournalBinding", UIParent)
+journalBinding:RegisterForClicks("AnyUp")
+journalBinding:SetScript("OnClick", function() toggleCompact(true) end)
+
+local events = CreateFrame("Frame")
+local routeElapsed = 0
+events:SetScript("OnUpdate", function(_, delta)
+    if not destination and not (compact and compact:IsShown()) then return end
+    routeElapsed = routeElapsed + delta
+    if routeElapsed < 0.15 then return end
+    routeElapsed = 0
+    updateNavigation()
+    updateCoordinates()
+end)
+for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+    "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
+    "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED"}) do events:RegisterEvent(event) end
+local refreshQueued, auctionListener
+local function trackAuctionUpdates()
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    if auctionListener or not (api and api.RegisterForDBUpdate) then return end
+    api.RegisterForDBUpdate(ADDON, function()
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.lastAuctionUpdate = GetServerTime()
+        if mode == CHARACTER or mode == 4 then render() end
+    end)
+    auctionListener = true
+end
+events:SetScript("OnEvent", function(_, event, item)
+    if event == "PLAYER_LOGIN" or event == "AUCTION_HOUSE_SHOW" then trackAuctionUpdates() end
+    if event == "AUCTION_HOUSE_SHOW" then
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.lastAuctionVisit = GetServerTime()
+    end
+    if event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "ACTIVE_TALENT_GROUP_CHANGED"
+        or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD" then
+        characterProfile = nil
+    end
+    if event == "SPELLS_CHANGED" and not (panel and panel:IsShown() and mode == CHARACTER) then return end
+    if event == "PLAYER_LOGIN" or event == "UPDATE_BINDINGS" or event == "PLAYER_REGEN_ENABLED" then
+        applyJournalBinding()
+    end
+    if event == "PLAYER_ENTERING_WORLD" then
+        createCompact()
+        compact:SetShown(replaceTracker())
+        if replaceTracker() then setCompactExpanded(true) end
+        updateCoordinates()
+        syncTrackers()
+        C_Timer.After(1, syncTrackers)
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        syncTrackers()
+    end
+    if event == "GET_ITEM_INFO_RECEIVED" and not reloadingItems[item] then return end
+    if (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and arrival and arrival.id == item then
+        arrival = nil
+    end
+    if event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_EQUIPMENT_CHANGED" then
+        offset = 0
+    end
+    if refreshQueued or not ((panel and panel:IsShown()) or (compact and compact:IsShown())) then return end
+    refreshQueued = true
+    C_Timer.After(0.35, function()
+        refreshQueued = nil
+        refreshCompact()
+        render()
+    end)
+end)
