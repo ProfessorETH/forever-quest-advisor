@@ -74,6 +74,7 @@
 
 ## Обратная связь и идеи
 
+- **Discord** — [Forever Quest Advisor](https://discord.gg/qNVnYUPdAf). В `#вопросы` можно попросить помощи с аддоном, в `#баги` — описать ошибку, а в `#идеи` — предложить улучшение.
 - **В игре** — напиши в личку **Очкобус-Парк**. Отзывы, идеи и просто «спасибо» приветствуются.
 - **Telegram** — [@ProfesssorETH](https://t.me/ProfesssorETH) для сотрудничества и идей.
 - **На GitHub** — открой [Issue](https://github.com/ProfessorETH/forever-quest-advisor/issues/new) для ошибки или предложения. Исправления и дополнения можно обсудить там же или прислать через Pull Request.
