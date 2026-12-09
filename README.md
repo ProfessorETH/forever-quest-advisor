@@ -4,14 +4,6 @@
 
 **English:** A quest tracker and character companion for WoW Forever 1.60.1. Prioritizes quests, shows rewards, guides you with an arrow, and compares gear against what you're wearing. The in-game interface is currently in Russian.
 
-## Как выглядит
-
-| Обзор заданий | Стрелка маршрута |
-|---|---|
-| ![Обзор журнала, цели и награда за задание](.previews/quest-journal.png) | ![Направление к цели и расстояние](.previews/route-arrow.png) |
-
-Скриншоты из ранней беты.
-
 ## Установка
 
 **Через CurseForge.** [Страница проекта](https://www.curseforge.com/wow/addons/forever-quest-advisor). Первая бета отправлена на модерацию. После публикации выбери WoW Forever и разреши бета-файлы для аддона.
@@ -56,4 +48,4 @@
 
 Измени `## Version` в TOC и обнови `release/CHANGELOG.md`. Отправь в GitHub тег `v<версия>` на коммите с этими изменениями. GitHub Actions проверит версию, соберёт архив с суффиксом `-forever.zip` и опубликует его с контрольной суммой. Теги с суффиксом вроде `-beta.1` создают предварительный релиз. Локальная сборка запускается через `./release/Build-Release.ps1`.
 
-Проект CurseForge использует ID `1863747`, заданный в переменной GitHub Actions `CURSEFORGE_PROJECT_ID`. Для автоматической отправки новых версий нужен секрет `CF_API_TOKEN`. После публикации GitHub-релиза сборка проверит архив и отправит его в CurseForge на проверку. Порядок и правила загрузки описаны в [документации CurseForge](https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api).
+Проект CurseForge использует ID `1863747`. GitHub Actions публикует ZIP в Releases, проверяет его контрольную сумму и отправляет тот же ZIP в CurseForge на модерацию. В настройках Actions используются переменная `CURSEFORGE_PROJECT_ID` и секрет `CF_API_TOKEN`. Ручной запуск задачи **Publish Forever release** из вкладки Actions проверяет подключение без публикации файла. Порядок загрузки описан в [документации CurseForge](https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api).
