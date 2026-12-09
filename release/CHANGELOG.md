@@ -1,7 +1,7 @@
-Компактный пергаментный атлас для World of Warcraft: Forever.
+Обновлённый атлас для World of Warcraft: Forever.
 
-- Компактное окно карты с листом пергамента внизу, списком целей и круглыми знаками заданий.
-- Пергамент показывает описание и цели из игрового журнала. Длинный текст прокручивается.
-- В настройках можно выровнять правый край трекера по мини-карте.
+- Атлас показывает открытые участки игровой карты и подгружает детальные слои при приближении, если они есть в клиенте.
+- Голубой значок показывает положение и направление героя. Точки заданий получили круглую бронзовую окантовку.
+- Описания и названия заданий стали крупнее. Новый светлый пергамент сохраняет пропорции при изменении размера.
 
-Compact parchment atlas with quest descriptions, objectives, and rewards. The tracker can snap below the minimap.
+The atlas reveals explored areas and uses detailed game layers at higher zoom when available. It also features a blue player marker, bronze quest markers, and improved text legibility.

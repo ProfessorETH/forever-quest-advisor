@@ -133,7 +133,7 @@ end
 local ROW_COUNT = 8
 local reloadingItems = {}
 
-local function rewardCoins(copper)
+local function rewardCoins(copper, onPaper)
     local parts = {}
     for _, coin in ipairs({
         {10000, "Gold", "ffd37d"},
@@ -144,24 +144,29 @@ local function rewardCoins(copper)
         copper = copper % coin[1]
         if count > 0 or (coin[1] == 1 and #parts == 0) then
             parts[#parts + 1] = ("|cff%s%d|r|TInterface\\MoneyFrame\\UI-%sIcon:12:12:1:0|t")
-                :format(coin[3], count, coin[2])
+                :format(onPaper and "563417" or coin[3], count, coin[2])
         end
     end
     return table.concat(parts, " ")
 end
 
-local function xpCaption(row, size)
+local function xpCaption(row, size, onPaper)
     if row.xp <= 0 then return "" end
     local badge = ("|TInterface\\AddOns\\%s\\XPBadge.tga:%d:%d:0:0|t")
         :format(ADDON, size, size * 2)
     local fraction = row.xp / math.max(UnitXPMax("player") or 0, 1)
-    local color = fraction >= 0.04 and "9cf4bd" or (fraction >= 0.02 and "f6d990" or "dae6f4")
+    local color
+    if onPaper then
+        color = fraction >= 0.04 and "225634" or (fraction >= 0.02 and "684208" or "344869")
+    else
+        color = fraction >= 0.04 and "9cf4bd" or (fraction >= 0.02 and "f6d990" or "dae6f4")
+    end
     return ("%s |cff%s%s%d|r"):format(badge, color, row.active and "" or "≈", row.xp)
 end
 
-local function questRewardCaption(row, size)
-    local xp = xpCaption(row, size)
-    local coin = row.gold and row.gold > 0 and rewardCoins(row.gold) or ""
+local function questRewardCaption(row, size, onPaper)
+    local xp = xpCaption(row, size, onPaper)
+    local coin = row.gold and row.gold > 0 and rewardCoins(row.gold, onPaper) or ""
     return xp .. (xp ~= "" and coin ~= "" and "   " or "") .. coin
 end
 
@@ -2343,7 +2348,7 @@ planning.atlasActions = {
     quests = planning.atlasQuests,
     describe = function(row) return row.cellarGuide or table.concat(questInstructions(row), "\n") end,
     story = planning.questStory,
-    rewards = function(row) return questRewardCaption(row, 13) end,
+    rewards = function(row) return questRewardCaption(row, 13, true) end,
     navigate = startNavigation,
     gameMap = planning.openGameMap,
 }

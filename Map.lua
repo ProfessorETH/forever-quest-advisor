@@ -1,6 +1,7 @@
-local _, addon = ...
+local addonName, addon = ...
 local L = addon.L
 local atlas
+local assets = "Interface\\AddOns\\" .. addonName .. "\\"
 local PAGE_SIZE = 6
 local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 548, 332, 398
 local bronze = {0.52, 0.35, 0.19, 1}
@@ -29,15 +30,19 @@ local function fill(parent, layer, color)
 end
 
 function addon.CreateParchment(parent)
-    local paper = fill(parent, "BACKGROUND", {0.83, 0.69, 0.46, 1})
+    fill(parent, "BACKGROUND", {0.91, 0.81, 0.62, 1})
     local texture = parent:CreateTexture(nil, "BACKGROUND", nil, 1)
-    texture:SetAllPoints(paper)
-    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("QuestBG-Parchment") then
-        texture:SetAtlas("QuestBG-Parchment")
-    else
-        texture:SetTexture("Interface\\QuestFrame\\QuestBG")
-        texture:SetTexCoord(0.03, 0.57, 0.09, 0.63)
+    texture:SetAllPoints()
+    texture:SetTexture(assets .. "AtlasParchment.tga")
+    local function fitPaper(frame)
+        local width, height = frame:GetWidth(), frame:GetHeight()
+        if width <= 0 or height <= 0 then return end
+        local x = (1 - math.min(1, width / height)) / 2
+        local y = (1 - math.min(1, height / width)) / 2
+        texture:SetTexCoord(x, 1 - x, y, 1 - y)
     end
+    parent:HookScript("OnSizeChanged", fitPaper)
+    fitPaper(parent)
     return texture
 end
 
@@ -61,9 +66,9 @@ function addon.CreateQuestReader(parent, width, height)
     local page = CreateFrame("Frame", nil, viewport)
     page:SetSize(width, height)
     viewport:SetScrollChild(page)
-    local text = caption(page, "GameFontHighlightSmall", width - 8)
+    local text = caption(page, "GameFontHighlight", width - 12)
     text:SetPoint("TOPLEFT")
-    text:SetSpacing(3)
+    text:SetSpacing(5)
     darkText(text)
     local hint = caption(parent, "GameFontHighlightSmall", 13)
     hint:SetPoint("RIGHT", viewport, "RIGHT", 3, 0)
@@ -77,7 +82,7 @@ function addon.CreateQuestReader(parent, width, height)
         story = story or ""
         if self.story ~= story then
             self.story = story
-            text:SetText(story)
+            text:SetText((story:gsub(" ", " "):gsub(" ", " "):gsub("​", "")))
             self:SetVerticalScroll(0)
         end
         local textHeight = math.ceil(text:GetStringHeight()) + 4
@@ -93,7 +98,7 @@ local function button(parent, width, action, onPaper)
     control:SetSize(width, 25)
     fill(control, "BACKGROUND", onPaper and {0.42, 0.25, 0.10, 0.14} or {0.24, 0.15, 0.082, 1})
     fill(control, "HIGHLIGHT", {0.53, 0.31, 0.12, 0.24})
-    control.text = caption(control, "GameFontHighlightSmall", width - 8)
+    control.text = caption(control, onPaper and "GameFontHighlight" or "GameFontHighlightSmall", width - 8)
     control.text:SetPoint("CENTER")
     control.text:SetJustifyH("CENTER")
     control.text:SetWordWrap(false)
@@ -115,6 +120,82 @@ local function place(marker, x, y)
     marker:SetPoint("CENTER", atlas.art, "TOPLEFT", atlas.art:GetWidth() * x, -atlas.art:GetHeight() * y)
 end
 
+local function tileTexture(pool, index, layer, sublevel)
+    local texture = pool[index]
+    if not texture then
+        texture = atlas.art:CreateTexture(nil, layer)
+        texture:SetSnapToPixelGrid(false)
+        texture:SetTexelSnappingBias(0)
+        pool[index] = texture
+    end
+    texture:SetDrawLayer(layer, sublevel or 0)
+    return texture
+end
+
+local function placeTile(texture, scale, x, y, width, height, fileWidth, fileHeight)
+    texture:SetPoint("TOPLEFT", atlas.art, "TOPLEFT", x * scale, -y * scale)
+    texture:SetSize(width * scale, height * scale)
+    texture:SetTexCoord(0, width / fileWidth, 0, height / fileHeight)
+end
+
+local function paddedSize(size)
+    local padded = 16
+    while padded < size do padded = padded * 2 end
+    return padded
+end
+
+local function loadExploration()
+    local pieces = {}
+    local layer = atlas.layer
+    local getExplored = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
+    if layer and getExplored then
+        for _, area in ipairs(getExplored(atlas.mapID) or {}) do
+            if not area.isShownByMouseOver and area.fileDataIDs and area.textureWidth > 0 and area.textureHeight > 0 then
+                local columns = math.ceil(area.textureWidth / layer.tileWidth)
+                for i, file in ipairs(area.fileDataIDs) do
+                    local x = ((i - 1) % columns) * layer.tileWidth
+                    local y = math.floor((i - 1) / columns) * layer.tileHeight
+                    local width = math.min(layer.tileWidth, area.textureWidth - x)
+                    local height = math.min(layer.tileHeight, area.textureHeight - y)
+                    if width > 0 and height > 0 then
+                        local texture = tileTexture(atlas.explored, #pieces + 1, "ARTWORK", area.isDrawOnTopLayer and 1 or 0)
+                        texture:SetTexture(file, nil, nil, "TRILINEAR")
+                        texture:Show()
+                        pieces[#pieces + 1] = {
+                            x = area.offsetX + x, y = area.offsetY + y, width = width, height = height,
+                            fileWidth = paddedSize(width), fileHeight = paddedSize(height),
+                        }
+                    end
+                end
+            end
+        end
+    end
+    for i = #pieces + 1, #atlas.explored do atlas.explored[i]:Hide() end
+    atlas.exploredPieces = pieces
+end
+
+local function updateMapArt()
+    local selected = atlas.layers[1]
+    for i = 2, #atlas.layers do
+        local candidate = atlas.layers[i]
+        if atlas.zoom >= (candidate.layer.minScale or math.huge) then selected = candidate end
+    end
+    local layer = selected and selected.layer
+    if layer == atlas.layer then return end
+    atlas.layer, atlas.tileCount = layer, 0
+    if layer then
+        local total = math.ceil(layer.layerWidth / layer.tileWidth) * math.ceil(layer.layerHeight / layer.tileHeight)
+        atlas.tileCount = math.min(total, #selected.tiles)
+        for i = 1, atlas.tileCount do
+            local tile = tileTexture(atlas.tiles, i, "BACKGROUND")
+            tile:SetTexture(selected.tiles[i], nil, nil, "TRILINEAR")
+            tile:Show()
+        end
+    end
+    for i = atlas.tileCount + 1, #atlas.tiles do atlas.tiles[i]:Hide() end
+    loadExploration()
+end
+
 local function drawGeometry()
     if not atlas.layer then return end
     local canvasWidth, canvasHeight = atlas.canvas:GetWidth(), atlas.canvas:GetHeight()
@@ -132,9 +213,10 @@ local function drawGeometry()
         local x, y = ((i - 1) % columns) * tileWidth, math.floor((i - 1) / columns) * tileHeight
         local actualWidth = math.min(tileWidth, atlas.layer.layerWidth - x)
         local actualHeight = math.min(tileHeight, atlas.layer.layerHeight - y)
-        texture:SetPoint("TOPLEFT", atlas.art, "TOPLEFT", x * scale, -y * scale)
-        texture:SetSize(actualWidth * scale, actualHeight * scale)
-        texture:SetTexCoord(0, actualWidth / tileWidth, 0, actualHeight / tileHeight)
+        placeTile(texture, scale, x, y, actualWidth, actualHeight, tileWidth, tileHeight)
+    end
+    for i, piece in ipairs(atlas.exploredPieces) do
+        placeTile(atlas.explored[i], scale, piece.x, piece.y, piece.width, piece.height, piece.fileWidth, piece.fileHeight)
     end
     for _, pin in ipairs(atlas.pins) do
         if pin.row then place(pin, pin.row.spot.x / 100, pin.row.spot.y / 100) end
@@ -144,8 +226,12 @@ end
 local function updatePosition()
     local position = C_Map.GetPlayerMapPosition(atlas.mapID, "player")
     local x, y = coordinates(position)
-    atlas.player:SetShown(atlas.layer ~= nil and x ~= nil and y ~= nil)
-    if atlas.player:IsShown() then place(atlas.player, x, y) end
+    atlas.player:SetShown(atlas.layer ~= nil and x ~= nil and y ~= nil and x >= 0 and x <= 1 and y >= 0 and y <= 1)
+    if atlas.player:IsShown() then
+        place(atlas.player, x, y)
+        local facing = GetPlayerFacing and known(GetPlayerFacing())
+        if facing then atlas.player.arrow:SetRotation(facing) end
+    end
     local waypoint = C_Map.GetUserWaypoint and C_Map.GetUserWaypoint()
     local point = waypoint and waypoint.uiMapID == atlas.mapID and waypoint.position
     local wx, wy = coordinates(point)
@@ -199,6 +285,9 @@ local function selectQuest(row, navigate)
         return
     end
     drawList()
+    for _, pin in ipairs(atlas.pins) do
+        if pin.row then pin:SetAlpha(pin.row.id == row.id and 1 or 0.88) end
+    end
 end
 
 local function drawPins()
@@ -206,38 +295,33 @@ local function drawPins()
         local pin = atlas.pins[i]
         if not pin then
             pin = CreateFrame("Button", nil, atlas.art)
-            pin:SetSize(22, 22)
+            pin:SetSize(26, 26)
             pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            local border = fill(pin, "BACKGROUND", {0.86, 0.64, 0.26, 0.98})
-            local center = pin:CreateTexture(nil, "BORDER")
-            center:SetPoint("TOPLEFT", 2, -2)
-            center:SetPoint("BOTTOMRIGHT", -2, 2)
-            center:SetColorTexture(0.18, 0.11, 0.052, 0.96)
-            if pin.CreateMaskTexture then
-                local mask = pin:CreateMaskTexture()
-                mask:SetAllPoints()
-                mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-                border:AddMaskTexture(mask)
-                center:AddMaskTexture(mask)
-            end
-            fill(pin, "HIGHLIGHT", {0.91, 0.68, 0.3, 0.31})
+            local badge = pin:CreateTexture(nil, "BACKGROUND")
+            badge:SetAllPoints()
+            badge:SetTexture(assets .. "AtlasBadge.tga")
             pin.mark = caption(pin, "GameFontNormalLarge", 20)
             pin.mark:SetPoint("CENTER")
             pin.mark:SetJustifyH("CENTER")
             pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
             pin:SetScript("OnEnter", function(self)
+                self:SetAlpha(1)
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetText(self.row.title)
                 GameTooltip:AddLine(L("ПКМ — маршрут"), 0.87, 0.76, 0.57)
                 GameTooltip:Show()
             end)
-            pin:SetScript("OnLeave", GameTooltip_Hide)
+            pin:SetScript("OnLeave", function(self)
+                self:SetAlpha(atlas.selected == self.row and 1 or 0.88)
+                GameTooltip_Hide()
+            end)
             atlas.pins[i] = pin
         end
         pin.row = row
         local mark, r, g, b = questMark(row)
         pin.mark:SetText(mark)
         pin.mark:SetTextColor(r, g, b)
+        pin:SetAlpha(atlas.selected == row and 1 or 0.88)
         pin:SetShown(atlas.layer ~= nil)
     end
     for i = #atlas.quests + 1, #atlas.pins do
@@ -249,7 +333,7 @@ end
 local function sizeAtlas(layer)
     local ratio = layer and layer.layerHeight / layer.layerWidth or 0.66
     local mapHeight = math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, MAP_WIDTH * ratio)))
-    local width, height = MAP_WIDTH + 270, mapHeight + 184
+    local width, height = MAP_WIDTH + 270, mapHeight + 206
     local scale = math.min(1, (UIParent:GetWidth() - 30) / width, (UIParent:GetHeight() - 30) / height)
     atlas:SetScale(scale)
     atlas:SetSize(width, height)
@@ -270,34 +354,23 @@ local function setMap(mapID, requested)
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
     table.sort(atlas.zones, function(a, b) return a.name < b.name end)
-    local index, tiles
+    atlas.layers = {}
     for i, layer in ipairs(C_Map.GetMapArtLayers(mapID) or {}) do
         local ids = C_Map.GetMapArtLayerTextures(mapID, i)
         if ids and #ids > 0 and layer.tileWidth > 0 and layer.tileHeight > 0
             and layer.layerWidth > 0 and layer.layerHeight > 0 then
-            index, tiles = layer, ids
-            break
+            atlas.layers[#atlas.layers + 1] = {layer = layer, tiles = ids}
         end
     end
-    atlas.layer, atlas.tileCount = index, 0
-    sizeAtlas(index)
-    if index then
-        local total = math.ceil(index.layerWidth / index.tileWidth) * math.ceil(index.layerHeight / index.tileHeight)
-        atlas.tileCount = math.min(total, #tiles)
-        for i = 1, atlas.tileCount do
-            local tile = atlas.tiles[i]
-            if not tile then
-                tile = atlas.art:CreateTexture(nil, "BACKGROUND")
-                tile:SetSnapToPixelGrid(false)
-                tile:SetTexelSnappingBias(0)
-                atlas.tiles[i] = tile
-            end
-            tile:SetTexture(tiles[i])
-            tile:Show()
-        end
+    local base = atlas.layers[1]
+    sizeAtlas(base and base.layer)
+    atlas.layer = nil
+    updateMapArt()
+    if not atlas.layer then
+        for _, tile in ipairs(atlas.tiles) do tile:Hide() end
+        loadExploration()
     end
-    for i = atlas.tileCount + 1, #atlas.tiles do atlas.tiles[i]:Hide() end
-    atlas.noArt:SetShown(not index)
+    atlas.noArt:SetShown(not atlas.layer)
     atlas.quests = atlas.actions.quests(mapID, requested)
     atlas.selected = requested or atlas.quests[1]
     if requested then
@@ -371,20 +444,27 @@ local function createAtlas()
     canvas:SetClipsChildren(true)
     canvas:EnableMouse(true)
     canvas:EnableMouseWheel(true)
-    addon.CreateParchment(canvas)
+    fill(canvas, "BACKGROUND", {0.15, 0.10, 0.06, 1})
     window.art = CreateFrame("Frame", nil, canvas)
     window.art:SetPoint("CENTER")
-    window.tiles, window.pins = {}, {}
-    window.player = window.art:CreateTexture(nil, "OVERLAY", nil, 7)
-    window.player:SetSize(22, 22)
-    window.player:SetTexture("Interface\\Minimap\\MinimapArrow")
+    window.tiles, window.pins, window.explored = {}, {}, {}
+    window.player = CreateFrame("Frame", nil, window.art)
+    window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
+    window.player:SetSize(32, 32)
+    local playerBadge = window.player:CreateTexture(nil, "BACKGROUND")
+    playerBadge:SetAllPoints()
+    playerBadge:SetTexture(assets .. "AtlasBadge.tga")
+    playerBadge:SetVertexColor(0.48, 0.82, 1)
+    window.player.arrow = window.player:CreateTexture(nil, "ARTWORK")
+    window.player.arrow:SetSize(22, 22)
+    window.player.arrow:SetPoint("CENTER")
+    window.player.arrow:SetTexture(assets .. "AtlasPlayer.tga")
     window.waypoint = caption(window.art, "GameFontNormalLarge", 30)
     window.waypoint:SetJustifyH("CENTER")
     window.waypoint:SetText("◆")
     window.noArt = caption(canvas, "GameFontNormal", 252)
     window.noArt:SetPoint("CENTER")
     window.noArt:SetJustifyH("CENTER")
-    darkText(window.noArt)
     canvas:SetScript("OnMouseDown", function(_, key)
         if key == "LeftButton" then window.dragX, window.dragY = GetCursorPosition() end
     end)
@@ -400,6 +480,7 @@ local function createAtlas()
         window.panX = x + (window.panX - x) * ratio
         window.panY = y + (window.panY - y) * ratio
         window.zoom = zoom
+        updateMapArt()
         drawGeometry()
         updatePosition()
     end)
@@ -428,17 +509,19 @@ local function createAtlas()
                 selectQuest(self.row, mouse == "RightButton")
             end
         end, true)
-        control:SetPoint("TOPLEFT", 5, -36 - (i - 1) * 40)
-        control:SetHeight(38)
+        control:SetPoint("TOPLEFT", 5, -36 - (i - 1) * 44)
+        control:SetHeight(42)
         control:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         control.text:ClearAllPoints()
         control.text:SetPoint("TOPLEFT", 24, -4)
         control.text:SetWidth(196)
         control.text:SetJustifyH("LEFT")
+        control.text:SetWordWrap(true)
+        control.text:SetMaxLines(2)
         control.mark = caption(control, "GameFontNormal", 15)
         control.mark:SetPoint("LEFT", 7, 0)
         control.summary = caption(control, "GameFontHighlightSmall", 194)
-        control.summary:SetPoint("TOPLEFT", 24, -20)
+        control.summary:SetPoint("BOTTOMLEFT", 24, 4)
         control.summary:SetWordWrap(false)
         darkText(control.summary)
         control.active = fill(control, "BORDER", {0.68, 0.48, 0.19, 0.23})
@@ -457,17 +540,17 @@ local function createAtlas()
     window.detail = CreateFrame("Frame", nil, window)
     window.detail:SetPoint("TOPLEFT", canvas, "BOTTOMLEFT", 0, -8)
     window.detail:SetPoint("TOPRIGHT", side, "BOTTOMRIGHT", 0, -8)
-    window.detail:SetHeight(108)
+    window.detail:SetHeight(130)
     addon.CreateParchment(window.detail)
-    window.detail.title = caption(window.detail, "GameFontNormalLarge", 520)
+    window.detail.title = caption(window.detail, "GameFontNormalLarge", 507)
     window.detail.title:SetPoint("TOPLEFT", 12, -9)
-    window.detail.title:SetMaxLines(1)
-    window.detail.story = addon.CreateQuestReader(window.detail, 520, 67)
-    window.detail.story:SetPoint("TOPLEFT", 12, -33)
-    window.detail.goal = caption(window.detail, "GameFontHighlightSmall", 225)
+    window.detail.title:SetMaxLines(2)
+    window.detail.story = addon.CreateQuestReader(window.detail, 494, 74)
+    window.detail.story:SetPoint("TOPLEFT", window.detail.title, "BOTTOMLEFT", 0, -6)
+    window.detail.goal = caption(window.detail, "GameFontHighlight", 225)
     window.detail.goal:SetPoint("TOPRIGHT", -12, -11)
     window.detail.goal:SetMaxLines(3)
-    window.detail.reward = caption(window.detail, "GameFontHighlightSmall", 225)
+    window.detail.reward = caption(window.detail, "GameFontHighlight", 225)
     window.detail.reward:SetPoint("BOTTOMRIGHT", -12, 40)
     for _, text in ipairs({window.detail.title, window.detail.goal, window.detail.reward}) do
         darkText(text)
@@ -491,6 +574,15 @@ local function createAtlas()
         if elapsed >= 0.15 then elapsed = 0; updatePosition() end
     end)
     window:SetScript("OnHide", function(self) self.dragX = nil end)
+    if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
+        window:RegisterEvent("MAP_EXPLORATION_UPDATED")
+        window:SetScript("OnEvent", function(self)
+            if self:IsShown() then
+                loadExploration()
+                drawGeometry()
+            end
+        end)
+    end
     tinsert(UISpecialFrames, window:GetName())
     window:Hide()
 end
