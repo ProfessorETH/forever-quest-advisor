@@ -1,8 +1,7 @@
-Маршруты, золото и награды за экипировку для World of Warcraft: Forever 1.60.1.
+Встроенная база заданий и сравнение экипировки для World of Warcraft: Forever.
 
-- «Маршрут → По миру» группирует задания по зонам, показывает порядок шагов и ставит метку на первый.
-- «Золото» показывает награды из журнала, доступные денежные квесты и места фарма по уровню с примерами лута.
-- «Шмот» сравнивает награды активных и будущих цепочек с экипировкой и ведёт к доступному этапу, если его точка известна.
-- Для новых заданий вне журнала используется QuestieDB. Числовые данные о наградах адаптированы из наблюдений Efficient Games, CC BY 4.0. Ссылки и описание преобразований есть в README.
+- Маршрут, золото и экипировка ищут новые задания по встроенным данным. QuestieDB расширяет покрытие точек и условий.
+- «Шмот → Позже» объясняет причину. Карточка показывает заменяемую вещь, изменение характеристик и уровень для экипировки.
+- «Золото → Фарм» показывает модель типичного моба и содержит дополнительные места для ранних уровней.
 
-Browse leveling routes by zone, compare active and upcoming quest gear, and find level-appropriate gold farms. Available quests and starting points use QuestieDB.
+Built-in quest data works with or without QuestieDB. Gear cards explain stat changes and unlock conditions. Farming cards show a representative creature model.
