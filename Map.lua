@@ -9,26 +9,6 @@ local TURN = 2 * math.pi
 local bronze = {0.52, 0.35, 0.19, 1}
 local leather = {0.11, 0.074, 0.049, 1}
 local gold = {0.98, 0.80, 0.49}
-local charts = {
-    [2548] = {
-        layer = {layerWidth = 2048, layerHeight = 1365, tileWidth = 2048, tileHeight = 2048},
-        tiles = {assets .. "RivergladesChart.png"},
-        labels = {
-            {id = 1418, x = 30, y = 11, region = true}, -- Badlands
-            {id = 1428, x = 12, y = 49, region = true}, -- Burning Steppes
-            {id = 1433, x = 21, y = 88, region = true}, -- Redridge Mountains
-            {id = 16685, x = 29, y = 50},
-            {id = 16726, x = 66, y = 10},
-            {id = 16731, x = 82, y = 31},
-            {id = 16743, x = 60, y = 44},
-            {id = 16727, x = 80, y = 48},
-            {id = 16723, x = 46, y = 65},
-            {id = 16725, x = 56, y = 84},
-            {id = 16724, x = 67, y = 92},
-            {id = 16737, x = 26, y = 73},
-        },
-    },
-}
 
 local function known(value)
     if not issecretvalue or not issecretvalue(value) then return value end
@@ -143,9 +123,7 @@ local function place(marker, x, y)
 end
 
 local function setMapTile(texture, file)
-    if type(file) == "string" then
-        texture:SetTexture(file, nil, nil, "LINEAR")
-    elseif ForeverQuestAdvisorHD and ForeverQuestAdvisorHD[file] then
+    if ForeverQuestAdvisorHD and ForeverQuestAdvisorHD[file] then
         texture:SetTexture(localMapTextures .. file .. ".png", nil, nil, "LINEAR")
     else
         texture:SetTexture(file, nil, nil, "TRILINEAR")
@@ -180,7 +158,7 @@ local function loadExploration()
     local pieces = {}
     local layer = atlas.layer
     local getExplored = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
-    if layer and getExplored and not atlas.chart then
+    if layer and getExplored then
         for _, area in ipairs(getExplored(atlas.mapID) or {}) do
             if not area.isShownByMouseOver and area.fileDataIDs and area.textureWidth > 0 and area.textureHeight > 0 then
                 local columns = math.ceil(area.textureWidth / layer.tileWidth)
@@ -228,34 +206,6 @@ local function updateMapArt()
     loadExploration()
 end
 
-local function updateChartLabels()
-    local labels = atlas.chart and atlas.chart.labels or {}
-    for i, spot in ipairs(labels) do
-        local label = atlas.chartLabels[i]
-        if not label then
-            label = atlas.art:CreateFontString(nil, "OVERLAY")
-            label:SetWidth(134)
-            label:SetMaxLines(2)
-            label:SetJustifyH("CENTER")
-            label:SetJustifyV("MIDDLE")
-            label:SetShadowColor(0.10, 0.075, 0.045, 0.95)
-            label:SetShadowOffset(1, -1)
-            atlas.chartLabels[i] = label
-        end
-        label:SetFontObject(spot.region and "GameFontNormalSmall" or "GameFontHighlight")
-        local font, size = label:GetFont()
-        if font then label:SetFont(font, size, "OUTLINE") end
-        local map = spot.region and C_Map.GetMapInfo(spot.id)
-        local name = spot.region and map and map.name
-        if not spot.region and C_Map.GetAreaInfo then name = C_Map.GetAreaInfo(spot.id) end
-        local color = spot.region and {0.91, 0.84, 0.66} or {1, 0.96, 0.82}
-        label:SetTextColor(unpack(color))
-        label:SetText(name or "")
-        label:SetShown(name ~= nil)
-    end
-    for i = #labels + 1, #atlas.chartLabels do atlas.chartLabels[i]:Hide() end
-end
-
 local function drawGeometry()
     if not atlas.layer then return end
     local canvasWidth, canvasHeight = atlas.canvas:GetWidth(), atlas.canvas:GetHeight()
@@ -277,11 +227,6 @@ local function drawGeometry()
     end
     for i, piece in ipairs(atlas.exploredPieces) do
         placeTile(atlas.explored[i], scale, piece.x, piece.y, piece.width, piece.height, piece.fileWidth, piece.fileHeight)
-    end
-    if atlas.chart then
-        for i, spot in ipairs(atlas.chart.labels) do
-            place(atlas.chartLabels[i], spot.x / 100, spot.y / 100)
-        end
     end
     for _, pin in ipairs(atlas.pins) do
         if pin.row then place(pin, pin.row.spot.x / 100, pin.row.spot.y / 100) end
@@ -458,15 +403,12 @@ local function setMap(mapID, requested)
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
     table.sort(atlas.zones, function(a, b) return a.name < b.name end)
-    atlas.chart = charts[mapID]
-    atlas.layers = atlas.chart and {atlas.chart} or {}
-    if not atlas.chart then
-        for i, layer in ipairs(C_Map.GetMapArtLayers(mapID) or {}) do
-            local ids = C_Map.GetMapArtLayerTextures(mapID, i)
-            if ids and #ids > 0 and layer.tileWidth > 0 and layer.tileHeight > 0
-                and layer.layerWidth > 0 and layer.layerHeight > 0 then
-                atlas.layers[#atlas.layers + 1] = {layer = layer, tiles = ids}
-            end
+    atlas.layers = {}
+    for i, layer in ipairs(C_Map.GetMapArtLayers(mapID) or {}) do
+        local ids = C_Map.GetMapArtLayerTextures(mapID, i)
+        if ids and #ids > 0 and layer.tileWidth > 0 and layer.tileHeight > 0
+            and layer.layerWidth > 0 and layer.layerHeight > 0 then
+            atlas.layers[#atlas.layers + 1] = {layer = layer, tiles = ids}
         end
     end
     local base = atlas.layers[1]
@@ -486,7 +428,6 @@ local function setMap(mapID, requested)
         end
     end
     drawPins()
-    updateChartLabels()
     drawGeometry()
     updatePlayer()
     updatePositionText()
@@ -557,7 +498,6 @@ local function createAtlas()
     window.art = CreateFrame("Frame", nil, canvas)
     window.art:SetPoint("CENTER")
     window.tiles, window.pins, window.explored = {}, {}, {}
-    window.chartLabels = {}
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
     window.player:SetSize(29, 29)
@@ -694,7 +634,7 @@ local function createAtlas()
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
         window:RegisterEvent("MAP_EXPLORATION_UPDATED")
         window:SetScript("OnEvent", function(self)
-            if self:IsShown() and not self.chart then
+            if self:IsShown() then
                 loadExploration()
                 drawGeometry()
             end

@@ -1,6 +1,6 @@
 Обновлённый атлас для World of Warcraft: Forever.
 
-- В комплект входит оригинальная HD-карта Лесоречья с рисованным рельефом, основными дорогами и подписями на языке клиента. Метки сохраняют игровые координаты.
-- M открывает и закрывает атлас одним нажатием.
+- Атлас снова показывает классическую карту WoW во всех зонах и использует локальные HD-текстуры, если они установлены.
+- Пока открыта штатная карта, её клавишей управляет WoW, в том числе в бою. Открытый атлас закрывается клавишей M или Esc.
 
-The ZIP includes an original illustrated HD Riverglades chart with main roads and localized labels. M toggles the atlas directly.
+Restores the original WoW map art and optional local HD textures. The game handles the map key while its own map panel is open.

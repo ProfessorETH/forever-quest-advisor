@@ -1557,9 +1557,17 @@ local function applyJournalBinding()
 end
 
 function planning.applyMapBinding()
+    local gameMap = WorldMapFrame
+    if gameMap and mapBinding.watchedMap ~= gameMap then
+        mapBinding.watchedMap = gameMap
+        gameMap:HookScript("OnShow", planning.applyMapBinding)
+        gameMap:HookScript("OnHide", planning.applyMapBinding)
+    end
     if InCombatLockdown() then return end
     ClearOverrideBindings(mapBinding)
     if ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap then return end
+    -- Let the original binding close the Blizzard panel, including during combat.
+    if gameMap and gameMap:IsShown() then return end
     for _, key in ipairs({GetBindingKey("TOGGLEWORLDMAP")}) do
         SetOverrideBindingClick(mapBinding, true, key, mapBinding:GetName())
     end
@@ -3073,7 +3081,10 @@ local function trackAuctionUpdates()
 end
 events:SetScript("OnEvent", function(_, event, item)
     if event == "ADDON_LOADED" then
-        if item == "Blizzard_WorldMap" then planning.refreshMapPanel() end
+        if item == "Blizzard_WorldMap" then
+            planning.applyMapBinding()
+            planning.refreshMapPanel()
+        end
         return
     end
     if event == "AUCTION_ITEM_LIST_UPDATE" or event == "ITEM_SEARCH_RESULTS_UPDATED" then
