@@ -2041,7 +2041,8 @@ nativeQuestPoint = function(id, context, includeMapPins)
     local function validPoint(x, y)
         return type(x) == "number" and type(y) == "number" and x > 0 and x <= 1 and y > 0 and y <= 1
     end
-    local map, x, y = C_QuestLog.GetNextWaypoint(id)
+    local map, x, y
+    if C_QuestLog.GetNextWaypoint then map, x, y = C_QuestLog.GetNextWaypoint(id) end
     map, x, y = noSecret(map), noSecret(x), noSecret(y)
     if map and map > 0 and validPoint(x, y) then
         return mapPoint(map, x * 100, y * 100, context), map
@@ -2084,6 +2085,24 @@ nativeQuestPoint = function(id, context, includeMapPins)
         end
     end
     if map and map > 0 then return nil, map end
+end
+
+function planning.questMapLocation(row, context)
+    if not row.id then return end
+    if row.active and row.cellarRoute then
+        local guide = row.cellarRoute
+        return RIVERGLADES, mapPoint(RIVERGLADES, guide[1], guide[2], context)
+    end
+    if row.spot then return row.spot.map, row.spot end
+    local spot, map = nativeQuestPoint(row.id, context, row.active)
+    if spot then return map, spot end
+    if map and C_Map.GetMapInfo(map) then return map end
+    if row.ready and row.handIn then return row.handIn.map, row.handIn end
+    local observed = planning.questDB.quests[row.id]
+    if not row.active and observed then
+        spot = planning.observedPoint(observed[6], context)
+        if spot then return spot.map, spot end
+    end
 end
 
 local function relativeBearing(point, facing)
@@ -2234,11 +2253,16 @@ function planning.atlasQuests(mapID, requested)
         if not row or seen[row.id] then return end
         local spot = row.spot
         if not spot or spot.map ~= mapID then
-            spot = row.active and pins[row.id]
-            if not spot then return end
+            spot = row.active and pins[row.id] or nil
+            local questMap = spot and mapID or row.mapID
+            if not questMap and row.active and not row.spot then
+                questMap = GetQuestUiMapID and noSecret(GetQuestUiMapID(row.id))
+            end
+            if questMap ~= mapID then return end
             local copy = {}
             for key, value in pairs(row) do copy[key] = value end
             copy.spot = spot
+            copy.mapID = questMap
             row = copy
         end
         seen[row.id], rows[#rows + 1] = true, row
@@ -2249,15 +2273,26 @@ function planning.atlasQuests(mapID, requested)
     return rows
 end
 
+function planning.atlasJournal()
+    loadProviders()
+    return activeRows(questContext(false))
+end
+
+function planning.atlasLocate(row)
+    loadProviders()
+    local map, spot = planning.questMapLocation(row, questContext(false))
+    local result = {}
+    for key, value in pairs(row) do result[key] = value end
+    result.mapID, result.spot = map, spot
+    return result
+end
+
 function planning.openQuestMap(row)
     if InCombatLockdown() then return end
     if not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap) then
-        local map = row.spot and row.spot.map
-        if not map and row.active then
-            local point, nativeMap = nativeQuestPoint(row.id, questContext(false), true)
-            map = point and point.map or nativeMap
-        end
-        if addon.OpenAtlas(map or C_Map.GetBestMapForUnit("player"), row.id and row or nil, planning.atlasActions) then return end
+        local found = row.id and planning.atlasLocate(row)
+        local map = found and found.mapID or C_Map.GetBestMapForUnit("player")
+        if addon.OpenAtlas(map, found, planning.atlasActions) then return end
     end
     planning.openGameMap(row)
 end
@@ -2354,6 +2389,8 @@ end
 
 planning.atlasActions = {
     quests = planning.atlasQuests,
+    journal = planning.atlasJournal,
+    locate = planning.atlasLocate,
     describe = function(row) return row.cellarGuide or table.concat(questInstructions(row), "\n") end,
     story = planning.questStory,
     rewards = function(row) return questRewardCaption(row, 13, true) end,
@@ -2443,7 +2480,7 @@ local function showQuestTooltip(owner, quest)
     if quest.xpRate then
         GameTooltip:AddLine((L("Примерно %d опыта/мин с дорогой")):format(quest.xpRate), 0.71, 0.81, 0.86)
     end
-    GameTooltip:AddLine(L("ЛКМ — цели. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
+    GameTooltip:AddLine(L("ЛКМ — область и цели. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
     GameTooltip:Show()
 end
 
@@ -2812,9 +2849,11 @@ local function createCompact()
             if button == "RightButton" then
                 startNavigation(quest)
             else
-                if arrival and arrival.id == quest.id then arrival = nil else arrival = quest end
+                local reopening = arrival and arrival.id == quest.id
+                if reopening then arrival = nil else arrival = quest end
                 compact.detailKind = "selected"
                 drawCompact(visibleRows)
+                if not reopening then planning.openQuestMap(quest) end
             end
         end
         item:SetScript("OnClick", function(_, button) clickQuest(button) end)

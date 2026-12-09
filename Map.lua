@@ -1,6 +1,7 @@
 local addonName, addon = ...
 local L = addon.L
 local atlas
+local setMap
 local assets = "Interface\\AddOns\\" .. addonName .. "\\"
 local localMapTextures = "Interface\\AddOns\\ForeverQuestAdvisorHD\\Textures\\"
 local PAGE_SIZE = 6
@@ -252,9 +253,12 @@ end
 
 local function updateMapArt()
     local selected = atlas.layers[1]
+    local nativeWidth = MAP_WIDTH * atlas.canvas:GetEffectiveScale() * atlas.zoom
     for i = 2, #atlas.layers do
         local candidate = atlas.layers[i]
-        if atlas.zoom >= (candidate.layer.minScale or math.huge) then selected = candidate end
+        local current = selected.layer
+        local higherDetail = candidate.layer.layerWidth > current.layerWidth and nativeWidth > current.layerWidth
+        if atlas.zoom >= (candidate.layer.minScale or math.huge) or higherDetail then selected = candidate end
     end
     local layer = selected and selected.layer
     if layer == atlas.layer and atlas.hdTiles == ForeverQuestAdvisorHD then return end
@@ -385,9 +389,10 @@ local function sizeAtlas()
 end
 
 local function drawList()
-    local rows = atlas.showZones and atlas.zones or atlas.quests
-    atlas.questTab.text:SetTextColor(atlas.showZones and 0.78 or 1, atlas.showZones and 0.67 or 0.85, 0.56)
-    atlas.zoneTab.text:SetTextColor(atlas.showZones and 1 or 0.78, atlas.showZones and 0.85 or 0.67, 0.56)
+    local rows = atlas.showZones and atlas.zones or (atlas.showJournal and atlas.journal or atlas.quests)
+    atlas.questTab.text:SetAlpha((atlas.showZones or atlas.showJournal) and 0.72 or 1)
+    atlas.zoneTab.text:SetAlpha(atlas.showZones and 1 or 0.72)
+    atlas.journalTab.text:SetAlpha(atlas.showJournal and 1 or 0.72)
     for _, pin in ipairs(atlas.pins) do
         pin:SetShown(not atlas.showZones and atlas.layer ~= nil and pin.row ~= nil)
     end
@@ -408,7 +413,9 @@ local function drawList()
             else r, g, b = r * 0.49, g * 0.43, b * 0.36 end
             control.mark:SetTextColor(r, g, b)
             control.text:SetText(atlas.showZones and row.name or row.title)
-            control.summary:SetText(atlas.showZones and "" or atlas.actions.describe(row):match("^[^\n]+"))
+            local mapID = row.spot and row.spot.map or row.mapID
+            local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
+            control.summary:SetText(atlas.showZones and "" or (map and map.name or atlas.actions.describe(row):match("^[^\n]+")))
             control.active:SetShown(not atlas.showZones and atlas.selected and atlas.selected.id == row.id)
         end
     end
@@ -420,18 +427,27 @@ local function drawList()
     end
     if row then
         atlas.detail.title:SetText(row.title)
+        local mapID = row.spot and row.spot.map or row.mapID
+        local map = mapID and C_Map.GetMapInfo(mapID)
+        atlas.detail.region:SetText(map and map.name or L("Область неизвестна"))
         atlas.detail.goal:SetText(atlas.actions.describe(row))
         atlas.detail.story:SetStory(atlas.actions.story and atlas.actions.story(row) or "")
         atlas.detail.reward:SetText(atlas.actions.rewards(row))
     end
 end
 
-local function selectQuest(row, navigate)
+local function selectQuest(row, navigate, fromList)
     atlas.selected = row
     if navigate then
         atlas:Hide()
         atlas.actions.navigate(row)
         return
+    end
+    if fromList and atlas.showJournal then
+        local located = atlas.actions.locate and atlas.actions.locate(row) or row
+        local map = located.mapID or (located.spot and located.spot.map)
+        if map and setMap(map, located, false, true) then return end
+        atlas.selected = located
     end
     drawList()
     for _, pin in ipairs(atlas.pins) do
@@ -439,55 +455,56 @@ local function selectQuest(row, navigate)
     end
 end
 
+local function createQuestPin()
+    local pin = CreateFrame("Button", nil, atlas.art)
+    pin:SetSize(29, 29)
+    pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    pin.icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.icon:SetPoint("CENTER")
+    pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
+    pin:SetScript("OnEnter", function(self)
+        self:SetAlpha(1)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.row.title)
+        GameTooltip:AddLine(L("ПКМ — маршрут"), 0.87, 0.76, 0.57)
+        GameTooltip:Show()
+    end)
+    pin:SetScript("OnLeave", function(self)
+        self:SetAlpha(atlas.selected == self.row and 1 or 0.88)
+        GameTooltip_Hide()
+    end)
+    return pin
+end
+
 local function drawPins()
-    for i, row in ipairs(atlas.quests) do
-        local pin = atlas.pins[i]
-        if not pin then
-            pin = CreateFrame("Button", nil, atlas.art)
-            pin:SetSize(25, 25)
-            pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            local badge = pin:CreateTexture(nil, "BACKGROUND")
-            badge:SetAllPoints()
-            badge:SetTexture(assets .. "AtlasBadge.tga")
-            pin.badge = badge
-            pin.mark = caption(pin, "GameFontNormal", 20)
-            pin.mark:SetPoint("CENTER")
-            pin.mark:SetJustifyH("CENTER")
-            pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
-            pin:SetScript("OnEnter", function(self)
-                self:SetAlpha(1)
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(self.row.title)
-                GameTooltip:AddLine(L("ПКМ — маршрут"), 0.87, 0.76, 0.57)
-                GameTooltip:Show()
-            end)
-            pin:SetScript("OnLeave", function(self)
-                self:SetAlpha(atlas.selected == self.row and 1 or 0.88)
-                GameTooltip_Hide()
-            end)
-            atlas.pins[i] = pin
+    local count = 0
+    for _, row in ipairs(atlas.quests) do
+        if row.spot then
+            count = count + 1
+            local pin = atlas.pins[count] or createQuestPin()
+            atlas.pins[count], pin.row = pin, row
+            local inProgress = row.active and not row.ready
+            local glyph = row.ready and "AtlasQuestTurnIn.tga" or (inProgress and "AtlasQuestActive.tga" or "AtlasQuestAvailable.tga")
+            local size = inProgress and 16 or 29
+            pin.icon:SetTexture(assets .. glyph, nil, nil, "LINEAR")
+            pin.icon:SetSize(size, size)
+            pin:SetAlpha(atlas.selected == row and 1 or 0.88)
+            pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
         end
-        pin.row = row
-        local mark, r, g, b = questMark(row)
-        pin.mark:SetText(mark)
-        pin.mark:SetTextColor(r, g, b)
-        pin.badge:SetVertexColor(row.active and not row.ready and 0.67 or 1, 0.97, row.active and not row.ready and 1 or 0.84)
-        pin:SetAlpha(atlas.selected == row and 1 or 0.88)
-        pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
     end
-    for i = #atlas.quests + 1, #atlas.pins do
-        atlas.pins[i].row = nil
-        atlas.pins[i]:Hide()
+    for unused = count + 1, #atlas.pins do
+        atlas.pins[unused].row = nil
+        atlas.pins[unused]:Hide()
     end
 end
 
-local function setMap(mapID, requested, preferAreas)
+setMap = function(mapID, requested, preferAreas, keepJournal)
     if not mapID or mapID <= 0 then return false end
     local info = C_Map.GetMapInfo(mapID)
     if not info then return false end
     local changed = atlas.mapID ~= mapID
     atlas.mapID, atlas.parent = mapID, info.parentMapID
-    atlas.page = 1
+    if not keepJournal then atlas.showJournal, atlas.page = false, 1 end
     if changed then
         atlas.zoom, atlas.panX, atlas.panY = 1, 0, 0
         atlas.player.x, atlas.player.y, atlas.player.facing = nil, nil, nil
@@ -515,8 +532,11 @@ local function setMap(mapID, requested, preferAreas)
     local hasZones = #atlas.zones > 0
     atlas.showZones = hasZones and not requested and (preferAreas or (info.mapType or 3) <= 2) or false
     atlas.zoneTab:SetShown(hasZones)
-    atlas.questTab:SetWidth(hasZones and 111 or 225)
-    atlas.questTab.text:SetWidth(hasZones and 103 or 217)
+    local tabWidth = hasZones and 72 or 110
+    for _, tab in ipairs({atlas.questTab, atlas.journalTab, atlas.zoneTab}) do
+        tab:SetWidth(tabWidth)
+        tab.text:SetWidth(tabWidth - 8)
+    end
     atlas.selected = requested or atlas.quests[1]
     if requested then
         for _, row in ipairs(atlas.quests) do
@@ -678,10 +698,6 @@ local function createAtlas()
     window.waypoint = CreateFrame("Frame", nil, window.art)
     window.waypoint:SetFrameLevel(window.art:GetFrameLevel() + 5)
     window.waypoint:SetSize(22, 22)
-    local waypointBadge = window.waypoint:CreateTexture(nil, "BACKGROUND")
-    waypointBadge:SetAllPoints()
-    waypointBadge:SetTexture(assets .. "AtlasBadge.tga")
-    waypointBadge:SetVertexColor(1, 0.82, 0.50)
     local waypointMark = caption(window.waypoint, "GameFontHighlight", 20)
     waypointMark:SetPoint("CENTER")
     waypointMark:SetJustifyH("CENTER")
@@ -731,10 +747,16 @@ local function createAtlas()
     side:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 9, 0)
     side:SetPoint("BOTTOMRIGHT", canvas, "BOTTOMRIGHT", 244, 0)
     addon.CreateParchment(side)
-    window.questTab = button(side, 111, function() window.showZones, window.page = false, 1; drawList() end)
+    window.questTab = button(side, 72, function() window.showZones, window.showJournal, window.page = false, false, 1; drawList() end)
     window.questTab:SetPoint("TOPLEFT", 5, -5)
-    window.zoneTab = button(side, 107, function() window.showZones, window.page = true, 1; drawList() end)
-    window.zoneTab:SetPoint("LEFT", window.questTab, "RIGHT", 5, 0)
+    window.journalTab = button(side, 72, function()
+        window.journal = window.actions.journal and window.actions.journal() or {}
+        window.showZones, window.showJournal, window.page = false, true, 1
+        drawList()
+    end)
+    window.journalTab:SetPoint("LEFT", window.questTab, "RIGHT", 4, 0)
+    window.zoneTab = button(side, 72, function() window.showZones, window.showJournal, window.page = true, false, 1; drawList() end)
+    window.zoneTab:SetPoint("LEFT", window.journalTab, "RIGHT", 4, 0)
     window.empty = caption(side, "GameFontHighlightSmall", 219)
     window.empty:SetPoint("TOPLEFT", 10, -43)
     darkText(window.empty)
@@ -744,7 +766,7 @@ local function createAtlas()
             if window.showZones then
                 setMap(self.row.mapID)
             else
-                selectQuest(self.row, mouse == "RightButton")
+                selectQuest(self.row, mouse == "RightButton", true)
             end
         end, true)
         control:SetPoint("TOPLEFT", 5, -36 - (i - 1) * 44)
@@ -791,8 +813,13 @@ local function createAtlas()
     rule:SetWidth(1)
     rule:SetColorTexture(unpack(inkLine))
     window.detail.goal = caption(window.detail, "GameFontHighlight", 225)
-    window.detail.goal:SetPoint("TOPRIGHT", -18, -13)
+    window.detail.goal:SetPoint("TOPRIGHT", -18, -34)
     window.detail.goal:SetMaxLines(3)
+    window.detail.region = caption(window.detail, "GameFontNormal", 225)
+    window.detail.region:SetPoint("TOPRIGHT", -18, -13)
+    window.detail.region:SetTextColor(0.43, 0.23, 0.09)
+    window.detail.region:SetShadowOffset(0, 0)
+    window.detail.region:SetWordWrap(false)
     window.detail.reward = caption(window.detail, "GameFontHighlight", 225)
     window.detail.reward:SetPoint("BOTTOMRIGHT", -18, 46)
     for _, text in ipairs({window.detail.title, window.detail.goal, window.detail.reward}) do
@@ -840,6 +867,7 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.here.text:SetText(L("Моя зона"))
     atlas.gameMap.text:SetText(L("Игровая карта"))
     atlas.questTab.text:SetText(L("Задания"))
+    atlas.journalTab.text:SetText(L("Журнал"))
     atlas.zoneTab.text:SetText(L("Области"))
     atlas.route.text:SetText(L("Поставить метку"))
     atlas.noArt:SetText(L("Карта этой области недоступна."))
