@@ -72,6 +72,12 @@
 
 Если появляется ошибка Lua, приложи её текст и укажи, что было открыто или нажато непосредственно перед ошибкой. Для проблем с меткой полезны название и этап задания.
 
+## Лицензия
+
+Собственный код Forever Quest Advisor распространяется по [лицензии MIT](LICENSE). Импортированные данные заданий из Efficient Games распространяются по CC BY 4.0 с атрибуцией выше. Графика и название проекта находятся вне области действия MIT.
+
+The original project code is MIT-licensed. Imported Efficient Games quest data remains under CC BY 4.0 with the attribution above. Artwork and the project name are outside the scope of the MIT license.
+
 ## Обратная связь и идеи
 
 - **Discord** — [Forever Quest Advisor](https://discord.gg/qNVnYUPdAf). В `#вопросы` можно попросить помощи с аддоном, в `#баги` — описать ошибку, а в `#идеи` — предложить улучшение.
