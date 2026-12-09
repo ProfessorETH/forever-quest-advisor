@@ -5,11 +5,30 @@ local assets = "Interface\\AddOns\\" .. addonName .. "\\"
 local localMapTextures = "Interface\\AddOns\\ForeverQuestAdvisorHD\\Textures\\"
 local PAGE_SIZE = 6
 local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 638, 354, 465
-local OVERLAY_WIDTH, OVERLAY_HEIGHT, OVERLAY_ALPHA = 870, 580, 0.60
 local TURN = 2 * math.pi
 local bronze = {0.52, 0.35, 0.19, 1}
 local leather = {0.11, 0.074, 0.049, 1}
 local gold = {0.98, 0.80, 0.49}
+local charts = {
+    [2548] = {
+        layer = {layerWidth = 2048, layerHeight = 1365, tileWidth = 2048, tileHeight = 2048},
+        tiles = {assets .. "RivergladesChart.png"},
+        labels = {
+            {id = 1418, x = 30, y = 11, region = true}, -- Badlands
+            {id = 1428, x = 12, y = 49, region = true}, -- Burning Steppes
+            {id = 1433, x = 21, y = 88, region = true}, -- Redridge Mountains
+            {id = 16685, x = 29, y = 50},
+            {id = 16726, x = 66, y = 10},
+            {id = 16731, x = 82, y = 31},
+            {id = 16743, x = 60, y = 44},
+            {id = 16727, x = 80, y = 48},
+            {id = 16723, x = 46, y = 65},
+            {id = 16725, x = 56, y = 84},
+            {id = 16724, x = 67, y = 92},
+            {id = 16737, x = 26, y = 73},
+        },
+    },
+}
 
 local function known(value)
     if not issecretvalue or not issecretvalue(value) then return value end
@@ -124,12 +143,13 @@ local function place(marker, x, y)
 end
 
 local function setMapTile(texture, file)
-    if ForeverQuestAdvisorHD and ForeverQuestAdvisorHD[file] then
+    if type(file) == "string" then
+        texture:SetTexture(file, nil, nil, "LINEAR")
+    elseif ForeverQuestAdvisorHD and ForeverQuestAdvisorHD[file] then
         texture:SetTexture(localMapTextures .. file .. ".png", nil, nil, "LINEAR")
     else
         texture:SetTexture(file, nil, nil, "TRILINEAR")
     end
-    texture:SetAlpha(atlas.overlay and OVERLAY_ALPHA or 1)
 end
 
 local function tileTexture(pool, index, layer, sublevel)
@@ -160,7 +180,7 @@ local function loadExploration()
     local pieces = {}
     local layer = atlas.layer
     local getExplored = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
-    if layer and getExplored then
+    if layer and getExplored and not atlas.chart then
         for _, area in ipairs(getExplored(atlas.mapID) or {}) do
             if not area.isShownByMouseOver and area.fileDataIDs and area.textureWidth > 0 and area.textureHeight > 0 then
                 local columns = math.ceil(area.textureWidth / layer.tileWidth)
@@ -208,6 +228,31 @@ local function updateMapArt()
     loadExploration()
 end
 
+local function updateChartLabels()
+    local labels = atlas.chart and atlas.chart.labels or {}
+    for i, spot in ipairs(labels) do
+        local label = atlas.chartLabels[i]
+        if not label then
+            label = atlas.art:CreateFontString(nil, "OVERLAY")
+            label:SetWidth(134)
+            label:SetMaxLines(2)
+            label:SetJustifyH("CENTER")
+            label:SetJustifyV("MIDDLE")
+            label:SetShadowOffset(0, 0)
+            atlas.chartLabels[i] = label
+        end
+        label:SetFontObject(spot.region and "GameFontNormalSmall" or "GameFontHighlight")
+        local map = spot.region and C_Map.GetMapInfo(spot.id)
+        local name = spot.region and map and map.name
+        if not spot.region and C_Map.GetAreaInfo then name = C_Map.GetAreaInfo(spot.id) end
+        local color = spot.region and {0.27, 0.29, 0.24} or {0.15, 0.12, 0.07}
+        label:SetTextColor(unpack(color))
+        label:SetText(name or "")
+        label:SetShown(name ~= nil)
+    end
+    for i = #labels + 1, #atlas.chartLabels do atlas.chartLabels[i]:Hide() end
+end
+
 local function drawGeometry()
     if not atlas.layer then return end
     local canvasWidth, canvasHeight = atlas.canvas:GetWidth(), atlas.canvas:GetHeight()
@@ -229,6 +274,11 @@ local function drawGeometry()
     end
     for i, piece in ipairs(atlas.exploredPieces) do
         placeTile(atlas.explored[i], scale, piece.x, piece.y, piece.width, piece.height, piece.fileWidth, piece.fileHeight)
+    end
+    if atlas.chart then
+        for i, spot in ipairs(atlas.chart.labels) do
+            place(atlas.chartLabels[i], spot.x / 100, spot.y / 100)
+        end
     end
     for _, pin in ipairs(atlas.pins) do
         if pin.row then place(pin, pin.row.spot.x / 100, pin.row.spot.y / 100) end
@@ -380,40 +430,15 @@ end
 
 local function sizeAtlas(layer)
     local ratio = layer and layer.layerHeight / layer.layerWidth or 0.66
-    local mapWidth = atlas.overlay and OVERLAY_WIDTH or MAP_WIDTH
-    local mapHeight = atlas.overlay and math.floor(math.min(OVERLAY_HEIGHT, mapWidth * ratio))
-        or math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, mapWidth * ratio)))
-    local width, height = mapWidth, mapHeight
-    if not atlas.overlay then width, height = width + 270, height + 206 end
+    local mapHeight = math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, MAP_WIDTH * ratio)))
+    local width, height = MAP_WIDTH + 270, mapHeight + 206
     local scale = math.min(1, (UIParent:GetWidth() - 30) / width, (UIParent:GetHeight() - 30) / height)
     atlas:SetScale(scale)
     atlas:SetSize(width, height)
-    atlas.canvas:SetSize(mapWidth, mapHeight)
-    local offset = not atlas.overlay and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
+    atlas.canvas:SetSize(MAP_WIDTH, mapHeight)
+    local offset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
     atlas:ClearAllPoints()
     atlas:SetPoint("CENTER", UIParent, "CENTER", offset and offset[1] / scale or 0, offset and offset[2] / scale or 0)
-end
-
-local function setOverlay(enabled)
-    atlas.overlay = enabled
-    atlas.header:SetShown(not enabled)
-    atlas.side:SetShown(not enabled)
-    atlas.detail:SetShown(not enabled)
-    atlas.coords:SetShown(not enabled)
-    atlas.border:SetShown(not enabled)
-    atlas.inset:SetShown(not enabled)
-    atlas.canvasMat:SetShown(not enabled)
-    atlas:EnableMouse(not enabled)
-    atlas.canvas:EnableMouse(not enabled)
-    atlas.canvas:EnableMouseWheel(not enabled)
-    atlas.canvas:ClearAllPoints()
-    atlas.canvas:SetPoint("TOPLEFT", enabled and 0 or 13, enabled and 0 or -45)
-    atlas.dragX = nil
-    for _, texture in ipairs(atlas.tiles) do texture:SetAlpha(enabled and OVERLAY_ALPHA or 1) end
-    for _, texture in ipairs(atlas.explored) do texture:SetAlpha(enabled and OVERLAY_ALPHA or 1) end
-    local base = atlas.layers and atlas.layers[1]
-    sizeAtlas(base and base.layer)
-    drawGeometry()
 end
 
 local function setMap(mapID, requested)
@@ -430,12 +455,15 @@ local function setMap(mapID, requested)
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
     table.sort(atlas.zones, function(a, b) return a.name < b.name end)
-    atlas.layers = {}
-    for i, layer in ipairs(C_Map.GetMapArtLayers(mapID) or {}) do
-        local ids = C_Map.GetMapArtLayerTextures(mapID, i)
-        if ids and #ids > 0 and layer.tileWidth > 0 and layer.tileHeight > 0
-            and layer.layerWidth > 0 and layer.layerHeight > 0 then
-            atlas.layers[#atlas.layers + 1] = {layer = layer, tiles = ids}
+    atlas.chart = charts[mapID]
+    atlas.layers = atlas.chart and {atlas.chart} or {}
+    if not atlas.chart then
+        for i, layer in ipairs(C_Map.GetMapArtLayers(mapID) or {}) do
+            local ids = C_Map.GetMapArtLayerTextures(mapID, i)
+            if ids and #ids > 0 and layer.tileWidth > 0 and layer.tileHeight > 0
+                and layer.layerWidth > 0 and layer.layerHeight > 0 then
+                atlas.layers[#atlas.layers + 1] = {layer = layer, tiles = ids}
+            end
         end
     end
     local base = atlas.layers[1]
@@ -455,6 +483,7 @@ local function setMap(mapID, requested)
         end
     end
     drawPins()
+    updateChartLabels()
     drawGeometry()
     updatePlayer()
     updatePositionText()
@@ -470,15 +499,13 @@ local function createAtlas()
     window:SetClampedToScreen(true)
     window:EnableMouse(true)
     window:SetMovable(true)
-    window.border = fill(window, "BACKGROUND", bronze)
+    fill(window, "BACKGROUND", bronze)
     local inset = window:CreateTexture(nil, "BORDER")
     inset:SetPoint("TOPLEFT", 2, -2)
     inset:SetPoint("BOTTOMRIGHT", -2, 2)
     inset:SetColorTexture(unpack(leather))
-    window.inset = inset
 
     local header = CreateFrame("Frame", nil, window)
-    window.header = header
     header:SetPoint("TOPLEFT", 12, -8)
     header:SetPoint("TOPRIGHT", -12, -8)
     header:SetHeight(31)
@@ -523,10 +550,11 @@ local function createAtlas()
     canvas:SetClipsChildren(true)
     canvas:EnableMouse(true)
     canvas:EnableMouseWheel(true)
-    window.canvasMat = fill(canvas, "BACKGROUND", {0.15, 0.10, 0.06, 1})
+    fill(canvas, "BACKGROUND", {0.15, 0.10, 0.06, 1})
     window.art = CreateFrame("Frame", nil, canvas)
     window.art:SetPoint("CENTER")
     window.tiles, window.pins, window.explored = {}, {}, {}
+    window.chartLabels = {}
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
     window.player:SetSize(29, 29)
@@ -574,7 +602,6 @@ local function createAtlas()
     window.coords:SetPoint("BOTTOMLEFT", 14, 9)
 
     local side = CreateFrame("Frame", nil, window)
-    window.side = side
     side:SetWidth(235)
     side:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 9, 0)
     side:SetPoint("BOTTOMRIGHT", canvas, "BOTTOMRIGHT", 244, 0)
@@ -664,7 +691,7 @@ local function createAtlas()
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
         window:RegisterEvent("MAP_EXPLORATION_UPDATED")
         window:SetScript("OnEvent", function(self)
-            if self:IsShown() then
+            if self:IsShown() and not self.chart then
                 loadExploration()
                 drawGeometry()
             end
@@ -678,7 +705,6 @@ function addon.OpenAtlas(mapID, row, actions)
     if InCombatLockdown() or not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
         and C_Map.GetMapChildrenInfo) then return false end
     if not atlas then createAtlas() end
-    if atlas.overlay then setOverlay(false) end
     atlas.actions, atlas.showZones, atlas.page = actions, false, 1
     atlas.here.text:SetText(L("Моя зона"))
     atlas.gameMap.text:SetText(L("Игровая карта"))
@@ -691,8 +717,8 @@ function addon.OpenAtlas(mapID, row, actions)
     return true
 end
 
-function addon.AdvanceAtlas()
+function addon.CloseAtlas()
     if not atlas or not atlas:IsShown() then return false end
-    if atlas.overlay then atlas:Hide() else setOverlay(true) end
+    atlas:Hide()
     return true
 end

@@ -1,7 +1,6 @@
 Обновлённый атлас для World of Warcraft: Forever.
 
-- Карта в атласе стала крупнее. Клавиша M переключает атлас, полупрозрачную карту и закрытое состояние.
-- Значок героя обновляет положение и направление каждый кадр. Метки целей показывают состояние задания.
-- Атлас поддерживает локально обработанные текстуры карты с сохранением игровых координат и областей исследования.
+- В комплект входит оригинальная HD-карта Лесоречья с основными дорогами и подписями на языке клиента. Метки сохраняют игровые координаты.
+- M открывает и закрывает атлас одним нажатием.
 
-M cycles between the larger atlas, a translucent map, and the closed state. The player marker updates every frame. The atlas can use locally processed map textures.
+The ZIP includes an original HD Riverglades chart with main roads and localized labels. M toggles the atlas directly.
