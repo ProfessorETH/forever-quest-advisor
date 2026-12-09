@@ -1573,9 +1573,39 @@ function planning.applyMapBinding()
     end
 end
 
+function planning.hdStatus()
+    if type(ForeverQuestAdvisorHD) == "table" and next(ForeverQuestAdvisorHD) then
+        return "HD-текстуры активны"
+    end
+    if C_AddOns and C_AddOns.GetAddOnInfo and C_AddOns.GetAddOnInfo("ForeverQuestAdvisorHD") then
+        return "HD-модуль установлен, но не загружен"
+    end
+    return "HD-текстуры не установлены"
+end
+
+function planning.hdInstallerURL()
+    local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")
+    local base = "https://github.com/ProfessorETH/forever-quest-advisor/releases"
+    if version and version:match("^%d+%.%d+%.%d+[%w.-]*$") then
+        return base .. "/download/v" .. version .. "/ForeverQuestAdvisor-HD-Setup.exe"
+    end
+    return base
+end
+
+function planning.showHDInstaller()
+    local state = planning.hdStatus()
+    local instruction
+    if state == "HD-модуль установлен, но не загружен" then
+        instruction = L("Включи Forever Quest Advisor HD в списке модификаций и перезапусти WoW.")
+    else
+        instruction = L("Скопируй ссылку (Ctrl+C), открой её в браузере и запусти скачанный установщик Windows. Он соберёт текстуры из твоей игры. Потом перезапусти WoW.")
+    end
+    StaticPopup_Show("FOREVER_QUEST_ADVISOR_HD", L(state) .. "\n\n" .. instruction)
+end
+
 function planning.createSettings(header, anchor)
     local settings = CreateFrame("Frame", nil, header)
-    settings:SetSize(304, 216)
+    settings:SetSize(304, 246)
     settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
@@ -1625,6 +1655,11 @@ function planning.createSettings(header, anchor)
         addon.UpdateMinimap()
         settings.refresh()
     end)
+    local hdButton = control(settings, "", 108, planning.showHDInstaller)
+    hdButton:SetPoint("TOPLEFT", 10, -148)
+    local hdStatus = label(settings, "GameFontHighlightSmall", 169)
+    hdStatus:SetPoint("LEFT", hdButton, "RIGHT", 8, 0)
+    hdStatus:SetMaxLines(2)
     local mapButton = control(settings, "", 110, function()
         settings:Hide()
         local current = panel.selected
@@ -1652,6 +1687,11 @@ function planning.createSettings(header, anchor)
         overlayText:SetText(L("Карточка маршрута на карте"))
         gameMapText:SetText(L("Игровая карта на M и кнопках"))
         minimapText:SetText(L("Квадратная мини-карта"))
+        hdButton.label:SetText(L("HD-карта"))
+        local status = planning.hdStatus()
+        hdStatus:SetText(L(status))
+        if status == "HD-текстуры активны" then hdStatus:SetTextColor(0.60, 0.88, 0.71)
+        else hdStatus:SetTextColor(0.79, 0.72, 0.62) end
         mapButton.label:SetText(L("Карта"))
         align.label:SetText(L("Выровнять под мини-картой"))
         align:SetEnabled(planning.trackerMode() == "advisor" and Minimap ~= nil)
@@ -1672,6 +1712,25 @@ function planning.createSettings(header, anchor)
     settings:Hide()
     return settings
 end
+
+StaticPopupDialogs.FOREVER_QUEST_ADVISOR_HD = {
+    text = "%s",
+    button1 = CLOSE,
+    hasEditBox = true,
+    editBoxWidth = 340,
+    maxLetters = 255,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+    OnShow = function(self)
+        local edit = self.editBox or (self.GetEditBox and self:GetEditBox()) or self.EditBox
+        edit:SetText(planning.hdInstallerURL())
+        edit:SetFocus()
+        edit:HighlightText()
+    end,
+    EditBoxOnEscapePressed = function() StaticPopup_Hide("FOREVER_QUEST_ADVISOR_HD") end,
+}
 
 local function createPanel()
     panel = CreateFrame("Frame", "ForeverQuestAdvisorFrame", UIParent)
