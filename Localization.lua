@@ -1,6 +1,14 @@
 local _, addon = ...
 
 local translations = {
+    ["Открывать игровую карту из аддона"] = {"Open the game map from the add-on", "Spielkarte aus dem Add-on öffnen"},
+    ["Моя зона"] = {"My zone", "Meine Zone"},
+    ["Игровая карта"] = {"Game map", "Spielkarte"},
+    ["Области"] = {"Regions", "Gebiete"},
+    ["Нет областей на этой карте."] = {"No regions on this map.", "Keine Gebiete auf dieser Karte."},
+    ["На этой карте пока нет целей."] = {"No objectives on this map yet.", "Noch keine Ziele auf dieser Karte."},
+    ["Карта этой области недоступна."] = {"Map artwork unavailable here.", "Für dieses Gebiet ist keine Karte verfügbar."},
+    ["ПКМ — маршрут"] = {"Right-click for directions", "Rechtsklick für Route"},
     ["Настройки"] = {"Settings", "Einstellungen"},
     ["Трекер заданий"] = {"Quest tracker", "Questtracker"},
     ["Наш трекер"] = {"Advisor", "Berater"},

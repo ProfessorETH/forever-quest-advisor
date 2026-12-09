@@ -823,9 +823,9 @@ local function draw(rows, note)
     panel.previous:SetEnabled(page > 1)
     panel.next:SetEnabled(page < pages)
     for i, tab in ipairs(panel.tabs) do
-        tab.fill:SetColorTexture(i == mode and 0.12 or 0.085, i == mode and 0.28 or 0.113,
-            i == mode and 0.24 or 0.15, 1)
-        tab.label:SetTextColor(i == mode and 0.58 or 0.77, i == mode and 0.95 or 0.82, i == mode and 0.79 or 0.89)
+        tab.fill:SetColorTexture(i == mode and 0.38 or 0.17, i == mode and 0.24 or 0.105,
+            i == mode and 0.12 or 0.065, 1)
+        tab.label:SetTextColor(i == mode and 1 or 0.93, i == mode and 0.86 or 0.77, i == mode and 0.57 or 0.55)
         tab.edge:SetShown(i == mode)
     end
     local selection
@@ -1262,8 +1262,8 @@ end
 local function control(parent, caption, width, callback)
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(width, 29)
-    button.fill = surface(button, {0.085, 0.113, 0.15, 1})
-    surface(button, {0.42, 0.75, 0.66, 0.14}, "HIGHLIGHT")
+    button.fill = surface(button, {0.18, 0.117, 0.072, 1})
+    surface(button, {0.85, 0.64, 0.37, 0.17}, "HIGHLIGHT")
     button.label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     button.label:SetPoint("CENTER")
     button.label:SetText(caption)
@@ -1389,7 +1389,7 @@ drawDetails = function(row)
         local chosen = row and button.data == row
         local base = button.base
         if chosen then
-            button.fill:SetColorTexture(0.102, 0.219, 0.204, 1)
+            button.fill:SetColorTexture(0.31, 0.20, 0.104, 1)
         else
             button.fill:SetColorTexture(base[1], base[2], base[3], 1)
         end
@@ -1553,7 +1553,7 @@ end
 
 function planning.createSettings(header, anchor)
     local settings = CreateFrame("Frame", nil, header)
-    settings:SetSize(304, 126)
+    settings:SetSize(304, 155)
     settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
@@ -1582,6 +1582,15 @@ function planning.createSettings(header, anchor)
         ForeverQuestAdvisorDB.hideMapRoute = not self:GetChecked()
         planning.refreshMapPanel()
     end)
+    local gameMap = CreateFrame("CheckButton", nil, settings, "UICheckButtonTemplate")
+    gameMap:SetSize(24, 24)
+    gameMap:SetPoint("TOPLEFT", 8, -90)
+    local gameMapText = label(settings, "GameFontHighlightSmall", 260)
+    gameMapText:SetPoint("LEFT", gameMap, "RIGHT", 3, 0)
+    gameMap:SetScript("OnClick", function(self)
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.useGameMap = self:GetChecked() or nil
+    end)
     local mapButton = control(settings, "", 110, function()
         settings:Hide()
         local current = panel.selected
@@ -1592,8 +1601,10 @@ function planning.createSettings(header, anchor)
     settings.refresh = function()
         heading:SetText(L("Трекер заданий"))
         overlayText:SetText(L("Карточка маршрута на карте"))
+        gameMapText:SetText(L("Открывать игровую карту из аддона"))
         mapButton.label:SetText(L("Карта"))
         routeOverlay:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute))
+        gameMap:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap)
         local tracker = planning.trackerMode()
         for i, option in ipairs(spec) do
             choices[i].label:SetText(L(option[2]))
@@ -1613,17 +1624,17 @@ local function createPanel()
     panel:SetClampedToScreen(true)
     panel:EnableMouse(true)
     panel:SetMovable(true)
-    local shell = surface(panel, {0.36, 0.47, 0.47, 1})
+    local shell = surface(panel, {0.56, 0.39, 0.21, 1})
     local inset = panel:CreateTexture(nil, "BORDER")
     inset:SetPoint("TOPLEFT", shell, "TOPLEFT", 1, -1)
     inset:SetPoint("BOTTOMRIGHT", shell, "BOTTOMRIGHT", -1, 1)
-    inset:SetColorTexture(0.038, 0.055, 0.072, 1)
+    inset:SetColorTexture(0.068, 0.046, 0.032, 1)
 
     local header = CreateFrame("Frame", nil, panel)
     header:SetPoint("TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", -1, -1)
     header:SetHeight(41)
-    surface(header, {0.066, 0.103, 0.131, 1})
+    surface(header, {0.153, 0.095, 0.053, 1})
     header:EnableMouse(true)
     header:RegisterForDrag("LeftButton")
     header:SetScript("OnDragStart", function() panel:StartMoving() end)
@@ -1631,7 +1642,7 @@ local function createPanel()
     local title = label(header, "GameFontNormalHuge")
     title:SetPoint("LEFT", 19, 0)
     title:SetText(L("Куда дальше"))
-    title:SetTextColor(0.86, 0.95, 0.92)
+    title:SetTextColor(0.99, 0.82, 0.53)
     local close = control(header, "×", 27, function() panel:Hide() end)
     close:SetPoint("RIGHT", -12, 0)
     local refresh = iconControl(header, "Spell_Nature_TimeStop", "Обновить список", 27, render)
@@ -1641,14 +1652,20 @@ local function createPanel()
     end)
     preferences:SetPoint("RIGHT", refresh, "LEFT", -5, 0)
     panel.settings = planning.createSettings(header, preferences)
+    local atlas = iconControl(header, "INV_Misc_Map_01", "Карта", 27, function()
+        local current = panel.selected
+        if not current or mode == CHARACTER or mode == 4 then current = {} end
+        planning.openQuestMap(current.routeQuest or current)
+    end)
+    atlas:SetPoint("RIGHT", preferences, "LEFT", -5, 0)
     local languageMenu = CreateFrame("Frame", nil, header)
     languageMenu:SetFrameLevel(header:GetFrameLevel() + 10)
     languageMenu:SetSize(128, 128)
-    surface(languageMenu, {0.039, 0.075, 0.102, 1})
+    surface(languageMenu, {0.11, 0.075, 0.046, 1})
     local languageButton = control(header, addon.GetLanguage().badge, 53, function()
         languageMenu:SetShown(not languageMenu:IsShown())
     end)
-    languageButton:SetPoint("RIGHT", preferences, "LEFT", -6, 0)
+    languageButton:SetPoint("RIGHT", atlas, "LEFT", -6, 0)
     languageButton.label:SetPoint("CENTER", -5, 0)
     for i, tilt in ipairs({-math.pi / 4, math.pi / 4}) do
         local mark = languageButton:CreateTexture(nil, "ARTWORK")
@@ -1688,7 +1705,7 @@ local function createPanel()
     for i, name in ipairs(modes) do
         local tab = control(panel, L(name), 110, function() setMode(i) end)
         tab:SetPoint("TOPLEFT", 14 + (i - 1) * 114, -49)
-        tab.edge = buttonEdge(tab, 0.47, 0.86, 0.73)
+        tab.edge = buttonEdge(tab, 0.90, 0.68, 0.36)
         panel.tabs[i] = tab
     end
     panel.status = label(panel, "GameFontHighlightSmall", 684)
@@ -1705,7 +1722,7 @@ local function createPanel()
         end)
         button:SetSize(75, 20)
         button:SetPoint("TOPLEFT", 14 + (i - 1) * 79, -82)
-        button.edge = buttonEdge(button, 0.48, 0.86, 0.74)
+        button.edge = buttonEdge(button, 0.82, 0.60, 0.32)
         scopes[i] = button
     end
     panel.updateScopes = function()
@@ -1716,8 +1733,8 @@ local function createPanel()
             button:SetShown(caption ~= nil)
             button.edge:SetShown(selected)
             button.label:SetText(caption and L(caption) or "")
-            button.fill:SetColorTexture(selected and 0.11 or 0.073,
-                selected and 0.23 or 0.12, selected and 0.22 or 0.15, 1)
+            button.fill:SetColorTexture(selected and 0.33 or 0.15,
+                selected and 0.21 or 0.10, selected and 0.11 or 0.067, 1)
         end
         local left = captions and 18 + #captions * 79 or 15
         panel.status:SetPoint("TOPLEFT", left, -86)
@@ -1729,9 +1746,9 @@ local function createPanel()
         local button = CreateFrame("Button", nil, panel)
         button:SetSize(345, 38)
         button:SetPoint("TOPLEFT", 14, -106 - (i - 1) * 40)
-        button.base = i % 2 == 0 and {0.060, 0.093, 0.123, 1} or {0.076, 0.112, 0.144, 1}
+        button.base = i % 2 == 0 and {0.108, 0.078, 0.056, 1} or {0.139, 0.100, 0.071, 1}
         button.fill = surface(button, button.base)
-        surface(button, {0.43, 0.8, 0.72, 0.09}, "HIGHLIGHT")
+        surface(button, {0.82, 0.61, 0.34, 0.14}, "HIGHLIGHT")
         button.rail = button:CreateTexture(nil, "ARTWORK")
         button.rail:SetPoint("TOPLEFT", 0, -6)
         button.rail:SetPoint("BOTTOMLEFT", 0, 6)
@@ -1808,7 +1825,7 @@ local function createPanel()
     panel.card = card
     card:SetPoint("TOPLEFT", 369, -106)
     card:SetPoint("BOTTOMRIGHT", -14, 54)
-    surface(card, {0.063, 0.102, 0.132, 1})
+    surface(card, {0.115, 0.080, 0.054, 1})
     card.accent = card:CreateTexture(nil, "ARTWORK")
     card.accent:SetPoint("TOPLEFT", 0, 0)
     card.accent:SetPoint("TOPRIGHT", 0, 0)
@@ -1817,7 +1834,7 @@ local function createPanel()
     card.kicker:SetPoint("TOPLEFT", 16, -14)
     card.heading = label(card, "GameFontNormalLarge", 297)
     card.heading:SetPoint("TOPLEFT", 16, -33)
-    card.heading:SetTextColor(0.9, 0.96, 0.94)
+    card.heading:SetTextColor(0.99, 0.83, 0.57)
     card.summary = label(card, "GameFontHighlight", 297)
     card.summary:SetPoint("TOPLEFT", card.heading, "BOTTOMLEFT", 0, -10)
     card.summary:SetTextColor(0.71, 0.81, 0.87)
@@ -1871,8 +1888,8 @@ local function createPanel()
             startNavigation(panel.selected.routeQuest or panel.selected)
         end
     end)
-    card.primary.fill:SetColorTexture(0.12, 0.29, 0.24, 1)
-    buttonEdge(card.primary, 0.48, 0.83, 0.71)
+    card.primary.fill:SetColorTexture(0.37, 0.23, 0.105, 1)
+    buttonEdge(card.primary, 0.85, 0.63, 0.33)
     card.primary:SetPoint("BOTTOMLEFT", 16, 16)
     card.track = control(card, L("Отслеживать"), 132, function()
         local row = panel.selected
@@ -1906,7 +1923,7 @@ end
 
 local MINI_WIDTH, MINI_ROWS, MINI_HEIGHT = 342, 10, 478
 local compact, navigation, destination, arrival
-local ROUTE_TIMEOUT, ARRIVAL_RADIUS, ARROW_FRAMES = 20, 22, 32
+local ROUTE_TIMEOUT, ARRIVAL_RADIUS = 20, 22
 local tab, offset, visibleRows = "now", 0, {}
 local miniGeneration = 0
 local oldTrackers, hookedTrackers = {}, {}
@@ -2019,30 +2036,19 @@ local function relativeBearing(point, facing)
         point.north * cosFacing - point.east * sinFacing)
 end
 
-local function arrowCell(texture, frame)
-    if texture.frame == frame then return end
-    local column, row = frame % 8, math.floor(frame / 8)
-    texture:SetTexCoord(column / 8, (column + 1) / 8, row / 4, (row + 1) / 4)
-    texture.frame = frame
-end
-
 local function updateArrow(delta)
     local facing = noSecret(GetPlayerFacing())
-    local bearing = navigation.point and facing and relativeBearing(navigation.point, facing)
+    if not navigation.point then
+        navigation.arrow:Hide()
+        return
+    end
+    local bearing = facing and relativeBearing(navigation.point, facing) or navigation.displayBearing
     navigation.arrow:SetShown(bearing ~= nil)
-    navigation.arrowBlend:SetShown(bearing ~= nil)
     if not bearing then return end
     local angle = navigation.displayBearing or bearing
     local turn = (bearing - angle + math.pi) % (2 * math.pi) - math.pi
-    angle = angle + turn * (1 - math.exp(-17 * delta))
-    navigation.displayBearing = angle % (2 * math.pi)
-    local cell = navigation.displayBearing * ARROW_FRAMES / (2 * math.pi)
-    local index = math.floor(cell)
-    local mix = cell - index
-    arrowCell(navigation.arrow, index % ARROW_FRAMES)
-    arrowCell(navigation.arrowBlend, (index + 1) % ARROW_FRAMES)
-    navigation.arrow:SetAlpha(1 - mix)
-    navigation.arrowBlend:SetAlpha(mix)
+    navigation.displayBearing = angle + turn * (1 - math.exp(-22 * delta))
+    navigation.arrow:SetRotation(-navigation.displayBearing)
 end
 
 local function hideNavigation()
@@ -2142,16 +2148,62 @@ local function updateNavigation()
     if navigation.detail:GetText() ~= text then navigation.detail:SetText(text) end
 end
 
-function planning.openQuestMap(row)
+function planning.openGameMap(row, mapID)
     if InCombatLockdown() then return end
     if row.id then planning.mapQuest = row end
-    if row.active and QuestMapFrame_OpenToQuestDetails then
+    if not mapID and row.active and QuestMapFrame_OpenToQuestDetails then
         QuestMapFrame_OpenToQuestDetails(row.id)
     else
-        local map = row.spot and row.spot.map or C_Map.GetBestMapForUnit("player")
+        local map = mapID or (row.spot and row.spot.map) or C_Map.GetBestMapForUnit("player")
         if map then C_Map.OpenWorldMap(map) end
     end
     planning.refreshMapPanel()
+end
+
+function planning.atlasQuests(mapID, requested)
+    loadProviders()
+    local context = questContext(false)
+    local active = activeRows(context)
+    local rows, seen, pins = {}, {}, {}
+    if C_QuestLog.GetQuestsOnMap then
+        for _, pin in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or {}) do
+            local id, x, y = noSecret(pin.questID), noSecret(pin.x), noSecret(pin.y)
+            if id and x and y and x > 0 and x <= 1 and y > 0 and y <= 1 and not noSecret(pin.isQuestStart) then
+                pins[id] = mapPoint(mapID, x * 100, y * 100, context)
+                pins[id].approximate = true
+            end
+        end
+    end
+    local function add(row)
+        if not row or seen[row.id] then return end
+        local spot = row.spot
+        if not spot or spot.map ~= mapID then
+            spot = row.active and pins[row.id]
+            if not spot then return end
+            local copy = {}
+            for key, value in pairs(row) do copy[key] = value end
+            copy.spot = spot
+            row = copy
+        end
+        seen[row.id], rows[#rows + 1] = true, row
+    end
+    add(requested)
+    for _, row in ipairs(active) do add(row) end
+    for _, row in ipairs(visibleRows) do add(row) end
+    return rows
+end
+
+function planning.openQuestMap(row)
+    if InCombatLockdown() then return end
+    if not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap) then
+        local map = row.spot and row.spot.map
+        if not map and row.active then
+            local point, nativeMap = nativeQuestPoint(row.id, questContext(false), true)
+            map = point and point.map or nativeMap
+        end
+        if addon.OpenAtlas(map or C_Map.GetBestMapForUnit("player"), row.id and row or nil, planning.atlasActions) then return end
+    end
+    planning.openGameMap(row)
 end
 
 startNavigation = function(row)
@@ -2220,6 +2272,14 @@ local function questInstructions(row)
     if row.pending and #row.pending > 0 then return row.pending end
     return {L("Открой описание задания на карте.")}
 end
+
+planning.atlasActions = {
+    quests = planning.atlasQuests,
+    describe = function(row) return row.cellarGuide or table.concat(questInstructions(row), "\n") end,
+    rewards = function(row) return questRewardCaption(row, 13) end,
+    navigate = startNavigation,
+    gameMap = planning.openGameMap,
+}
 
 function planning.refreshMapPanel()
     local worldMap = WorldMapFrame
@@ -2671,15 +2731,12 @@ local function createCompact()
     navigation:SetSize(198, 82)
     navigation:SetPoint("TOP", 0, -26)
     navigation:SetFrameStrata("MEDIUM")
-    for i, key in ipairs({"arrow", "arrowBlend"}) do
-        local texture = navigation:CreateTexture(nil, "ARTWORK", nil, i)
-        texture:SetSize(68, 68)
-        texture:SetPoint("CENTER", 0, 6)
-        texture:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\RouteArrow.tga")
-        texture:SetSnapToPixelGrid(false)
-        texture:SetTexelSnappingBias(0)
-        navigation[key] = texture
-    end
+    navigation.arrow = navigation:CreateTexture(nil, "ARTWORK")
+    navigation.arrow:SetSize(91, 91)
+    navigation.arrow:SetPoint("CENTER", 0, 6)
+    navigation.arrow:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\RouteArrow.tga")
+    navigation.arrow:SetSnapToPixelGrid(false)
+    navigation.arrow:SetTexelSnappingBias(0)
     navigation.detail = label(navigation, "GameFontHighlightLarge", 198)
     navigation.detail:SetPoint("BOTTOM", 0, 3)
     navigation.detail:SetJustifyH("CENTER")
@@ -2802,6 +2859,8 @@ SlashCmdList.FOREVERQUESTADVISOR = function(command)
         print(ForeverQuestAdvisorDB.hideUnitObjectives and L("Подсказки целей выключены.") or L("Подсказки целей включены."))
     elseif command == "character" then
         expandReview(CHARACTER)
+    elseif command == "map" then
+        planning.openQuestMap({})
     elseif command == "обзор" or command == "review" then
         expandReview()
     else
