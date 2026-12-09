@@ -1,4 +1,5 @@
-local ADDON = ...
+local ADDON, addon = ...
+local L = addon.L
 
 -- Fixed-stat BoE items. Generic auction prices cannot identify random suffixes.
 local marketItems = {7057, 10019, 10021, 10041, 4329, 10042, 14106, 14111, 14112, 14136, 14140,
@@ -114,12 +115,6 @@ end
 local ROW_COUNT = 8
 local reloadingItems = {}
 
-local function money(copper)
-    if copper >= 10000 then return ("%d з %02d с"):format(math.floor(copper / 10000), math.floor(copper / 100) % 100) end
-    if copper >= 100 then return ("%d с"):format(math.floor(copper / 100)) end
-    return ("%d м"):format(copper)
-end
-
 local function rewardCoins(copper)
     local parts = {}
     for _, coin in ipairs({
@@ -129,12 +124,27 @@ local function rewardCoins(copper)
     }) do
         local count = math.floor(copper / coin[1])
         copper = copper % coin[1]
-        if count > 0 then
+        if count > 0 or (coin[1] == 1 and #parts == 0) then
             parts[#parts + 1] = ("|cff%s%d|r|TInterface\\MoneyFrame\\UI-%sIcon:12:12:1:0|t")
                 :format(coin[3], count, coin[2])
         end
     end
     return table.concat(parts, " ")
+end
+
+local function xpCaption(row, size)
+    if row.xp <= 0 then return "" end
+    local badge = ("|TInterface\\AddOns\\%s\\XPBadge.tga:%d:%d:0:0|t")
+        :format(ADDON, size, size * 2)
+    local fraction = row.xp / math.max(UnitXPMax("player") or 0, 1)
+    local color = fraction >= 0.04 and "9cf4bd" or (fraction >= 0.02 and "f6d990" or "dae6f4")
+    return ("%s |cff%s%s%d|r"):format(badge, color, row.active and "" or "≈", row.xp)
+end
+
+local function questRewardCaption(row, size)
+    local xp = xpCaption(row, size)
+    local coin = row.gold and row.gold > 0 and rewardCoins(row.gold) or ""
+    return xp .. (xp ~= "" and coin ~= "" and "   " or "") .. coin
 end
 
 local function playerLocation()
@@ -269,12 +279,15 @@ local function gearPoint(link, weights, equip)
     local dps = 0
     for _, line in ipairs(tooltip and tooltip.lines or {}) do
         local lineText = noSecret(line.leftText) or ""
-        if lineText:find("заклинаний огня", 1, true) or lineText:find("Fire spells", 1, true) then
+        if lineText:find("заклинаний огня", 1, true) or lineText:find("Fire spells", 1, true)
+            or lineText:find("Feuerzauber", 1, true) then
             fire = math.max(fire, tonumber(lineText:match("(%d+)")) or 0)
-        elseif lineText:find("магических эффектов", 1, true) or lineText:find("magical spells and effects", 1, true) then
+        elseif lineText:find("магических эффектов", 1, true) or lineText:find("magical spells and effects", 1, true)
+            or lineText:find("magische Zauber und Effekte", 1, true) or lineText:find("magischen Zauber und Effekte", 1, true) then
             power = math.max(power, tonumber(lineText:match("(%d+)")) or 0)
         elseif damageWeight > 0 and (lineText:find("damage per second", 1, true)
-            or lineText:find("урон в секунду", 1, true) or lineText:find("урона в секунду", 1, true)) then
+            or lineText:find("урон в секунду", 1, true) or lineText:find("урона в секунду", 1, true)
+            or lineText:find("Schaden pro Sekunde", 1, true)) then
             local amount = lineText:match("(%d+[,.]?%d*)")
             if amount then dps = tonumber((amount:gsub(",", "."))) or 0 end
         end
@@ -329,7 +342,7 @@ local function gearUpgrade(item, level)
             local key, label = unpack(entry)
             local change = (metrics[key] or 0) - (oldMetrics[key] or 0)
             if change ~= 0 and weights[key] then
-                deltas[#deltas + 1] = {label = label, change = change, impact = math.abs(change * weights[key])}
+                deltas[#deltas + 1] = {label = L(label), change = change, impact = math.abs(change * weights[key])}
             end
         end
         table.sort(deltas, function(a, b) return a.impact > b.impact end)
@@ -378,7 +391,7 @@ local function riverPoint(id, record, active, ready, context)
             local ship = ships[i]
             if ship and noSecret(objective.finished) == false then
                 local candidate = mapPoint(RIVERGLADES, ship[1], ship[2], context)
-                candidate.npc = ship[3]
+                candidate.npc = L(ship[3])
                 if not closest or candidate.yards < closest.yards then closest = candidate end
             end
         end
@@ -386,7 +399,7 @@ local function riverPoint(id, record, active, ready, context)
     end
     if not point then return end
     local spot = mapPoint(RIVERGLADES, point[1], point[2], context)
-    spot.npc = point[3]
+    spot.npc = L(point[3])
     spot.npcID = point[4]
     return spot
 end
@@ -413,7 +426,7 @@ local function makeQuest(id, info, context)
     if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
     if not active and not spot then return end
     local title = info and info.title or C_QuestLog.GetTitleForQuestID(id)
-    if not title or title == "" then title = (river and river[2]) or (db and db.GetRaw(id, "name")) end
+    if not title or title == "" then title = (river and L(river[2])) or (db and db.GetRaw(id, "name")) end
     if not title or title == "" then title = "#" .. id end
     local xp, gold = rewards(id, active, context.level)
     local tag = C_QuestLog.GetQuestTagInfo(id)
@@ -436,7 +449,7 @@ local function makeQuest(id, info, context)
     return {
         id = id, title = title, level = level, active = active, ready = ready, left = left, total = total,
         lines = lines, pending = pending, spot = spot, xp = xp, gold = gold, group = group, minutes = minutes,
-        cellarGuide = cellarGuide, cellarRoute = cellarGuide and cellar or nil,
+        cellarGuide = cellarGuide and L(cellarGuide), cellarRoute = cellarGuide and cellar or nil,
         upgrade = active and context.includeGear and questItemReward(id, context.level) or nil,
     }
 end
@@ -538,8 +551,8 @@ local function addGearRoutes(rows, active, context)
     for i = #rows, 1, -1 do if rows[i].id == id then table.remove(rows, i) end end
     row.upgrade = gear
     row.minutes = row.minutes + math.max(3, (#ringSteps - stage) * 2)
-    row.note = ("Кольцо за финал цепочки. Этап %d/%d. На бои арены нужна группа."):format(stage, #ringSteps)
-    if not done[94669] then row.note = row.note .. " Вход — 1 з." end
+    row.note = (L("Кольцо за финал цепочки. Этап %d/%d. На бои арены нужна группа.")):format(stage, #ringSteps)
+    if not done[94669] then row.note = row.note .. " " .. L("Вход: %s."):format(rewardCoins(10000)) end
     rows[#rows + 1] = row
 end
 
@@ -620,15 +633,15 @@ end
 
 local function auctionActivity()
     local db = ForeverQuestAdvisorDB or {}
-    local visited = db.lastAuctionVisit and date("%d.%m %H:%M", db.lastAuctionVisit) or "ещё нет записи"
-    local updated = db.lastAuctionUpdate and date("%d.%m %H:%M", db.lastAuctionUpdate) or "ещё нет записи"
-    return ("Визит к аукционисту — %s   •   Обновление цен — %s"):format(visited, updated)
+    local visited = db.lastAuctionVisit and date("%d.%m %H:%M", db.lastAuctionVisit) or L("ещё нет записи")
+    local updated = db.lastAuctionUpdate and date("%d.%m %H:%M", db.lastAuctionUpdate) or L("ещё нет записи")
+    return (L("Визит к аукционисту — %s   •   Обновление цен — %s")):format(visited, updated)
 end
 
 local function priceCaption(row)
-    if not row.price then return "Цена неизвестна" end
-    local freshness = row.age == 0 and "сегодня" or (row.age and row.age .. " дн. назад" or "возраст неизвестен")
-    return money(row.price) .. "  •  " .. freshness
+    if not row.price then return L("Цена неизвестна") end
+    local freshness = row.age == 0 and L("сегодня") or (row.age and L("%d дн. назад"):format(row.age) or L("возраст неизвестен"))
+    return rewardCoins(row.price) .. "  •  " .. freshness
 end
 
 local function questScore(q)
@@ -650,9 +663,9 @@ end
 local drawDetails
 
 local function statusFor(row)
-    if row.ready then return "К сдаче", 0.39, 0.87, 0.68 end
-    if row.active then return "В процессе", 0.51, 0.72, 0.92 end
-    return "Доступно", 0.95, 0.76, 0.43
+    if row.ready then return L("К сдаче") end
+    if row.active then return L("В процессе") end
+    return L("Доступно")
 end
 
 local priorities = {
@@ -674,39 +687,39 @@ local function rankQuest(row, level)
     row.xpRate = rate > 0 and rate or nil
     local rank, short, reason
     if not row.ready and row.group then
-        rank, short, reason = 2, "Нужна группа", "Задание рассчитано на группу. Возьми его на заход с пати."
+        rank, short, reason = 2, L("Нужна группа"), L("Задание рассчитано на группу. Возьми его на заход с пати.")
     elseif not row.ready and row.level >= level + 4 then
-        rank, short, reason = 2, "Высокий уровень", "Задание на четыре уровня или больше выше твоего. Вернись позже."
+        rank, short, reason = 2, L("Высокий уровень"), L("Задание на четыре уровня или больше выше твоего. Вернись позже.")
     elseif row.chainReward and distance and distance <= 6500 then
         row.gearRoute = true
-        rank, short, reason = 1, "Цепочка на кольцо", row.chainNote
+        rank, short, reason = 1, L("Цепочка на кольцо"), row.chainNote
     elseif row.ready and distance and (distance <= 1800 or rewardPace >= 700) then
-        rank, short, reason = 1, "Готово к сдаче", "Все цели закрыты. Награду можно забрать сразу после дороги."
+        rank, short, reason = 1, L("Готово к сдаче"), L("Все цели закрыты. Награду можно забрать сразу после дороги.")
     elseif gear and distance and (gear.gain >= 5 or distance <= 2600) then
-        rank, short, reason = 1, "Полезная вещь", "Подходящая награда для твоей экипировки: " .. gear.name .. "."
+        rank, short, reason = 1, L("Полезная вещь"), L("Подходящая награда для твоей экипировки: %s."):format(gear.name)
     elseif gear then
-        rank, short, reason = 2, "Есть апгрейд", "Задание стоит сохранить ради награды: " .. gear.name .. "."
+        rank, short, reason = 2, L("Есть апгрейд"), L("Задание стоит сохранить ради награды: %s."):format(gear.name)
     elseif row.ready then
-        rank, short, reason = 2, "Сдать по пути", "Задание уже выполнено. Забери награду, когда будешь рядом."
+        rank, short, reason = 2, L("Сдать по пути"), L("Задание уже выполнено. Забери награду, когда будешь рядом.")
     elseif distance and (rewardPace >= 550 or (row.xp >= 4500 and row.minutes <= 11)) then
         if gold > 0 and rate < 550 and row.xp < 4500 then
-            rank, short, reason = 1, "Выгодно по деньгам", "Опыт и денежная награда вместе окупают время на выполнение."
+            rank, short, reason = 1, L("Выгодно по деньгам"), L("Опыт и денежная награда вместе окупают время на выполнение.")
         else
-            rank, short, reason = 1, "Хороший опыт", "Награда опытом высокая для предполагаемого времени на дорогу и выполнение."
+            rank, short, reason = 1, L("Хороший опыт"), L("Награда опытом высокая для предполагаемого времени на дорогу и выполнение.")
         end
     elseif row.xp > 0 and ((distance and rewardPace < 250 and row.xp < 2500)
         or (row.level <= level - 6 and row.xp <= 1600)) and gold < 5000 then
-        rank, short, reason = 3, "Слабая награда", "Для прокачки слабая награда за время. Можно пропустить, если продолжение тебе не нужно."
+        rank, short, reason = 3, L("Слабая награда"), L("Для прокачки слабая награда за время. Можно пропустить, если продолжение тебе не нужно.")
     elseif not distance then
-        rank, short, reason = 2, "Проверить цель", "Расстояние до цели неизвестно, темп пока оценить нельзя."
+        rank, short, reason = 2, L("Проверить цель"), L("Расстояние до цели неизвестно, темп пока оценить нельзя.")
     elseif row.xp <= 0 then
-        rank, short, reason = 2, "Опыт неизвестен", "Для этого задания пока нет подтверждённой награды опытом."
+        rank, short, reason = 2, L("Опыт неизвестен"), L("Для этого задания пока нет подтверждённой награды опытом.")
     elseif distance > 3000 then
-        rank, short, reason = 2, "Далеко ехать", "Награда есть, но дорога снижает опыт за минуту. Вернись, когда будешь ближе."
+        rank, short, reason = 2, L("Далеко ехать"), L("Награда есть, но дорога снижает опыт за минуту. Вернись, когда будешь ближе.")
     elseif (row.left or 0) > 1 then
-        rank, short, reason = 2, ("Осталось %d целей"):format(row.left), "Сначала возьми задания, которые можно быстрее закончить или сдать."
+        rank, short, reason = 2, (L("Осталось %d целей")):format(row.left), L("Сначала возьми задания, которые можно быстрее закончить или сдать.")
     else
-        rank, short, reason = 2, "Есть опыт", "Задание принесёт опыт, но зелёные варианты сейчас выгоднее по времени или награде."
+        rank, short, reason = 2, L("Есть опыт"), L("Задание принесёт опыт, но зелёные варианты сейчас выгоднее по времени или награде.")
     end
     row.priority, row.priorityShort, row.priorityReason = rank, short, reason
 end
@@ -733,36 +746,47 @@ local function draw(rows, note)
         tab.fill:SetColorTexture(i == mode and 0.12 or 0.085, i == mode and 0.28 or 0.113,
             i == mode and 0.24 or 0.15, 1)
         tab.label:SetTextColor(i == mode and 0.58 or 0.77, i == mode and 0.95 or 0.82, i == mode and 0.79 or 0.89)
+        tab.edge:SetShown(i == mode)
     end
     local selection
     for i, button in ipairs(panel.rows) do
         local row = rows[(page - 1) * ROW_COUNT + i]
         button.data = row
         button:SetShown(row ~= nil)
+        button.rewardBox:Hide()
         if row and row.id == selectedID then selection = row end
         if row and mode == CHARACTER and characterView == "spells" then
             button.title:SetText(row.name)
             button.detail:SetText(row.school or row.rank or "")
+            button.detail:SetWidth(315)
+            button.detail:SetTextColor(0.61, 0.72, 0.81)
             button.rail:SetColorTexture(0.52, 0.79, 0.92, 1)
         elseif row and (mode == 4 or mode == CHARACTER) then
             button.title:SetText(row.name)
-            local price = row.price and money(row.price) or "нет цены"
-            local freshness = row.age == 0 and "сегодня" or (row.age and row.age .. " дн.") or "возраст неизвестен"
+            local price = row.price and rewardCoins(row.price) or L("нет цены")
+            local freshness = row.age == 0 and L("сегодня") or (row.age and L("%d дн. назад"):format(row.age)) or L("возраст неизвестен")
             local budget = row.price and row.age and row.age <= 1 and row.price - GetMoney()
-            if budget and budget > 0 then freshness = "не хватает " .. money(budget) end
-            if row.affordable then freshness = "по карману • " .. freshness end
-            button.detail:SetText(("%s  •  ур. %d  •  %s"):format(price, row.level, freshness))
+            if budget and budget > 0 then freshness = L("не хватает %s"):format(rewardCoins(budget)) end
+            if row.affordable then freshness = L("по карману") .. " • " .. freshness end
+            button.detail:SetWidth(207)
+            button.detail:SetTextColor(0.69, 0.79, 0.87)
+            button.detail:SetText(L("ур. %d"):format(row.level) .. "  •  " .. freshness)
+            button.rewardBox.amount:SetText(price)
+            button.rewardBox:Show()
             button.rail:SetColorTexture(0.9, 0.70, 0.39, 1)
         elseif row then
-            local status, red, green, blue = statusFor(row)
+            rankQuest(row, UnitLevel("player"))
+            local priority = priorities[row.priority]
             local map = row.spot and C_Map.GetMapInfo(row.spot.map)
-            local where = mode == JOURNAL and row.section or (map and map.name) or "Без метки"
-            local reward = row.upgrade and row.upgrade.name or
-                (row.xp > 0 and ((row.active and "" or "≈") .. row.xp .. " опыта") or "опыт неизвестен")
-            if row.gold and row.gold > 0 then reward = reward .. "  •  " .. money(row.gold) end
+            local where = mode == JOURNAL and row.section or (map and map.name) or L("Без метки")
+            local reward = questRewardCaption(row, 10)
             button.title:SetText(("[%d] %s"):format(row.level, row.title))
-            button.detail:SetText(status .. "  •  " .. where .. "  •  " .. reward)
-            button.rail:SetColorTexture(red, green, blue, 1)
+            button.detail:SetWidth(reward == "" and 315 or 207)
+            button.detail:SetTextColor(unpack(priority.color))
+            button.detail:SetText(row.priorityShort .. "  •  |cff9aaebb" .. where .. "|r")
+            button.rewardBox.amount:SetText(reward)
+            button.rewardBox:SetShown(reward ~= "")
+            button.rail:SetColorTexture(priority.color[1], priority.color[2], priority.color[3], 1)
         end
     end
     selection = selection or rows[(page - 1) * ROW_COUNT + 1]
@@ -830,12 +854,12 @@ end
 render = function()
     if not panel or not panel:IsShown() then return end
     scanGeneration = scanGeneration + 1
-    if InCombatLockdown() then draw({}, "Обновление после боя"); return end
+    if InCombatLockdown() then draw({}, L("Обновление после боя")); return end
     loadProviders()
     local level = UnitLevel("player")
     if mode == CHARACTER then
         if characterView == "spells" then
-            draw(knownSpellRows(), "Изученные активные заклинания. Показан наивысший известный ранг.")
+            draw(knownSpellRows(), L("Изученные активные заклинания. Показан наивысший известный ранг."))
         else
             local gear = {}
             for _, item in ipairs(auctionRows(level)) do
@@ -845,7 +869,7 @@ render = function()
         end
         return
     elseif mode == 4 then
-        draw(auctionRows(level), "Цены из просмотренных лотов. Выбери вещь и запусти поиск у аукциониста.")
+        draw(auctionRows(level), L("Цены из просмотренных лотов. Выбери вещь и запусти поиск у аукциониста."))
         return
     end
     local context = questContext(mode == 3)
@@ -858,26 +882,26 @@ render = function()
         end)
         local readyCount = 0
         for _, row in ipairs(rows) do if row.ready then readyCount = readyCount + 1 end end
-        draw(rows, ("%d заданий  •  %d к сдаче"):format(total or #rows, readyCount))
+        draw(rows, (L("%d заданий  •  %d к сдаче")):format(total or #rows, readyCount))
         return
     end
     if mode == 3 then
         addGearRoutes(rows, active, context)
-        sortQuests(rows, #rows > 0 and "Улучшения из журнала и известных цепочек." or "Доступных улучшений пока не найдено.")
+        sortQuests(rows, #rows > 0 and L("Улучшения из журнала и известных цепочек.") or L("Доступных улучшений пока не найдено."))
         return
     end
     if mode == 2 then
         local paying = {}
         for _, row in ipairs(rows) do if (row.gold or 0) > 0 then paying[#paying + 1] = row end end
-        sortQuests(paying, "Золото за сдачу активных квестов с учётом дороги.")
+        sortQuests(paying, L("Золото за сдачу активных квестов с учётом дороги."))
         return
     end
-    sortQuests(rows, areaMaps and "Проверяю доступные квесты поблизости…" or "Для точек и новых квестов включи QuestieDB.")
+    sortQuests(rows, areaMaps and L("Проверяю доступные квесты поблизости…") or L("Для точек и новых квестов включи QuestieDB."))
     if not provider or not areaMaps then return end
     local generation = scanGeneration
     scanNearby(context, active, function() return generation == scanGeneration and panel:IsShown() end, function(found)
         for _, row in ipairs(found) do rows[#rows + 1] = row end
-        sortQuests(rows, "Опыт с учётом дороги и оставшихся целей.")
+        sortQuests(rows, L("Опыт с учётом дороги и оставшихся целей."))
     end)
 end
 
@@ -903,10 +927,22 @@ local function control(parent, caption, width, callback)
     button.label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     button.label:SetPoint("CENTER")
     button.label:SetText(caption)
+    button.label:SetWidth(width - 6)
+    button.label:SetJustifyH("CENTER")
+    button.label:SetWordWrap(false)
     button:SetScript("OnClick", callback)
     button:SetScript("OnDisable", function(self) self:SetAlpha(0.35) end)
     button:SetScript("OnEnable", function(self) self:SetAlpha(1) end)
     return button
+end
+
+local function buttonEdge(button, r, g, b)
+    local edge = button:CreateTexture(nil, "ARTWORK")
+    edge:SetPoint("BOTTOMLEFT", 1, 0)
+    edge:SetPoint("BOTTOMRIGHT", -1, 0)
+    edge:SetHeight(1)
+    edge:SetColorTexture(r, g, b, 0.9)
+    return edge
 end
 
 local function iconControl(parent, icon, caption, size, callback)
@@ -919,7 +955,7 @@ local function iconControl(parent, icon, caption, size, callback)
     texture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(caption)
+        GameTooltip:SetText(L(caption))
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", GameTooltip_Hide)
@@ -950,7 +986,7 @@ local function auctionSearch(row)
         and C_AuctionHouse.MakeItemKey and C_AuctionHouse.SendSearchQuery then
         C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(row.id), {}, true)
     else
-        print("Куда дальше: открой аукцион и повтори поиск.")
+        print(L("Куда дальше: открой аукцион и повтори поиск."))
     end
 end
 
@@ -996,10 +1032,18 @@ drawDetails = function(row)
     selectedID = row and row.id or nil
     for _, button in ipairs(panel.rows) do
         local chosen = row and button.data == row
-        button.fill:SetColorTexture(chosen and 0.105 or 0.075, chosen and 0.21 or 0.10,
-            chosen and 0.19 or 0.13, 1)
+        local base = button.base
+        if chosen then
+            button.fill:SetColorTexture(0.102, 0.219, 0.204, 1)
+        else
+            button.fill:SetColorTexture(base[1], base[2], base[3], 1)
+        end
     end
     local card = panel.card
+    local questView = mode ~= CHARACTER and mode ~= 4
+    card.reward:SetFontObject(questView and GameFontNormalLarge or GameFontHighlight)
+    card.reward:SetTextColor(0.74, 0.86, 0.96)
+    card.accent:SetColorTexture(0.35, 0.58, 0.56, 1)
     if mode == CHARACTER and characterView == "spells" then
         showCardPreview(card, nil, false)
     else
@@ -1011,27 +1055,27 @@ drawDetails = function(row)
     card.reward:SetShown(row and (row.upgrade or row.xp or row.price) ~= nil or false)
     if mode == CHARACTER then
         local role, profile = playerRole()
-        local build = profile.talent and ("%s · %d очк."):format(profile.talent, profile.points) or "Ветка пока не определена"
-        card.heading:SetText(row and row.name or "Текущий персонаж")
+        local build = profile.talent and (L("%s · %d очк.")):format(profile.talent, profile.points) or L("Ветка пока не определена")
+        card.heading:SetText(row and row.name or L("Текущий персонаж"))
         local slot = row and row.equip and _G[row.equip]
-        card.kicker:SetText(("%s  •  уровень %d%s"):format(profile.className, UnitLevel("player"),
-            slot and ("  •  " .. slot) or ""))
+        card.kicker:SetText(profile.className .. "  •  " .. L("Уровень %d"):format(UnitLevel("player"))
+            .. (slot and ("  •  " .. slot) or ""))
         card.kicker:SetTextColor(0.63, 0.93, 0.76)
-        local roleLabel = roleNames[role] or role
-        card.summary:SetText(build .. "\nОценка для роли: " .. roleLabel)
-        card.characterToggle.label:SetText(characterView == "spells" and "Экипировка" or "Заклинания")
+        local roleLabel = L(roleNames[role] or role)
+        card.summary:SetText(build .. "\n" .. L("Оценка для роли: %s"):format(roleLabel))
+        card.characterToggle.label:SetText(characterView == "spells" and L("Экипировка") or L("Заклинания"))
         card.track:Hide()
         card.reward:Show()
         card.primary:SetShown(row ~= nil)
         card.primary:SetEnabled(row ~= nil)
         if characterView == "spells" then
             card.reward:SetText(row and row.rank or "")
-            card.objectives:SetText(row and row.school or "Книга заклинаний пока не вернула список.")
-            card.note:SetText("Ранги читаются из твоей книги заклинаний.")
-            card.primary.label:SetText("Подсказка заклинания")
+            card.objectives:SetText(row and row.school or L("Книга заклинаний пока не вернула список."))
+            card.note:SetText(L("Ранги читаются из твоей книги заклинаний."))
+            card.primary.label:SetText(L("Подсказка заклинания"))
         elseif row then
-            card.reward:SetText(priceCaption(row) .. ("  •  +%.1f к оценке"):format(row.gain))
-            local details = #row.worn > 0 and {"Вместо " .. table.concat(row.worn, " + ")} or {"Свободный слот"}
+            card.reward:SetText(priceCaption(row) .. "\n" .. L("+%.1f к оценке"):format(row.gain))
+            local details = #row.worn > 0 and {L("Вместо %s"):format(table.concat(row.worn, " + "))} or {L("Свободный слот")}
             for index, delta in ipairs(row.deltas) do
                 if index > 5 then break end
                 local value = ("%+.1f"):format(delta.change):gsub("%.0$", "")
@@ -1039,42 +1083,45 @@ drawDetails = function(row)
                     .. value .. "|r " .. delta.label
             end
             card.objectives:SetText(table.concat(details, "\n"))
-            card.note:SetText(row.price and row.price > GetMoney() and ("До покупки не хватает " .. money(row.price - GetMoney()))
-                or "Оценка по статам роли. Цену лота проверь перед покупкой.")
-            card.primary.label:SetText("Поиск на аукционе")
+            card.note:SetText(row.price and row.price > GetMoney() and L("До покупки не хватает %s"):format(rewardCoins(row.price - GetMoney()))
+                or L("Оценка по статам роли. Цену лота проверь перед покупкой."))
+            card.primary.label:SetText(L("Поиск на аукционе"))
         else
             card.reward:SetText("")
-            card.objectives:SetText("В подборке нет доступной по уровню вещи с положительной оценкой для этой роли.")
-            card.note:SetText("Цены появятся после просмотра лотов у аукциониста.")
+            card.objectives:SetText(L("В подборке нет доступной по уровню вещи с положительной оценкой для этой роли."))
+            card.note:SetText(L("Цены появятся после просмотра лотов у аукциониста."))
         end
         return
     end
     if not row then
         card.kicker:SetText("")
-        card.heading:SetText("Выбрать задание")
-        card.summary:SetText("Когда появятся подходящие записи, они будут в списке слева.")
+        card.heading:SetText(L("Выбрать задание"))
+        card.summary:SetText(L("Когда появятся подходящие записи, они будут в списке слева."))
         card.reward:SetText("")
         card.objectives:SetText("")
         card.note:SetText("")
         return
     end
     if mode == 4 then
-        card.kicker:SetText(row.ownPrice and "Последний просмотр лотов" or (row.price and "Снимок Auctionator" or "Цена ещё неизвестна"))
+        card.kicker:SetText(row.ownPrice and L("Последний просмотр лотов") or (row.price and L("Снимок Auctionator") or L("Цена ещё неизвестна")))
         card.kicker:SetTextColor(0.95, 0.76, 0.43)
         card.heading:SetText(row.name)
-        card.summary:SetText(("Требуется уровень %d\nПрибавка по оценке статов +%.1f"):format(row.level, row.gain))
-        card.reward:SetText(row.price and ("Цена " .. money(row.price)) or "Цена пока неизвестна")
-        card.objectives:SetText("В кошельке " .. money(GetMoney()))
-        card.note:SetText("Актуальные лоты увидишь через поиск у аукциониста.")
-        card.primary.label:SetText("Поиск на аукционе")
+        card.summary:SetText(L("Требуется уровень %d"):format(row.level) .. "\n" .. L("+%.1f к оценке"):format(row.gain))
+        card.reward:SetText(priceCaption(row))
+        card.objectives:SetText(L("В кошельке %s"):format(rewardCoins(GetMoney())))
+        card.note:SetText(L("Актуальные лоты увидишь через поиск у аукциониста."))
+        card.primary.label:SetText(L("Поиск на аукционе"))
         card.primary:SetEnabled(true)
         return
     end
-    local status, red, green, blue = statusFor(row)
-    card.kicker:SetText(status .. (row.group and not row.ready and "  •  Группа" or ""))
+    local status = statusFor(row)
+    local priority = priorities[row.priority]
+    local red, green, blue = unpack(priority.color)
+    card.kicker:SetText(status .. "  •  " .. L(priority.label))
     card.kicker:SetTextColor(red, green, blue)
+    card.accent:SetColorTexture(red, green, blue, 0.85)
     card.heading:SetText(row.title)
-    local detail = "Уровень " .. row.level
+    local detail = L("Уровень %d"):format(row.level)
     if row.spot then
         local info = C_Map.GetMapInfo(row.spot.map)
         detail = detail .. ("\n%s  %.1f, %.1f"):format(info and info.name or "", row.spot.x, row.spot.y)
@@ -1083,22 +1130,21 @@ drawDetails = function(row)
         detail = detail .. "\n" .. row.section
     end
     card.summary:SetText(detail)
-    local reward = row.xp > 0 and ((row.active and "" or "≈ ") .. row.xp .. " опыта") or ""
-    if row.gold and row.gold > 0 then reward = reward .. (reward ~= "" and "  •  " or "") .. money(row.gold) end
-    if row.upgrade then reward = row.upgrade.name .. (reward ~= "" and "\n" .. reward or "") end
+    local reward = questRewardCaption(row, 13)
+    if row.upgrade then reward = reward .. (reward ~= "" and "\n" or "") .. row.upgrade.name end
     card.reward:SetText(reward)
     local lines = row.lines
     local objectives = {}
     for i = 1, math.min(6, #lines) do objectives[i] = "• " .. lines[i] end
-    if #lines > 6 then objectives[7] = "… ещё " .. (#lines - 6) end
+    if #lines > 6 then objectives[7] = L("… ещё %d"):format(#lines - 6) end
     if #objectives == 0 then
-        objectives[1] = row.ready and "Задание можно сдавать." or (row.active and "" or "Возьми задание у указанного NPC.")
+        objectives[1] = row.ready and L("Задание можно сдавать.") or (row.active and "" or L("Возьми задание у указанного NPC."))
     end
     card.objectives:SetText(table.concat(objectives, "\n"))
     card.note:SetText(row.note or "")
-    card.primary.label:SetText("Поставить метку")
+    card.primary.label:SetText(L("Поставить метку"))
     card.primary:SetEnabled(row.spot ~= nil)
-    card.track.label:SetText(row.active and C_QuestLog.GetQuestWatchType(row.id) and "Скрыть из трекера" or "Отслеживать")
+    card.track.label:SetText(row.active and C_QuestLog.GetQuestWatchType(row.id) and L("Скрыть из трекера") or L("Отслеживать"))
 end
 
 local function turnPage(amount)
@@ -1115,6 +1161,7 @@ local function setMode(nextMode)
 end
 
 local journalBinding
+local updateLocale
 local function applyJournalBinding()
     if InCombatLockdown() then return end
     ClearOverrideBindings(journalBinding)
@@ -1143,25 +1190,67 @@ local function createPanel()
     header:SetPoint("TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", -1, -1)
     header:SetHeight(41)
-    surface(header, {0.055, 0.085, 0.108, 1})
+    surface(header, {0.066, 0.103, 0.131, 1})
     header:EnableMouse(true)
     header:RegisterForDrag("LeftButton")
     header:SetScript("OnDragStart", function() panel:StartMoving() end)
     header:SetScript("OnDragStop", function() panel:StopMovingOrSizing() end)
     local title = label(header, "GameFontNormalHuge")
     title:SetPoint("LEFT", 19, 0)
-    title:SetText("Куда дальше")
+    title:SetText(L("Куда дальше"))
     title:SetTextColor(0.86, 0.95, 0.92)
     local close = control(header, "×", 27, function() panel:Hide() end)
     close:SetPoint("RIGHT", -12, 0)
     local refresh = iconControl(header, "Spell_Nature_TimeStop", "Обновить список", 27, render)
     refresh:SetPoint("RIGHT", close, "LEFT", -5, 0)
+    local languageMenu = CreateFrame("Frame", nil, header)
+    languageMenu:SetFrameLevel(header:GetFrameLevel() + 10)
+    languageMenu:SetSize(128, 128)
+    surface(languageMenu, {0.039, 0.075, 0.102, 1})
+    local languageButton = control(header, addon.GetLanguage().badge, 53, function()
+        languageMenu:SetShown(not languageMenu:IsShown())
+    end)
+    languageButton:SetPoint("RIGHT", refresh, "LEFT", -6, 0)
+    languageButton.label:SetPoint("CENTER", -5, 0)
+    for i, tilt in ipairs({-math.pi / 4, math.pi / 4}) do
+        local mark = languageButton:CreateTexture(nil, "ARTWORK")
+        mark:SetPoint("RIGHT", -15 + (i - 1) * 3, 0)
+        mark:SetSize(5, 2)
+        mark:SetColorTexture(0.65, 0.79, 0.86, 1)
+        mark:SetRotation(tilt)
+    end
+    buttonEdge(languageButton, 0.31, 0.55, 0.65)
+    languageButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(L("Язык интерфейса"))
+        GameTooltip:Show()
+    end)
+    languageButton:SetScript("OnLeave", GameTooltip_Hide)
+    languageMenu:SetPoint("TOPRIGHT", languageButton, "BOTTOMRIGHT", 0, -4)
+    local choices = {}
+    for i, language in ipairs(addon.languages) do
+        local caption = language.id == "auto" and L(language.name) or language.name
+        local choice = control(languageMenu, caption, 120, function()
+            languageMenu:Hide()
+            if InCombatLockdown() then print(L("Сменить язык после боя.")); return end
+            ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+            ForeverQuestAdvisorDB.language = language.id
+            updateLocale()
+        end)
+        choice:SetPoint("TOP", 0, -4 - (i - 1) * 30)
+        choice.edge = buttonEdge(choice, 0.48, 0.86, 0.74)
+        choice.edge:SetShown((ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.language or "auto") == language.id)
+        choices[i] = choice
+    end
+    languageMenu:Hide()
+    panel:HookScript("OnHide", function() languageMenu:Hide() end)
     tinsert(UISpecialFrames, panel:GetName())
 
     panel.tabs = {}
     for i, name in ipairs(modes) do
-        local tab = control(panel, name, 110, function() setMode(i) end)
+        local tab = control(panel, L(name), 110, function() setMode(i) end)
         tab:SetPoint("TOPLEFT", 14 + (i - 1) * 114, -49)
+        tab.edge = buttonEdge(tab, 0.47, 0.86, 0.73)
         panel.tabs[i] = tab
     end
     panel.status = label(panel, "GameFontHighlightSmall", 684)
@@ -1173,7 +1262,8 @@ local function createPanel()
         local button = CreateFrame("Button", nil, panel)
         button:SetSize(345, 38)
         button:SetPoint("TOPLEFT", 14, -106 - (i - 1) * 40)
-        button.fill = surface(button, {0.075, 0.10, 0.13, 1})
+        button.base = i % 2 == 0 and {0.060, 0.093, 0.123, 1} or {0.076, 0.112, 0.144, 1}
+        button.fill = surface(button, button.base)
         surface(button, {0.43, 0.8, 0.72, 0.09}, "HIGHLIGHT")
         button.rail = button:CreateTexture(nil, "ARTWORK")
         button.rail:SetPoint("TOPLEFT", 0, -6)
@@ -1186,6 +1276,15 @@ local function createPanel()
         button.detail:SetPoint("TOPLEFT", 10, -21)
         button.detail:SetTextColor(0.70, 0.79, 0.86)
         button.detail:SetWordWrap(false)
+        button.rewardBox = CreateFrame("Frame", nil, button)
+        button.rewardBox:SetSize(121, 16)
+        button.rewardBox:SetPoint("BOTTOMRIGHT", -5, 2)
+        surface(button.rewardBox, {0.031, 0.058, 0.082, 0.72})
+        local amount = label(button.rewardBox, "GameFontHighlight", 113)
+        amount:SetPoint("RIGHT", -5, 0)
+        amount:SetJustifyH("RIGHT")
+        amount:SetWordWrap(false)
+        button.rewardBox.amount = amount
         button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         button:EnableMouseWheel(true)
         button:SetScript("OnMouseWheel", function(_, delta) turnPage(delta < 0 and 1 or -1) end)
@@ -1218,7 +1317,7 @@ local function createPanel()
     local bindLabel = label(panel, "GameFontHighlightSmall")
     bindLabel:SetPoint("LEFT", bind, "RIGHT", 2, 0)
     local key = GetBindingKey("TOGGLEQUESTLOG")
-    bindLabel:SetText(key and ("Журнал на " .. key) or "Назначь клавишу журналу")
+    bindLabel:SetText(key and L("Журнал на %s"):format(key) or L("Назначь клавишу журналу"))
     bind:SetEnabled(key ~= nil)
     bind:SetScript("OnClick", function(self)
         if InCombatLockdown() then
@@ -1234,7 +1333,11 @@ local function createPanel()
     panel.card = card
     card:SetPoint("TOPLEFT", 369, -106)
     card:SetPoint("BOTTOMRIGHT", -14, 54)
-    surface(card, {0.06, 0.09, 0.116, 1})
+    surface(card, {0.063, 0.102, 0.132, 1})
+    card.accent = card:CreateTexture(nil, "ARTWORK")
+    card.accent:SetPoint("TOPLEFT", 0, 0)
+    card.accent:SetPoint("TOPRIGHT", 0, 0)
+    card.accent:SetHeight(2)
     card.kicker = label(card, "GameFontHighlightSmall", 297)
     card.kicker:SetPoint("TOPLEFT", 16, -14)
     card.heading = label(card, "GameFontNormalLarge", 297)
@@ -1281,7 +1384,7 @@ local function createPanel()
     card.itemButton:SetScript("OnEnter", function(self) compareItem(self, self.item) end)
     card.itemButton:SetScript("OnLeave", GameTooltip_Hide)
     card.preview:Hide()
-    card.primary = control(card, "Поставить метку", 148, function()
+    card.primary = control(card, L("Поставить метку"), 148, function()
         if not panel.selected or InCombatLockdown() then return end
         if mode == CHARACTER and characterView == "spells" then
             GameTooltip:SetOwner(card.primary, "ANCHOR_TOP")
@@ -1294,8 +1397,9 @@ local function createPanel()
         end
     end)
     card.primary.fill:SetColorTexture(0.12, 0.29, 0.24, 1)
+    buttonEdge(card.primary, 0.48, 0.83, 0.71)
     card.primary:SetPoint("BOTTOMLEFT", 16, 16)
-    card.track = control(card, "Отслеживать", 132, function()
+    card.track = control(card, L("Отслеживать"), 132, function()
         local row = panel.selected
         if not row or not row.active or InCombatLockdown() then return end
         if C_QuestLog.GetQuestWatchType(row.id) then C_QuestLog.RemoveQuestWatch(row.id)
@@ -1303,12 +1407,25 @@ local function createPanel()
         drawDetails(row)
     end)
     card.track:SetPoint("BOTTOMRIGHT", -16, 16)
-    card.characterToggle = control(card, "Заклинания", 132, function()
+    buttonEdge(card.track, 0.27, 0.40, 0.49)
+    card.characterToggle = control(card, L("Заклинания"), 132, function()
         characterView = characterView == "gear" and "spells" or "gear"
         setMode(CHARACTER)
     end)
     card.characterToggle:SetPoint("BOTTOMRIGHT", -16, 16)
+    buttonEdge(card.characterToggle, 0.27, 0.40, 0.49)
     card.characterToggle:Hide()
+    panel.updateLanguage = function()
+        title:SetText(L("Куда дальше"))
+        languageButton.label:SetText(addon.GetLanguage().badge)
+        bindLabel:SetText(key and L("Журнал на %s"):format(key) or L("Назначь клавишу журналу"))
+        for i, name in ipairs(modes) do panel.tabs[i].label:SetText(L(name)) end
+        local preference = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.language or "auto"
+        for i, language in ipairs(addon.languages) do
+            choices[i].edge:SetShown(preference == language.id)
+            choices[i].label:SetText(language.id == "auto" and L(language.name) or language.name)
+        end
+    end
 end
 
 local MINI_WIDTH, MINI_ROWS, MINI_HEIGHT = 342, 10, 478
@@ -1430,8 +1547,8 @@ local function updateCoordinates()
     if point then x, y = point:GetXY() end
     x, y = noSecret(x), noSecret(y)
     local target = destination and destination.spot
-    local currentText = x and y and ("Ты  " .. coordinatePair(x * 100, y * 100)) or "Ты  —"
-    local targetText = target and ("Цель  " .. coordinatePair(target.x, target.y))
+    local currentText = L("Ты") .. "  " .. (x and y and coordinatePair(x * 100, y * 100) or "—")
+    local targetText = target and (L("Цель") .. "  " .. coordinatePair(target.x, target.y))
     local coords = compact.coordinates
     if coords.current:GetText() ~= currentText then coords.current:SetText(currentText) end
     if coords.target:GetText() ~= targetText then coords.target:SetText(targetText) end
@@ -1491,8 +1608,8 @@ local function updateNavigation()
     if current then
         if current.measured then
             local meters = current.yards * 0.9144
-            text = meters < 1000 and ("%d м"):format(math.floor(meters + 0.5))
-                or (("%.1f км"):format(meters / 1000):gsub("%.", ","))
+            text = meters < 1000 and (L("%d м")):format(math.floor(meters + 0.5))
+                or ((L("%.1f км")):format(meters / 1000):gsub("%.", ","))
         elseif map == destination.map then
             text = ("%.1f, %.1f"):format(spot.x, spot.y)
         end
@@ -1504,14 +1621,14 @@ end
 
 startNavigation = function(row, openMap)
     if InCombatLockdown() then
-        print("Куда дальше: открой маршрут после боя.")
+        print(L("Куда дальше: открой маршрут после боя."))
         return
     end
     local spot = row.spot
     local nativeMap
     if row.cellarRoute then
         local x, y = row.cellarRoute[1], row.cellarRoute[2]
-        spot = {map = RIVERGLADES, x = x, y = y, npc = row.cellarRoute[3]}
+        spot = {map = RIVERGLADES, x = x, y = y, npc = L(row.cellarRoute[3])}
     end
     if not spot and row.active then spot, nativeMap = nativeQuestPoint(row.id, questContext(false)) end
     local map = spot and spot.map or nativeMap
@@ -1564,19 +1681,19 @@ end
 local ARRIVAL_HEIGHT = 53
 
 local function questInstructions(row)
-    if row.ready then return {"Сдай задание" .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
-    if not row.active then return {"Возьми задание" .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
+    if row.ready then return {L("Сдай задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
+    if not row.active then return {L("Возьми задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
     if row.pending and #row.pending > 0 then return row.pending end
-    return {"Открой описание задания на карте."}
+    return {L("Открой описание задания на карте.")}
 end
 
 local function showQuestTooltip(owner, quest)
     GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
     GameTooltip:SetText(quest.title)
-    GameTooltip:AddLine("Что сделать", 0.62, 0.93, 0.81)
+    GameTooltip:AddLine(L("Что сделать"), 0.62, 0.93, 0.81)
     if quest.cellarGuide then
         GameTooltip:AddLine(quest.cellarGuide, 0.93, 0.96, 1, true)
-        GameTooltip:AddLine("Вход в подвал — 49,9 · 46,0", 0.71, 0.81, 0.86)
+        GameTooltip:AddLine(L("Вход в подвал — 49,9 · 46,0"), 0.71, 0.81, 0.86)
     end
     for _, line in ipairs(questInstructions(quest)) do
         GameTooltip:AddLine("• " .. line, 0.93, 0.96, 1, true)
@@ -1591,14 +1708,14 @@ local function showQuestTooltip(owner, quest)
         GameTooltip:AddLine(" ")
         local priority = priorities[quest.priority or 2]
         local r, g, b = unpack(priority.color)
-        GameTooltip:AddLine(priority.label, r, g, b)
+        GameTooltip:AddLine(L(priority.label), r, g, b)
         GameTooltip:AddLine(quest.priorityReason, 0.90, 0.93, 0.97, true)
     end
     if quest.chainNote and quest.chainNote ~= quest.priorityReason then
         GameTooltip:AddLine(quest.chainNote, 0.74, 0.85, 0.88, true)
     end
     if quest.xpRate then
-        GameTooltip:AddLine(("Примерно %d опыта/мин с дорогой"):format(quest.xpRate), 0.71, 0.81, 0.86)
+        GameTooltip:AddLine((L("Примерно %d опыта/мин с дорогой")):format(quest.xpRate), 0.71, 0.81, 0.86)
     end
     GameTooltip:Show()
 end
@@ -1618,12 +1735,12 @@ drawCompact = function(rows, emptyMessage)
         local card = compact.arrival
         local goals = questInstructions(arrival)
         card:SetPoint("TOPLEFT", 9, -43 - arrivalIndex * 36)
-        card.title:SetText(arrivalIndex == 0 and arrival.title or "Что сделать")
+        card.title:SetText(arrivalIndex == 0 and arrival.title or L("Что сделать"))
         card.goal:SetText(arrival.cellarGuide or (goals[1] .. (#goals > 1 and ("  +%d"):format(#goals - 1) or "")))
     end
     compact.arrival:SetShown(arrival ~= nil)
     compact:SetHeight(MINI_HEIGHT + (arrival and ARRIVAL_HEIGHT or 0))
-    compact.message:SetText(#rows == 0 and not arrival and (emptyMessage or "В этом списке пока пусто.") or "")
+    compact.message:SetText(#rows == 0 and not arrival and (emptyMessage or L("В этом списке пока пусто.")) or "")
     compact.range:SetText(#rows == 0 and "" or ("%d–%d / %d"):format(offset + 1, math.min(offset + MINI_ROWS, #rows), #rows))
     compact.previous:SetEnabled(offset > 0)
     compact.next:SetEnabled(offset + MINI_ROWS < #rows)
@@ -1648,7 +1765,7 @@ drawCompact = function(rows, emptyMessage)
             button.title:SetTextColor(r, g, b)
             button.detail:SetTextColor(r, g, b)
             local giver = not row.active and row.spot and row.spot.npc
-            button.detail:SetText(giver and not row.chainReward and ("Взять у " .. giver) or row.priorityShort)
+            button.detail:SetText(giver and not row.chainReward and L("Взять у %s"):format(giver) or row.priorityShort)
             local reward = experienceReward(row, maximum)
             if row.gold and row.gold > 0 then
                 reward = reward .. (reward ~= "" and "   " or "") .. rewardCoins(row.gold)
@@ -1686,7 +1803,7 @@ local function refreshCompact()
         end
         if ring and row.id == ringID then
             row.chainReward = ring
-            row.chainNote = ("Этап %d из %d. Награда в финале — %s. На бои арены нужна группа.")
+            row.chainNote = (L("Этап %d из %d. Награда в финале — %s. На бои арены нужна группа."))
                 :format(stage, #ringSteps, ring.name)
         end
         rankQuest(row, context.level)
@@ -1696,15 +1813,15 @@ local function refreshCompact()
         prepare(row)
         if row.ready then ready[#ready + 1] = row else work[#work + 1] = row end
     end
-    compact.count:SetText(("%d  /  %d к сдаче"):format(total or #rows, #ready))
+    compact.count:SetText((L("%d  /  %d к сдаче")):format(total or #rows, #ready))
     if tab == "new" or tab == "now" then
         local generation = miniGeneration
         local recommended = tab == "now"
         if recommended and #visibleRows == 0 then
             sortPriority(rows)
-            drawCompact(rows, "Ищу подходящие задания…")
+            drawCompact(rows, L("Ищу подходящие задания…"))
         else
-            drawCompact(visibleRows, "Ищу подходящие задания…")
+            drawCompact(visibleRows, L("Ищу подходящие задания…"))
         end
         scanNearby(context, active, function()
             return compact:IsShown() and compact.body:IsShown() and miniGeneration == generation
@@ -1716,13 +1833,13 @@ local function refreshCompact()
                 rows = found
             end
             sortPriority(rows)
-            drawCompact(rows, recommended and "Подходящих заданий пока нет." or "Новых заданий поблизости нет.")
+            drawCompact(rows, recommended and L("Подходящих заданий пока нет.") or L("Новых заданий поблизости нет."))
         end)
         return
     end
     local list = tab == "ready" and ready or work
     sortPriority(list)
-    drawCompact(list, tab == "ready" and "Нет заданий к сдаче." or "Нет активных заданий.")
+    drawCompact(list, tab == "ready" and L("Нет заданий к сдаче.") or L("Нет активных заданий."))
 end
 
 local function scrollCompact(amount)
@@ -1785,7 +1902,7 @@ local function createCompact()
     end
     local heading = label(header, "GameFontHighlightLarge")
     heading:SetPoint("LEFT", 10, 0)
-    heading:SetText("Задания")
+    heading:SetText(L("Задания"))
     compact.count = label(header, "GameFontHighlightSmall", 102)
     compact.count:SetPoint("LEFT", heading, "RIGHT", 11, 0)
     compact.count:SetTextColor(0.65, 0.77, 0.81)
@@ -1804,14 +1921,14 @@ local function createCompact()
     coords:EnableMouse(true)
     coords:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Координаты карты")
+        GameTooltip:SetText(L("Координаты карты"))
         local map = C_Map.GetBestMapForUnit("player")
         local here = map and C_Map.GetMapInfo(map)
         local spot = destination and destination.spot
         local there = spot and C_Map.GetMapInfo(spot.map)
-        if here then GameTooltip:AddLine("Ты — " .. here.name, 0.89, 0.95, 0.98) end
-        if there then GameTooltip:AddLine("Цель — " .. there.name, 0.67, 0.94, 0.81) end
-        GameTooltip:AddLine("X — слева направо, Y — сверху вниз.", 0.75, 0.83, 0.9)
+        if here then GameTooltip:AddLine(L("Ты") .. " — " .. here.name, 0.89, 0.95, 0.98) end
+        if there then GameTooltip:AddLine(L("Цель") .. " — " .. there.name, 0.67, 0.94, 0.81) end
+        GameTooltip:AddLine(L("X — слева направо, Y — сверху вниз."), 0.75, 0.83, 0.9)
         GameTooltip:Show()
     end)
     coords:SetScript("OnLeave", GameTooltip_Hide)
@@ -1821,14 +1938,19 @@ local function createCompact()
     compact.body:SetPoint("TOPLEFT", 0, -38)
     compact.body:SetPoint("BOTTOMRIGHT")
     compact.tabs, compact.rows = {}, {}
-    for i, spec in ipairs({{"now", "Сейчас"}, {"work", "В работе"}, {"ready", "? Сдать"}, {"new", "! Взять"}}) do
+    local sections = {{"now", "Сейчас"}, {"work", "В работе"}, {"ready", "? Сдать"}, {"new", "! Взять"}}
+    for i, spec in ipairs(sections) do
         local key = spec[1]
-        local button = control(compact.body, spec[2], 77, function()
+        local button = control(compact.body, L(spec[2]), 77, function()
             tab, offset, visibleRows = key, 0, {}
             refreshCompact()
         end)
         button:SetPoint("TOPLEFT", 9 + (i - 1) * 82, -7)
         compact.tabs[key] = button
+    end
+    compact.updateLanguage = function()
+        heading:SetText(L("Задания"))
+        for _, spec in ipairs(sections) do compact.tabs[spec[1]].label:SetText(L(spec[2])) end
     end
     compact.message = label(compact.body, "GameFontHighlightSmall", 270)
     compact.message:SetPoint("TOPLEFT", 13, -51)
@@ -1895,9 +2017,9 @@ local function createCompact()
                 GameTooltip:SetQuestLogItem(reward.kind, reward.index, reward.questID)
             else
                 GameTooltip:SetHyperlink(reward.link)
-                GameTooltip:AddLine("Награда за финал цепочки.", 0.54, 0.94, 0.73, true)
+                GameTooltip:AddLine(L("Награда за финал цепочки."), 0.54, 0.94, 0.73, true)
             end
-            if reward.gain then GameTooltip:AddLine("Апгрейд по оценке статов выбранной роли.", 0.54, 0.94, 0.73, true) end
+            if reward.gain then GameTooltip:AddLine(L("Апгрейд по оценке статов выбранной роли."), 0.54, 0.94, 0.73, true) end
             GameTooltip:Show()
         end)
         item:SetScript("OnLeave", GameTooltip_Hide)
@@ -1946,7 +2068,7 @@ local function createCompact()
     navigation.detail:SetWordWrap(false)
     navigation.pin = label(navigation, "GameFontHighlightSmall")
     navigation.pin:SetPoint("TOP", navigation.detail, "BOTTOM", 0, -2)
-    navigation.pin:SetText("Закреплено")
+    navigation.pin:SetText(L("Закреплено"))
     navigation.pin:SetTextColor(0.60, 0.91, 0.78)
     navigation.pin:SetShadowOffset(1, -1)
     local routeButton = CreateFrame("Button", nil, navigation)
@@ -1955,8 +2077,8 @@ local function createCompact()
     routeButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     routeButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Маршрут")
-        GameTooltip:AddLine("ЛКМ — скрыть стрелку. ПКМ — закрепить на экране.", 0.83, 0.91, 0.93, true)
+        GameTooltip:SetText(L("Маршрут"))
+        GameTooltip:AddLine(L("ЛКМ — скрыть стрелку. ПКМ — закрепить на экране."), 0.83, 0.91, 0.93, true)
         GameTooltip:Show()
     end)
     routeButton:SetScript("OnLeave", GameTooltip_Hide)
@@ -1990,6 +2112,23 @@ expandReview = function(nextMode)
     if nextMode then setMode(nextMode) else render() end
 end
 
+updateLocale = function()
+    GameTooltip_Hide()
+    if panel then panel.updateLanguage() end
+    if compact then compact.updateLanguage() end
+    if navigation then navigation.pin:SetText(L("Закреплено")) end
+    if arrival then
+        local context = questContext(false)
+        for _, row in ipairs(activeRows(context)) do
+            if row.id == arrival.id then arrival = row; break end
+        end
+    end
+    refreshCompact()
+    updateCoordinates()
+    updateNavigation()
+    render()
+end
+
 local function toggleCompact(fromJournal)
     createCompact()
     if fromJournal and panel and panel:IsShown() then panel:Hide() end
@@ -2015,20 +2154,20 @@ SlashCmdList.FOREVERQUESTADVISOR = function(command)
         if replaceTracker() then refreshCompact() end
     elseif role then
         if role ~= "auto" and not roleWeights[role] then
-            print("Роли: auto, fire, caster, healer, melee, agility, ranged, tank.")
+            print(L("Роли: auto, fire, caster, healer, melee, agility, ranged, tank."))
             return
         end
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.gearRole = role ~= "auto" and role or nil
-        print("Оценка экипировки — " .. role)
+        print(L("Оценка экипировки — %s"):format(role))
         refreshCompact()
         render()
     elseif command == "role" then
-        print("Роли: auto, fire, caster, healer, melee, agility, ranged, tank.")
+        print(L("Роли: auto, fire, caster, healer, melee, agility, ranged, tank."))
     elseif command == "targets" then
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.hideUnitObjectives = not ForeverQuestAdvisorDB.hideUnitObjectives
-        print(ForeverQuestAdvisorDB.hideUnitObjectives and "Подсказки целей выключены." or "Подсказки целей включены.")
+        print(ForeverQuestAdvisorDB.hideUnitObjectives and L("Подсказки целей выключены.") or L("Подсказки целей включены."))
     elseif command == "character" then
         expandReview(CHARACTER)
     elseif command == "обзор" or command == "review" then

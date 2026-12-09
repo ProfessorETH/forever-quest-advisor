@@ -2,11 +2,13 @@
 
 Бета для World of Warcraft Forever. Панель заданий показывает ближайшие цели, награды, координаты и причину приоритета. Наведи курсор на моба, чтобы увидеть, для какого активного задания его нужно убить и сколько целей уже засчитано.
 
-**English:** A quest tracker and character companion for WoW Forever 1.60.1. Prioritizes quests, shows rewards, guides you with an arrow, and compares gear against what you're wearing. The in-game interface is currently in Russian.
+**English:** A quest tracker and character companion for WoW Forever 1.60.1. It prioritizes quests, shows rewards, guides you with an arrow, and compares gear. Open `/fqa review` and use the language menu in the top-right corner to pick **English**.
+
+**Deutsch:** Quest- und Ausrüstungshilfe für WoW Forever 1.60.1. Öffne `/fqa review` und wähle oben rechts **Deutsch**. Ein Rechtsklick auf eine Quest blendet den Wegpfeil ein.
 
 ## Как выглядит в игре
 
-**Карточка задания** показывает модель NPC, если для текущего этапа известна цель.
+**Обзор заданий** выделяет приоритет цветом и показывает награды в отдельной колонке со значком XP и игровыми монетами. В карточке справа видна модель NPC, если цель текущего этапа известна.
 
 ![Карточка сдачи «Адмирал Ламора» с моделью начальника порта](.previews/quest-npc.png)
 
@@ -33,6 +35,10 @@
 3. Введи `/fqa`. ЛКМ по заданию открывает карту, ПКМ включает стрелку. ПКМ по стрелке закрепляет её.
 
 На чистой установке помощник использует игровой журнал и доступные точки клиента. QuestieDB или Questie добавляют точки и доступные задания из базы. Auctionator можно поставить отдельно как дополнительный источник цен.
+
+## Язык
+
+Открой `/fqa review` и нажми **RU**, **EN** или **DE** рядом с кнопкой обновления. Русский, английский и немецкий переключаются сразу. Режим **Авто** следует языку клиента среди поддерживаемых языков. Для остальных клиентов используется английский. Названия квестов, предметов и тексты целей берутся из игры на языке клиента.
 
 ## Команды
 

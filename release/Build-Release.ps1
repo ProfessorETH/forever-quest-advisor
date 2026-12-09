@@ -14,7 +14,7 @@ if (-not (Select-String -LiteralPath $toc -Pattern '^## Interface:\s+16001\s*$' 
     throw 'Check the Forever interface number before publishing this build.'
 }
 
-$files = @("$addonName.toc", 'Advisor.lua', 'Targets.lua', 'Experience.tga', 'RouteArrow.tga', 'README.md')
+$files = @("$addonName.toc", 'Localization.lua', 'Advisor.lua', 'Targets.lua', 'Experience.tga', 'XPBadge.tga', 'RouteArrow.tga', 'README.md')
 foreach ($name in $files) {
     if (-not (Test-Path -LiteralPath (Join-Path $addonDirectory $name) -PathType Leaf)) {
         throw "Missing release file: $name"

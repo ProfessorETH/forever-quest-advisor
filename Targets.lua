@@ -1,6 +1,5 @@
+local _, addon = ...
 local byCreature, byName, dirty = {}, {}, true
-local russian = GetLocale() == "ruRU"
-local fightLabel = russian and "Убить" or "Kill"
 
 local function readable(value)
     if not issecretvalue or not issecretvalue(value) then return value end
@@ -18,6 +17,7 @@ local function objectiveName(text)
     name = name:gsub("^%s*%d+%s*/%s*%d+%s*", ""):gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
     name = name:gsub("^%s*", ""):gsub("%s*:%s*$", ""):gsub("%s*$", "")
     name = name:gsub("%s+slain$", ""):gsub("%s+убито$", ""):gsub("%s+убит$", ""):gsub("%s+убита$", "")
+    name = name:gsub("%s+getötet$", "")
     name = name:gsub("%s*%-%s*$", ""):gsub("%s*—%s*$", ""):gsub("%s*–%s*$", "")
     return name ~= "" and name:lower() or nil
 end
@@ -89,7 +89,7 @@ local function addTargetDetails(tooltip, data)
             if not seen[row] then
                 seen[row] = true
                 local progress = row.total and row.count and ("%d/%d"):format(row.count, row.total) or ""
-                tooltip:AddDoubleLine(fightLabel .. "  -  " .. row.title, progress, 1, 0.78, 0.43, 0.62, 0.91, 0.78)
+                tooltip:AddDoubleLine(addon.L("Убить") .. "  -  " .. row.title, progress, 1, 0.78, 0.43, 0.62, 0.91, 0.78)
             end
         end
     end
