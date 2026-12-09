@@ -238,14 +238,17 @@ local function updateChartLabels()
             label:SetMaxLines(2)
             label:SetJustifyH("CENTER")
             label:SetJustifyV("MIDDLE")
-            label:SetShadowOffset(0, 0)
+            label:SetShadowColor(0.10, 0.075, 0.045, 0.95)
+            label:SetShadowOffset(1, -1)
             atlas.chartLabels[i] = label
         end
         label:SetFontObject(spot.region and "GameFontNormalSmall" or "GameFontHighlight")
+        local font, size = label:GetFont()
+        if font then label:SetFont(font, size, "OUTLINE") end
         local map = spot.region and C_Map.GetMapInfo(spot.id)
         local name = spot.region and map and map.name
         if not spot.region and C_Map.GetAreaInfo then name = C_Map.GetAreaInfo(spot.id) end
-        local color = spot.region and {0.27, 0.29, 0.24} or {0.15, 0.12, 0.07}
+        local color = spot.region and {0.91, 0.84, 0.66} or {1, 0.96, 0.82}
         label:SetTextColor(unpack(color))
         label:SetText(name or "")
         label:SetShown(name ~= nil)

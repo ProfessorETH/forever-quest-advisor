@@ -1,10 +1,9 @@
 """Draw the FQA Riverglades chart from hand-plotted, normalized waypoints."""
 
-import math
 import random
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 
 WIDTH, HEIGHT = 2048, 1365
@@ -13,6 +12,7 @@ WATER = "#a3c6c2"
 WATER_EDGE = "#496e69"
 ROAD_EDGE = "#776044"
 ROAD = "#fff1bd"
+TERRAIN_ART = Path(__file__).with_name("art") / "riverglades-terrain.jpg"
 
 # Locations are expressed in the same 0–100 axes as the game's quest coordinates.
 COAST = [
@@ -77,9 +77,17 @@ def polygon(draw, points, color, outline=None, width=1):
 
 def build():
     rng = random.Random(2548)
-    map_image = Image.new("RGB", (WIDTH, HEIGHT), WATER)
+    sea_grain = Image.new("L", (256, 171))
+    sea_grain.putdata([max(0, min(255, round(rng.gauss(142, 8)))) for _ in range(256 * 171)])
+    sea_grain = sea_grain.resize((WIDTH, HEIGHT), Image.Resampling.BICUBIC)
+    map_image = ImageOps.colorize(sea_grain, "#648c89", "#c5dace")
     draw = ImageDraw.Draw(map_image)
     shore = curve(COAST)
+    sea_strokes = ImageDraw.Draw(map_image)
+    for _ in range(520):
+        x, y = rng.uniform(68, 105), rng.uniform(0, 100)
+        length = rng.uniform(.25, 1.8)
+        line(sea_strokes, [(x, y), (x + length, y)], rng.choice(("#8eaaa4", "#acc4b8", "#b8d2c7")), 2)
     for offset, color in [(3.1, "#b4d2cc"), (1.35, "#87aca5")]:
         line(draw, [(x + offset, y) for x, y in shore], color, 3)
     land_mask = Image.new("L", map_image.size)
@@ -90,35 +98,22 @@ def build():
     accents.ellipse((800, 620, 1610, 1320), fill="#bac598")
     accents.ellipse((-380, -430, 1120, 940), fill="#c6b898")
     land = land.filter(ImageFilter.GaussianBlur(radius=105))
+    with Image.open(TERRAIN_ART) as source:
+        terrain = ImageOps.fit(source.convert("RGB"), map_image.size, Image.Resampling.LANCZOS)
+    terrain = ImageEnhance.Color(terrain).enhance(0.76)
+    land = Image.blend(land, terrain, 0.73)
     map_image.paste(land, mask=land_mask)
     draw = ImageDraw.Draw(map_image)
     for axis in range(10, 100, 10):
-        line(draw, [(axis, 0), (axis, 100)], "#c6c29f", 1)
-        line(draw, [(0, axis), (100, axis)], "#c6c29f", 1)
+        line(draw, [(axis, 0), (axis, 100)], "#b9b08b", 1)
+        line(draw, [(0, axis), (100, axis)], "#b9b08b", 1)
     for outline in ISLANDS:
         shape = curve([*outline, outline[0]])
-        polygon(draw, shape, "#d2ceaa", WATER_EDGE, 3)
+        island_mask = Image.new("L", map_image.size)
+        polygon(ImageDraw.Draw(island_mask), shape, 255)
+        map_image.paste(land, mask=island_mask)
+        line(draw, shape, WATER_EDGE, 3)
     line(draw, shore, WATER_EDGE, 4)
-
-    # Decorative relief belongs to the chart style. It is not survey elevation.
-    for cx, cy, rx, ry in [(22, 24, 22, 14), (26, 44, 15, 9), (34, 15, 17, 7),
-                            (8, 56, 13, 9), (33, 75, 10, 10), (13, 88, 14, 8),
-                            (66, 21, 12, 8), (72, 41, 9, 6), (64, 90, 9, 6)]:
-        for _ in range(20):
-            angle, distance = rng.uniform(0, math.tau), math.sqrt(rng.random())
-            x = cx + math.cos(angle) * rx * distance
-            y = cy + math.sin(angle) * ry * distance
-            size = rng.uniform(.8, 2.0)
-            if not (1 < x < 97 and 1 < y < 97 and land_mask.getpixel(tuple(map(int, pixel((x, y)))))):
-                continue
-            line(draw, [(x-size, y+.7*size), (x, y-size), (x+.8*size, y+.65*size)], "#a49472", 2)
-            line(draw, [(x, y-size), (x+.2*size, y+.12*size), (x+.55*size, y+.65*size)], "#b1a181", 2)
-
-    for _ in range(310):
-        x, y = rng.uniform(28, 77), rng.uniform(20, 92)
-        if not land_mask.getpixel(tuple(map(int, pixel((x, y))))):
-            continue
-        line(draw, [(x-.15, y+.22), (x, y-.19), (x+.15, y+.22)], "#8c9d79", 2)
 
     river = curve(RIVER)
     line(draw, river, "#5d8780", 27)
