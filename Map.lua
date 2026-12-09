@@ -2,8 +2,11 @@ local addonName, addon = ...
 local L = addon.L
 local atlas
 local assets = "Interface\\AddOns\\" .. addonName .. "\\"
+local localMapTextures = "Interface\\AddOns\\ForeverQuestAdvisorHD\\Textures\\"
 local PAGE_SIZE = 6
-local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 548, 332, 398
+local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 638, 354, 465
+local OVERLAY_WIDTH, OVERLAY_HEIGHT, OVERLAY_ALPHA = 870, 580, 0.60
+local TURN = 2 * math.pi
 local bronze = {0.52, 0.35, 0.19, 1}
 local leather = {0.11, 0.074, 0.049, 1}
 local gold = {0.98, 0.80, 0.49}
@@ -120,6 +123,15 @@ local function place(marker, x, y)
     marker:SetPoint("CENTER", atlas.art, "TOPLEFT", atlas.art:GetWidth() * x, -atlas.art:GetHeight() * y)
 end
 
+local function setMapTile(texture, file)
+    if ForeverQuestAdvisorHD and ForeverQuestAdvisorHD[file] then
+        texture:SetTexture(localMapTextures .. file .. ".png", nil, nil, "LINEAR")
+    else
+        texture:SetTexture(file, nil, nil, "TRILINEAR")
+    end
+    texture:SetAlpha(atlas.overlay and OVERLAY_ALPHA or 1)
+end
+
 local function tileTexture(pool, index, layer, sublevel)
     local texture = pool[index]
     if not texture then
@@ -159,7 +171,7 @@ local function loadExploration()
                     local height = math.min(layer.tileHeight, area.textureHeight - y)
                     if width > 0 and height > 0 then
                         local texture = tileTexture(atlas.explored, #pieces + 1, "ARTWORK", area.isDrawOnTopLayer and 1 or 0)
-                        texture:SetTexture(file, nil, nil, "TRILINEAR")
+                        setMapTile(texture, file)
                         texture:Show()
                         pieces[#pieces + 1] = {
                             x = area.offsetX + x, y = area.offsetY + y, width = width, height = height,
@@ -188,7 +200,7 @@ local function updateMapArt()
         atlas.tileCount = math.min(total, #selected.tiles)
         for i = 1, atlas.tileCount do
             local tile = tileTexture(atlas.tiles, i, "BACKGROUND")
-            tile:SetTexture(selected.tiles[i], nil, nil, "TRILINEAR")
+            setMapTile(tile, selected.tiles[i])
             tile:Show()
         end
     end
@@ -221,22 +233,56 @@ local function drawGeometry()
     for _, pin in ipairs(atlas.pins) do
         if pin.row then place(pin, pin.row.spot.x / 100, pin.row.spot.y / 100) end
     end
+    if atlas.player.x then place(atlas.player, atlas.player.x, atlas.player.y) end
+    if atlas.waypoint.x then place(atlas.waypoint, atlas.waypoint.x, atlas.waypoint.y) end
 end
 
-local function updatePosition()
+local function updatePlayer(delta)
+    local marker = atlas.player
     local position = C_Map.GetPlayerMapPosition(atlas.mapID, "player")
     local x, y = coordinates(position)
-    atlas.player:SetShown(atlas.layer ~= nil and x ~= nil and y ~= nil and x >= 0 and x <= 1 and y >= 0 and y <= 1)
-    if atlas.player:IsShown() then
-        place(atlas.player, x, y)
-        local facing = GetPlayerFacing and known(GetPlayerFacing())
-        if facing then atlas.player.arrow:SetRotation(facing) end
+    atlas.playerX, atlas.playerY = x, y
+    local visible = atlas.layer ~= nil and type(x) == "number" and type(y) == "number"
+        and x >= 0 and x <= 1 and y >= 0 and y <= 1
+    marker:SetShown(visible)
+    if not visible then
+        marker.x, marker.y, marker.facing = nil, nil, nil
+        return
     end
+    local fraction = delta and 1 - math.exp(-delta * 32) or 1
+    if marker.x and math.abs(x - marker.x) + math.abs(y - marker.y) < 0.08 then
+        if math.abs(x - marker.x) > 0.00005 then x = marker.x + (x - marker.x) * fraction end
+        if math.abs(y - marker.y) > 0.00005 then y = marker.y + (y - marker.y) * fraction end
+    end
+    if x ~= marker.x or y ~= marker.y then
+        marker.x, marker.y = x, y
+        place(marker, x, y)
+    end
+    local facing = GetPlayerFacing and known(GetPlayerFacing())
+    if type(facing) == "number" then
+        if marker.facing then
+            local difference = (facing - marker.facing + math.pi) % TURN - math.pi
+            if math.abs(difference) > 0.003 then facing = (marker.facing + difference * fraction) % TURN end
+        end
+        if facing ~= marker.facing then
+            marker.facing = facing
+            marker.arrow:SetRotation(facing)
+        end
+    end
+end
+
+local function updatePositionText()
     local waypoint = C_Map.GetUserWaypoint and C_Map.GetUserWaypoint()
     local point = waypoint and waypoint.uiMapID == atlas.mapID and waypoint.position
     local wx, wy = coordinates(point)
     atlas.waypoint:SetShown(atlas.layer ~= nil and wx ~= nil and wy ~= nil)
-    if atlas.waypoint:IsShown() then place(atlas.waypoint, wx, wy) end
+    if atlas.waypoint:IsShown() then
+        if wx ~= atlas.waypoint.x or wy ~= atlas.waypoint.y then place(atlas.waypoint, wx, wy) end
+        atlas.waypoint.x, atlas.waypoint.y = wx, wy
+    else
+        atlas.waypoint.x, atlas.waypoint.y = nil, nil
+    end
+    local x, y = atlas.playerX, atlas.playerY
     local here = x and y and (L("Ты") .. (" %.1f / %.1f"):format(x * 100, y * 100)) or ""
     atlas.coords:SetText(here)
 end
@@ -295,11 +341,12 @@ local function drawPins()
         local pin = atlas.pins[i]
         if not pin then
             pin = CreateFrame("Button", nil, atlas.art)
-            pin:SetSize(26, 26)
+            pin:SetSize(28, 28)
             pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             local badge = pin:CreateTexture(nil, "BACKGROUND")
             badge:SetAllPoints()
             badge:SetTexture(assets .. "AtlasBadge.tga")
+            pin.badge = badge
             pin.mark = caption(pin, "GameFontNormalLarge", 20)
             pin.mark:SetPoint("CENTER")
             pin.mark:SetJustifyH("CENTER")
@@ -321,6 +368,7 @@ local function drawPins()
         local mark, r, g, b = questMark(row)
         pin.mark:SetText(mark)
         pin.mark:SetTextColor(r, g, b)
+        pin.badge:SetVertexColor(row.active and not row.ready and 0.67 or 1, 0.97, row.active and not row.ready and 1 or 0.84)
         pin:SetAlpha(atlas.selected == row and 1 or 0.88)
         pin:SetShown(atlas.layer ~= nil)
     end
@@ -332,15 +380,40 @@ end
 
 local function sizeAtlas(layer)
     local ratio = layer and layer.layerHeight / layer.layerWidth or 0.66
-    local mapHeight = math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, MAP_WIDTH * ratio)))
-    local width, height = MAP_WIDTH + 270, mapHeight + 206
+    local mapWidth = atlas.overlay and OVERLAY_WIDTH or MAP_WIDTH
+    local mapHeight = atlas.overlay and math.floor(math.min(OVERLAY_HEIGHT, mapWidth * ratio))
+        or math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, mapWidth * ratio)))
+    local width, height = mapWidth, mapHeight
+    if not atlas.overlay then width, height = width + 270, height + 206 end
     local scale = math.min(1, (UIParent:GetWidth() - 30) / width, (UIParent:GetHeight() - 30) / height)
     atlas:SetScale(scale)
     atlas:SetSize(width, height)
-    atlas.canvas:SetSize(MAP_WIDTH, mapHeight)
-    local offset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
+    atlas.canvas:SetSize(mapWidth, mapHeight)
+    local offset = not atlas.overlay and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
     atlas:ClearAllPoints()
     atlas:SetPoint("CENTER", UIParent, "CENTER", offset and offset[1] / scale or 0, offset and offset[2] / scale or 0)
+end
+
+local function setOverlay(enabled)
+    atlas.overlay = enabled
+    atlas.header:SetShown(not enabled)
+    atlas.side:SetShown(not enabled)
+    atlas.detail:SetShown(not enabled)
+    atlas.coords:SetShown(not enabled)
+    atlas.border:SetShown(not enabled)
+    atlas.inset:SetShown(not enabled)
+    atlas.canvasMat:SetShown(not enabled)
+    atlas:EnableMouse(not enabled)
+    atlas.canvas:EnableMouse(not enabled)
+    atlas.canvas:EnableMouseWheel(not enabled)
+    atlas.canvas:ClearAllPoints()
+    atlas.canvas:SetPoint("TOPLEFT", enabled and 0 or 13, enabled and 0 or -45)
+    atlas.dragX = nil
+    for _, texture in ipairs(atlas.tiles) do texture:SetAlpha(enabled and OVERLAY_ALPHA or 1) end
+    for _, texture in ipairs(atlas.explored) do texture:SetAlpha(enabled and OVERLAY_ALPHA or 1) end
+    local base = atlas.layers and atlas.layers[1]
+    sizeAtlas(base and base.layer)
+    drawGeometry()
 end
 
 local function setMap(mapID, requested)
@@ -349,7 +422,10 @@ local function setMap(mapID, requested)
     local changed = atlas.mapID ~= mapID
     atlas.mapID, atlas.parent = mapID, info.parentMapID
     atlas.page = 1
-    if changed then atlas.zoom, atlas.panX, atlas.panY = 1, 0, 0 end
+    if changed then
+        atlas.zoom, atlas.panX, atlas.panY = 1, 0, 0
+        atlas.player.x, atlas.player.y, atlas.player.facing = nil, nil, nil
+    end
     atlas.zone:SetText(info.name)
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
@@ -380,7 +456,8 @@ local function setMap(mapID, requested)
     end
     drawPins()
     drawGeometry()
-    updatePosition()
+    updatePlayer()
+    updatePositionText()
     drawList()
     return true
 end
@@ -393,13 +470,15 @@ local function createAtlas()
     window:SetClampedToScreen(true)
     window:EnableMouse(true)
     window:SetMovable(true)
-    fill(window, "BACKGROUND", bronze)
+    window.border = fill(window, "BACKGROUND", bronze)
     local inset = window:CreateTexture(nil, "BORDER")
     inset:SetPoint("TOPLEFT", 2, -2)
     inset:SetPoint("BOTTOMRIGHT", -2, 2)
     inset:SetColorTexture(unpack(leather))
+    window.inset = inset
 
     local header = CreateFrame("Frame", nil, window)
+    window.header = header
     header:SetPoint("TOPLEFT", 12, -8)
     header:SetPoint("TOPRIGHT", -12, -8)
     header:SetHeight(31)
@@ -444,24 +523,32 @@ local function createAtlas()
     canvas:SetClipsChildren(true)
     canvas:EnableMouse(true)
     canvas:EnableMouseWheel(true)
-    fill(canvas, "BACKGROUND", {0.15, 0.10, 0.06, 1})
+    window.canvasMat = fill(canvas, "BACKGROUND", {0.15, 0.10, 0.06, 1})
     window.art = CreateFrame("Frame", nil, canvas)
     window.art:SetPoint("CENTER")
     window.tiles, window.pins, window.explored = {}, {}, {}
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
-    window.player:SetSize(32, 32)
+    window.player:SetSize(29, 29)
     local playerBadge = window.player:CreateTexture(nil, "BACKGROUND")
     playerBadge:SetAllPoints()
     playerBadge:SetTexture(assets .. "AtlasBadge.tga")
     playerBadge:SetVertexColor(0.48, 0.82, 1)
     window.player.arrow = window.player:CreateTexture(nil, "ARTWORK")
-    window.player.arrow:SetSize(22, 22)
+    window.player.arrow:SetSize(25, 25)
     window.player.arrow:SetPoint("CENTER")
     window.player.arrow:SetTexture(assets .. "AtlasPlayer.tga")
-    window.waypoint = caption(window.art, "GameFontNormalLarge", 30)
-    window.waypoint:SetJustifyH("CENTER")
-    window.waypoint:SetText("◆")
+    window.waypoint = CreateFrame("Frame", nil, window.art)
+    window.waypoint:SetFrameLevel(window.art:GetFrameLevel() + 5)
+    window.waypoint:SetSize(22, 22)
+    local waypointBadge = window.waypoint:CreateTexture(nil, "BACKGROUND")
+    waypointBadge:SetAllPoints()
+    waypointBadge:SetTexture(assets .. "AtlasBadge.tga")
+    waypointBadge:SetVertexColor(1, 0.82, 0.50)
+    local waypointMark = caption(window.waypoint, "GameFontHighlight", 20)
+    waypointMark:SetPoint("CENTER")
+    waypointMark:SetJustifyH("CENTER")
+    waypointMark:SetText("◆")
     window.noArt = caption(canvas, "GameFontNormal", 252)
     window.noArt:SetPoint("CENTER")
     window.noArt:SetJustifyH("CENTER")
@@ -482,12 +569,12 @@ local function createAtlas()
         window.zoom = zoom
         updateMapArt()
         drawGeometry()
-        updatePosition()
     end)
     window.coords = caption(window, "GameFontHighlightSmall", 155)
     window.coords:SetPoint("BOTTOMLEFT", 14, 9)
 
     local side = CreateFrame("Frame", nil, window)
+    window.side = side
     side:SetWidth(235)
     side:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 9, 0)
     side:SetPoint("BOTTOMRIGHT", canvas, "BOTTOMRIGHT", 244, 0)
@@ -559,6 +646,7 @@ local function createAtlas()
     window.route:SetPoint("BOTTOMRIGHT", -12, 7)
     local elapsed = 0
     window:SetScript("OnUpdate", function(self, delta)
+        updatePlayer(delta)
         if self.dragX then
             if not IsMouseButtonDown("LeftButton") then self.dragX = nil
             else
@@ -567,11 +655,10 @@ local function createAtlas()
                 self.panX, self.panY = self.panX + (x - self.dragX) / scale, self.panY + (y - self.dragY) / scale
                 self.dragX, self.dragY = x, y
                 drawGeometry()
-                updatePosition()
             end
         end
         elapsed = elapsed + delta
-        if elapsed >= 0.15 then elapsed = 0; updatePosition() end
+        if elapsed >= 0.12 then elapsed = 0; updatePositionText() end
     end)
     window:SetScript("OnHide", function(self) self.dragX = nil end)
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
@@ -591,6 +678,7 @@ function addon.OpenAtlas(mapID, row, actions)
     if InCombatLockdown() or not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
         and C_Map.GetMapChildrenInfo) then return false end
     if not atlas then createAtlas() end
+    if atlas.overlay then setOverlay(false) end
     atlas.actions, atlas.showZones, atlas.page = actions, false, 1
     atlas.here.text:SetText(L("Моя зона"))
     atlas.gameMap.text:SetText(L("Игровая карта"))
@@ -603,8 +691,8 @@ function addon.OpenAtlas(mapID, row, actions)
     return true
 end
 
-function addon.CloseAtlas()
+function addon.AdvanceAtlas()
     if not atlas or not atlas:IsShown() then return false end
-    atlas:Hide()
+    if atlas.overlay then atlas:Hide() else setOverlay(true) end
     return true
 end

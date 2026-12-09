@@ -2255,7 +2255,7 @@ function planning.openQuestMap(row)
 end
 
 function addon.OpenCurrentMap()
-    if InCombatLockdown() or addon.CloseAtlas() then return end
+    if InCombatLockdown() or addon.AdvanceAtlas() then return end
     if WorldMapFrame and WorldMapFrame:IsShown() then
         HideUIPanel(WorldMapFrame)
         return
