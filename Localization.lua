@@ -1,6 +1,8 @@
 local _, addon = ...
 
 local translations = {
+    ["Выбери область"] = {"Choose a region", "Gebiet auswählen"},
+    ["Выровнять под мини-картой"] = {"Align below the minimap", "Unter der Minikarte ausrichten"},
     ["Обзор на %s"] = {"Overview on %s", "Übersicht auf %s"},
     ["Перетащить мини-карту"] = {"Drag the minimap", "Minikarte ziehen"},
     ["Мини %d%%"] = {"Map %d%%", "Karte %d%%"},

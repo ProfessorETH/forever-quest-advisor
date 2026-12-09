@@ -1,7 +1,7 @@
-Исправление атласа и настройка мини-карты для World of Warcraft: Forever.
+Компактный пергаментный атлас для World of Warcraft: Forever.
 
-- Атлас открывается на M при установленной метке. L открывает и закрывает большой обзор.
-- Атлас запоминает положение. У мини-карты есть ручка перетаскивания и настройка размера.
-- Стрелка отображается ближе к центру экрана. Её можно переместить, удерживая Shift.
+- Компактное окно карты с листом пергамента внизу, списком целей и круглыми знаками заданий.
+- Пергамент показывает описание и цели из игрового журнала. Длинный текст прокручивается.
+- В настройках можно выровнять правый край трекера по мини-карте.
 
-The atlas opens with an existing waypoint. The quest-log key toggles the overview. Move the minimap with its handle, resize it, and Shift-drag the route arrow.
+Compact parchment atlas with quest descriptions, objectives, and rewards. The tracker can snap below the minimap.

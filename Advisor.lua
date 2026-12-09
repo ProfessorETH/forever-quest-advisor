@@ -1562,7 +1562,7 @@ end
 
 function planning.createSettings(header, anchor)
     local settings = CreateFrame("Frame", nil, header)
-    settings:SetSize(304, 184)
+    settings:SetSize(304, 216)
     settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
@@ -1618,17 +1618,19 @@ function planning.createSettings(header, anchor)
         if not current or mode == CHARACTER or mode == 4 then current = {} end
         planning.openQuestMap(current.routeQuest or current)
     end)
-    mapButton:SetPoint("BOTTOMLEFT", 10, 7)
+    mapButton:SetPoint("BOTTOMLEFT", 10, 39)
+    local align = control(settings, "", 212, function() planning.alignTracker() end)
+    align:SetPoint("BOTTOMLEFT", 10, 7)
     local smaller = control(settings, "−", 25, function()
         addon.ResizeMinimap(-10)
         settings.refresh()
     end)
-    smaller:SetPoint("BOTTOMLEFT", 159, 7)
+    smaller:SetPoint("BOTTOMLEFT", 159, 39)
     local larger = control(settings, "+", 25, function()
         addon.ResizeMinimap(10)
         settings.refresh()
     end)
-    larger:SetPoint("BOTTOMRIGHT", -10, 7)
+    larger:SetPoint("BOTTOMRIGHT", -10, 39)
     local size = label(settings, "GameFontHighlightSmall", 72)
     size:SetPoint("LEFT", smaller, "RIGHT", 6, 0)
     size:SetJustifyH("CENTER")
@@ -1638,6 +1640,8 @@ function planning.createSettings(header, anchor)
         gameMapText:SetText(L("Игровая карта на M и кнопках"))
         minimapText:SetText(L("Квадратная мини-карта"))
         mapButton.label:SetText(L("Карта"))
+        align.label:SetText(L("Выровнять под мини-картой"))
+        align:SetEnabled(planning.trackerMode() == "advisor" and Minimap ~= nil)
         routeOverlay:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute))
         gameMap:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap)
         minimapBox:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.originalMinimap))
@@ -2321,9 +2325,24 @@ local function questInstructions(row)
     return {L("Открой описание задания на карте.")}
 end
 
+function planning.questStory(row)
+    if row.active and GetQuestLogQuestText and C_QuestLog.GetLogIndexForQuestID then
+        local index = noSecret(C_QuestLog.GetLogIndexForQuestID(row.id))
+        if index and index > 0 then
+            local description, objective = GetQuestLogQuestText(index)
+            description, objective = noSecret(description), noSecret(objective)
+            if description and description ~= "" then return description end
+            if objective and objective ~= "" then return objective end
+        end
+    end
+    if row.note and row.note ~= "" then return row.note end
+    return table.concat(questInstructions(row), "\n")
+end
+
 planning.atlasActions = {
     quests = planning.atlasQuests,
     describe = function(row) return row.cellarGuide or table.concat(questInstructions(row), "\n") end,
+    story = planning.questStory,
     rewards = function(row) return questRewardCaption(row, 13) end,
     navigate = startNavigation,
     gameMap = planning.openGameMap,
@@ -2345,20 +2364,26 @@ function planning.refreshMapPanel()
     end
     if not mapPanel then
         mapPanel = CreateFrame("Frame", nil, worldMap)
-        mapPanel:SetSize(295, 101)
+        mapPanel:SetSize(318, 156)
         mapPanel:SetPoint("BOTTOMLEFT", 25, 30)
         mapPanel:SetFrameLevel(worldMap:GetFrameLevel() + 20)
         mapPanel:EnableMouse(true)
-        surface(mapPanel, {0.11, 0.079, 0.055, 0.98})
+        addon.CreateParchment(mapPanel)
         buttonEdge(mapPanel, 0.67, 0.48, 0.28)
         mapPanel.title = label(mapPanel, "GameFontNormal", 252)
         mapPanel.title:SetPoint("TOPLEFT", 9, -8)
         mapPanel.title:SetWordWrap(false)
         mapPanel.goal = label(mapPanel, "GameFontHighlightSmall", 274)
         mapPanel.goal:SetPoint("TOPLEFT", 9, -27)
-        mapPanel.goal:SetMaxLines(2)
+        mapPanel.goal:SetMaxLines(1)
+        mapPanel.story = addon.CreateQuestReader(mapPanel, 283, 66)
+        mapPanel.story:SetPoint("TOPLEFT", 9, -46)
         mapPanel.reward = label(mapPanel, "GameFontHighlightSmall", 155)
         mapPanel.reward:SetPoint("BOTTOMLEFT", 9, 14)
+        for _, text in ipairs({mapPanel.title, mapPanel.goal, mapPanel.reward}) do
+            text:SetTextColor(0.24, 0.13, 0.06)
+            text:SetShadowOffset(0, 0)
+        end
         mapPanel.action = control(mapPanel, "", 108, function() startNavigation(mapPanel.quest) end)
         mapPanel.action:SetPoint("BOTTOMRIGHT", -8, 7)
         local close = control(mapPanel, "×", 21, function() mapPanel:Hide() end)
@@ -2369,6 +2394,7 @@ function planning.refreshMapPanel()
     mapPanel.quest = row
     mapPanel.title:SetText(row.title)
     mapPanel.goal:SetText(row.cellarGuide or questInstructions(row)[1])
+    mapPanel.story:SetStory(planning.questStory(row))
     mapPanel.reward:SetText(questRewardCaption(row, 12))
     mapPanel.action.label:SetText(L("Маршрут"))
     mapPanel:Show()
@@ -2554,10 +2580,30 @@ local function setCompactExpanded(expanded)
     if expanded then refreshCompact() end
 end
 
+function planning.alignTracker()
+    if not compact or not Minimap or InCombatLockdown() then return end
+    compact:ClearAllPoints()
+    compact:SetPoint("TOPRIGHT", Minimap, "BOTTOMRIGHT", 0, -35)
+    ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+    ForeverQuestAdvisorDB.trackerPosition = {"MINIMAP"}
+end
+
+function planning.trackerNearMinimap(right, top)
+    if not Minimap or not right or not top then return false end
+    local mapRight, mapBottom = Minimap:GetRight(), Minimap:GetBottom()
+    if not mapRight or not mapBottom then return false end
+    local scale = Minimap:GetEffectiveScale() / compact:GetEffectiveScale()
+    return math.abs(right - mapRight * scale) <= 23 and math.abs(top - (mapBottom * scale - 35)) <= 28
+end
+
 local function pinCompactTop()
     local right, top = compact:GetRight(), compact:GetTop()
     local screenRight, screenTop = UIParent:GetRight(), UIParent:GetTop()
     if not right or not top or not screenRight or not screenTop then return end
+    if planning.trackerNearMinimap(right, top) then
+        planning.alignTracker()
+        return
+    end
     local x, y = right - screenRight, math.max(top, MINI_HEIGHT) - screenTop
     compact:ClearAllPoints()
     compact:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
@@ -2595,10 +2641,18 @@ local function createCompact()
         pinCompactTop()
     end)
     local saved = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.trackerPosition
-    if saved then
+    if saved and saved[1] == "MINIMAP" then
+        planning.alignTracker()
+    elseif saved then
         compact:ClearAllPoints()
         compact:SetPoint(saved[1], UIParent, saved[2], saved[3], saved[4])
         if saved[1] ~= "TOPRIGHT" then pinCompactTop() end
+        C_Timer.After(0, function()
+            local db = ForeverQuestAdvisorDB
+            if db and db.trackerPosition == saved and planning.trackerNearMinimap(compact:GetRight(), compact:GetTop()) then
+                planning.alignTracker()
+            end
+        end)
     end
     local heading = label(header, "GameFontHighlightLarge")
     heading:SetPoint("LEFT", 10, 0)
@@ -2658,12 +2712,7 @@ local function createCompact()
     compact.message:SetPoint("TOPLEFT", 13, -51)
     local arrivalCard = CreateFrame("Frame", nil, compact.body)
     arrivalCard:SetSize(MINI_WIDTH - 18, ARRIVAL_HEIGHT - 4)
-    local parchmentEdge = surface(arrivalCard, {0.53, 0.34, 0.19, 1})
-    local paper = arrivalCard:CreateTexture(nil, "BORDER")
-    paper:SetPoint("TOPLEFT", parchmentEdge, "TOPLEFT", 1, -1)
-    paper:SetPoint("BOTTOMRIGHT", parchmentEdge, "BOTTOMRIGHT", -1, 1)
-    paper:SetColorTexture(1, 1, 1)
-    paper:SetGradient("VERTICAL", CreateColor(0.64, 0.47, 0.28, 1), CreateColor(0.86, 0.72, 0.49, 1))
+    addon.CreateParchment(arrivalCard)
     arrivalCard.title = label(arrivalCard, "GameFontHighlightSmall", 270)
     arrivalCard.title:SetPoint("TOPLEFT", 9, -5)
     arrivalCard.title:SetTextColor(0.24, 0.13, 0.06)

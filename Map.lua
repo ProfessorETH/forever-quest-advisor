@@ -1,10 +1,10 @@
 local _, addon = ...
 local L = addon.L
 local atlas
-local PAGE_SIZE = 8
+local PAGE_SIZE = 6
+local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 548, 332, 398
 local bronze = {0.52, 0.35, 0.19, 1}
 local leather = {0.11, 0.074, 0.049, 1}
-local ink = {0.055, 0.038, 0.027, 1}
 local gold = {0.98, 0.80, 0.49}
 
 local function known(value)
@@ -28,6 +28,19 @@ local function fill(parent, layer, color)
     return texture
 end
 
+function addon.CreateParchment(parent)
+    local paper = fill(parent, "BACKGROUND", {0.83, 0.69, 0.46, 1})
+    local texture = parent:CreateTexture(nil, "BACKGROUND", nil, 1)
+    texture:SetAllPoints(paper)
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("QuestBG-Parchment") then
+        texture:SetAtlas("QuestBG-Parchment")
+    else
+        texture:SetTexture("Interface\\QuestFrame\\QuestBG")
+        texture:SetTexCoord(0.03, 0.57, 0.09, 0.63)
+    end
+    return texture
+end
+
 local function caption(parent, font, width)
     local text = parent:CreateFontString(nil, "OVERLAY", font)
     text:SetWidth(width)
@@ -36,15 +49,55 @@ local function caption(parent, font, width)
     return text
 end
 
-local function button(parent, width, action)
+local function darkText(text)
+    text:SetTextColor(0.24, 0.13, 0.06)
+    text:SetShadowOffset(0, 0)
+end
+
+function addon.CreateQuestReader(parent, width, height)
+    local viewport = CreateFrame("ScrollFrame", nil, parent)
+    viewport:SetSize(width, height)
+    viewport:EnableMouseWheel(true)
+    local page = CreateFrame("Frame", nil, viewport)
+    page:SetSize(width, height)
+    viewport:SetScrollChild(page)
+    local text = caption(page, "GameFontHighlightSmall", width - 8)
+    text:SetPoint("TOPLEFT")
+    text:SetSpacing(3)
+    darkText(text)
+    local hint = caption(parent, "GameFontHighlightSmall", 13)
+    hint:SetPoint("RIGHT", viewport, "RIGHT", 3, 0)
+    hint:SetText("↕")
+    darkText(hint)
+    viewport:SetScript("OnMouseWheel", function(self, delta)
+        local maximum = math.max(0, page:GetHeight() - self:GetHeight())
+        self:SetVerticalScroll(math.max(0, math.min(maximum, self:GetVerticalScroll() - delta * 28)))
+    end)
+    viewport.SetStory = function(self, story)
+        story = story or ""
+        if self.story ~= story then
+            self.story = story
+            text:SetText(story)
+            self:SetVerticalScroll(0)
+        end
+        local textHeight = math.ceil(text:GetStringHeight()) + 4
+        page:SetHeight(math.max(height, textHeight))
+        hint:SetShown(textHeight > height)
+    end
+    viewport:SetScript("OnShow", function(self) self:SetStory(self.story) end)
+    return viewport
+end
+
+local function button(parent, width, action, onPaper)
     local control = CreateFrame("Button", nil, parent)
     control:SetSize(width, 25)
-    fill(control, "BACKGROUND", {0.24, 0.15, 0.082, 1})
-    fill(control, "HIGHLIGHT", {0.79, 0.56, 0.26, 0.23})
+    fill(control, "BACKGROUND", onPaper and {0.42, 0.25, 0.10, 0.14} or {0.24, 0.15, 0.082, 1})
+    fill(control, "HIGHLIGHT", {0.53, 0.31, 0.12, 0.24})
     control.text = caption(control, "GameFontHighlightSmall", width - 8)
     control.text:SetPoint("CENTER")
     control.text:SetJustifyH("CENTER")
     control.text:SetWordWrap(false)
+    if onPaper then darkText(control.text) end
     control:SetScript("OnClick", action)
     control:SetScript("OnEnable", function(self) self:SetAlpha(1) end)
     control:SetScript("OnDisable", function(self) self:SetAlpha(0.35) end)
@@ -64,10 +117,10 @@ end
 
 local function drawGeometry()
     if not atlas.layer then return end
-    local side = atlas.canvas:GetWidth()
-    local scale = side / math.max(atlas.layer.layerWidth, atlas.layer.layerHeight) * atlas.zoom
+    local canvasWidth, canvasHeight = atlas.canvas:GetWidth(), atlas.canvas:GetHeight()
+    local scale = math.min(canvasWidth / atlas.layer.layerWidth, canvasHeight / atlas.layer.layerHeight) * atlas.zoom
     local width, height = atlas.layer.layerWidth * scale, atlas.layer.layerHeight * scale
-    local maxX, maxY = math.max(0, (width - side) / 2), math.max(0, (height - side) / 2)
+    local maxX, maxY = math.max(0, (width - canvasWidth) / 2), math.max(0, (height - canvasHeight) / 2)
     atlas.panX = math.max(-maxX, math.min(maxX, atlas.panX))
     atlas.panY = math.max(-maxY, math.min(maxY, atlas.panY))
     atlas.art:SetSize(width, height)
@@ -117,18 +170,24 @@ local function drawList()
         if row then
             local mark, r, g, b = questMark(row)
             control.mark:SetText(atlas.showZones and "›" or mark)
-            control.mark:SetTextColor(r, g, b)
+            control.mark:SetTextColor(r * 0.49, g * 0.43, b * 0.36)
             control.text:SetText(atlas.showZones and row.name or row.title)
+            control.summary:SetText(atlas.showZones and "" or atlas.actions.describe(row):match("^[^\n]+"))
             control.active:SetShown(not atlas.showZones and atlas.selected and atlas.selected.id == row.id)
         end
     end
     local row = not atlas.showZones and atlas.selected
-    atlas.detail:SetShown(not not row)
     atlas.route:SetShown(not not row)
     if row then
         atlas.detail.title:SetText(row.title)
         atlas.detail.goal:SetText(atlas.actions.describe(row))
+        atlas.detail.story:SetStory(atlas.actions.story and atlas.actions.story(row) or "")
         atlas.detail.reward:SetText(atlas.actions.rewards(row))
+    else
+        atlas.detail.title:SetText(L(atlas.showZones and "Выбери область" or "Выбери задание"))
+        atlas.detail.goal:SetText("")
+        atlas.detail.story:SetStory("")
+        atlas.detail.reward:SetText("")
     end
 end
 
@@ -149,7 +208,18 @@ local function drawPins()
             pin = CreateFrame("Button", nil, atlas.art)
             pin:SetSize(22, 22)
             pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            fill(pin, "BACKGROUND", {0.12, 0.073, 0.043, 0.93})
+            local border = fill(pin, "BACKGROUND", {0.86, 0.64, 0.26, 0.98})
+            local center = pin:CreateTexture(nil, "BORDER")
+            center:SetPoint("TOPLEFT", 2, -2)
+            center:SetPoint("BOTTOMRIGHT", -2, 2)
+            center:SetColorTexture(0.18, 0.11, 0.052, 0.96)
+            if pin.CreateMaskTexture then
+                local mask = pin:CreateMaskTexture()
+                mask:SetAllPoints()
+                mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                border:AddMaskTexture(mask)
+                center:AddMaskTexture(mask)
+            end
             fill(pin, "HIGHLIGHT", {0.91, 0.68, 0.3, 0.31})
             pin.mark = caption(pin, "GameFontNormalLarge", 20)
             pin.mark:SetPoint("CENTER")
@@ -176,6 +246,19 @@ local function drawPins()
     end
 end
 
+local function sizeAtlas(layer)
+    local ratio = layer and layer.layerHeight / layer.layerWidth or 0.66
+    local mapHeight = math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, MAP_WIDTH * ratio)))
+    local width, height = MAP_WIDTH + 270, mapHeight + 184
+    local scale = math.min(1, (UIParent:GetWidth() - 30) / width, (UIParent:GetHeight() - 30) / height)
+    atlas:SetScale(scale)
+    atlas:SetSize(width, height)
+    atlas.canvas:SetSize(MAP_WIDTH, mapHeight)
+    local offset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
+    atlas:ClearAllPoints()
+    atlas:SetPoint("CENTER", UIParent, "CENTER", offset and offset[1] / scale or 0, offset and offset[2] / scale or 0)
+end
+
 local function setMap(mapID, requested)
     local info = C_Map.GetMapInfo(mapID)
     if not info then return false end
@@ -197,6 +280,7 @@ local function setMap(mapID, requested)
         end
     end
     atlas.layer, atlas.tileCount = index, 0
+    sizeAtlas(index)
     if index then
         local total = math.ceil(index.layerWidth / index.tileWidth) * math.ceil(index.layerHeight / index.tileHeight)
         atlas.tileCount = math.min(total, #tiles)
@@ -287,7 +371,7 @@ local function createAtlas()
     canvas:SetClipsChildren(true)
     canvas:EnableMouse(true)
     canvas:EnableMouseWheel(true)
-    fill(canvas, "BACKGROUND", ink)
+    addon.CreateParchment(canvas)
     window.art = CreateFrame("Frame", nil, canvas)
     window.art:SetPoint("CENTER")
     window.tiles, window.pins = {}, {}
@@ -300,6 +384,7 @@ local function createAtlas()
     window.noArt = caption(canvas, "GameFontNormal", 252)
     window.noArt:SetPoint("CENTER")
     window.noArt:SetJustifyH("CENTER")
+    darkText(window.noArt)
     canvas:SetScript("OnMouseDown", function(_, key)
         if key == "LeftButton" then window.dragX, window.dragY = GetCursorPosition() end
     end)
@@ -322,65 +407,73 @@ local function createAtlas()
     window.coords:SetPoint("BOTTOMLEFT", 14, 9)
 
     local side = CreateFrame("Frame", nil, window)
-    side:SetWidth(244)
+    side:SetWidth(235)
     side:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 9, 0)
-    side:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -13, 30)
-    fill(side, "BACKGROUND", ink)
+    side:SetPoint("BOTTOMRIGHT", canvas, "BOTTOMRIGHT", 244, 0)
+    addon.CreateParchment(side)
     window.questTab = button(side, 111, function() window.showZones, window.page = false, 1; drawList() end)
     window.questTab:SetPoint("TOPLEFT", 5, -5)
-    window.zoneTab = button(side, 111, function() window.showZones, window.page = true, 1; drawList() end)
+    window.zoneTab = button(side, 107, function() window.showZones, window.page = true, 1; drawList() end)
     window.zoneTab:SetPoint("LEFT", window.questTab, "RIGHT", 5, 0)
     window.empty = caption(side, "GameFontHighlightSmall", 219)
     window.empty:SetPoint("TOPLEFT", 10, -43)
+    darkText(window.empty)
     window.rows = {}
     for i = 1, PAGE_SIZE do
-        local control = button(side, 227, function(self, mouse)
+        local control = button(side, 225, function(self, mouse)
             if window.showZones then
                 window.showZones = false
                 setMap(self.row.mapID)
             else
                 selectQuest(self.row, mouse == "RightButton")
             end
-        end)
-        control:SetPoint("TOPLEFT", 5, -36 - (i - 1) * 28)
+        end, true)
+        control:SetPoint("TOPLEFT", 5, -36 - (i - 1) * 40)
+        control:SetHeight(38)
         control:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         control.text:ClearAllPoints()
-        control.text:SetPoint("LEFT", 23, 0)
+        control.text:SetPoint("TOPLEFT", 24, -4)
         control.text:SetWidth(196)
         control.text:SetJustifyH("LEFT")
         control.mark = caption(control, "GameFontNormal", 15)
         control.mark:SetPoint("LEFT", 7, 0)
+        control.summary = caption(control, "GameFontHighlightSmall", 194)
+        control.summary:SetPoint("TOPLEFT", 24, -20)
+        control.summary:SetWordWrap(false)
+        darkText(control.summary)
         control.active = fill(control, "BORDER", {0.68, 0.48, 0.19, 0.23})
         window.rows[i] = control
     end
     window.previous = button(side, 25, function() window.page = window.page - 1; drawList() end)
     window.previous.text:SetText("‹")
-    window.previous:SetPoint("TOPLEFT", 5, -264)
+    window.previous:SetPoint("BOTTOMLEFT", 5, 6)
     window.next = button(side, 25, function() window.page = window.page + 1; drawList() end)
     window.next.text:SetText("›")
     window.next:SetPoint("LEFT", window.previous, "RIGHT", 60, 0)
     window.range = caption(side, "GameFontHighlightSmall", 58)
     window.range:SetPoint("LEFT", window.previous, "RIGHT", 3, 0)
     window.range:SetJustifyH("CENTER")
-    window.detail = CreateFrame("Frame", nil, side)
-    window.detail:SetPoint("TOPLEFT", 5, -299)
-    window.detail:SetPoint("BOTTOMRIGHT", -5, 39)
-    local paper = fill(window.detail, "BACKGROUND", {0.80, 0.66, 0.45, 1})
-    paper:SetGradient("VERTICAL", CreateColor(0.68, 0.51, 0.32, 1), CreateColor(0.85, 0.72, 0.51, 1))
-    window.detail.title = caption(window.detail, "GameFontNormal", 207)
-    window.detail.title:SetPoint("TOPLEFT", 9, -8)
-    window.detail.title:SetMaxLines(2)
-    window.detail.goal = caption(window.detail, "GameFontHighlightSmall", 207)
-    window.detail.goal:SetPoint("TOPLEFT", window.detail.title, "BOTTOMLEFT", 0, -9)
-    window.detail.goal:SetMaxLines(4)
-    window.detail.reward = caption(window.detail, "GameFontHighlightSmall", 207)
-    window.detail.reward:SetPoint("BOTTOMLEFT", 9, 8)
+    darkText(window.range)
+    window.detail = CreateFrame("Frame", nil, window)
+    window.detail:SetPoint("TOPLEFT", canvas, "BOTTOMLEFT", 0, -8)
+    window.detail:SetPoint("TOPRIGHT", side, "BOTTOMRIGHT", 0, -8)
+    window.detail:SetHeight(108)
+    addon.CreateParchment(window.detail)
+    window.detail.title = caption(window.detail, "GameFontNormalLarge", 520)
+    window.detail.title:SetPoint("TOPLEFT", 12, -9)
+    window.detail.title:SetMaxLines(1)
+    window.detail.story = addon.CreateQuestReader(window.detail, 520, 67)
+    window.detail.story:SetPoint("TOPLEFT", 12, -33)
+    window.detail.goal = caption(window.detail, "GameFontHighlightSmall", 225)
+    window.detail.goal:SetPoint("TOPRIGHT", -12, -11)
+    window.detail.goal:SetMaxLines(3)
+    window.detail.reward = caption(window.detail, "GameFontHighlightSmall", 225)
+    window.detail.reward:SetPoint("BOTTOMRIGHT", -12, 40)
     for _, text in ipairs({window.detail.title, window.detail.goal, window.detail.reward}) do
-        text:SetTextColor(0.23, 0.12, 0.05)
-        text:SetShadowOffset(0, 0)
+        darkText(text)
     end
-    window.route = button(side, 157, function() selectQuest(window.selected, true) end)
-    window.route:SetPoint("BOTTOM", 0, 8)
+    window.route = button(window.detail, 157, function() selectQuest(window.selected, true) end)
+    window.route:SetPoint("BOTTOMRIGHT", -12, 7)
     local elapsed = 0
     window:SetScript("OnUpdate", function(self, delta)
         if self.dragX then
@@ -406,14 +499,6 @@ function addon.OpenAtlas(mapID, row, actions)
     if InCombatLockdown() or not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
         and C_Map.GetMapChildrenInfo) then return false end
     if not atlas then createAtlas() end
-    local side = math.min(740, math.max(475, math.min(UIParent:GetHeight() - 112, UIParent:GetWidth() - 308)))
-    local scale = math.min(1, (UIParent:GetWidth() - 30) / (side + 279), (UIParent:GetHeight() - 30) / (side + 76))
-    atlas:SetScale(scale)
-    atlas:SetSize(side + 279, side + 76)
-    atlas.canvas:SetSize(side, side)
-    local offset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
-    atlas:ClearAllPoints()
-    atlas:SetPoint("CENTER", UIParent, "CENTER", offset and offset[1] / scale or 0, offset and offset[2] / scale or 0)
     atlas.actions, atlas.showZones, atlas.page = actions, false, 1
     atlas.here.text:SetText(L("Моя зона"))
     atlas.gameMap.text:SetText(L("Игровая карта"))
