@@ -408,3 +408,9 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas:Show()
     return true
 end
+
+function addon.CloseAtlas()
+    if not atlas or not atlas:IsShown() then return false end
+    atlas:Hide()
+    return true
+end

@@ -1,7 +1,6 @@
-Атлас и плавная стрелка для World of Warcraft: Forever.
+Атлас на M и квадратная мини-карта для World of Warcraft: Forever.
 
-- Стрелка плавно вращается одной текстурой, поэтому поворот без пересечения двух кадров атласа.
-- Большая квадратная карта показывает области, задания и награды. Есть масштабирование, перетаскивание и переход к игровой карте.
-- Оформление обзора и карты использует тёмную кожу, бронзу и пергамент.
+- Клавиша карты мира открывает и закрывает атлас. В настройках можно вернуть штатную карту на эту клавишу.
+- Квадратная мини-карта сохраняет игровые метки и добавляет кнопки атласа, отслеживания, календаря и друзей. Оформление можно выключить в настройках.
 
-The navigation arrow rotates continuously. Open the new square atlas to browse zones, pick quests, inspect rewards, and start navigation.
+The world-map hotkey toggles the atlas. The optional square minimap skin keeps native pins and adds map, tracking, calendar, and friends shortcuts.

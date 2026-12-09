@@ -1539,7 +1539,7 @@ local function setMode(nextMode)
     render()
 end
 
-local journalBinding
+local journalBinding, mapBinding
 local updateLocale
 local function applyJournalBinding()
     if InCombatLockdown() then return end
@@ -1551,9 +1551,18 @@ local function applyJournalBinding()
     end
 end
 
+function planning.applyMapBinding()
+    if InCombatLockdown() then return end
+    ClearOverrideBindings(mapBinding)
+    if ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap then return end
+    for _, key in ipairs({GetBindingKey("TOGGLEWORLDMAP")}) do
+        SetOverrideBindingClick(mapBinding, true, key, mapBinding:GetName())
+    end
+end
+
 function planning.createSettings(header, anchor)
     local settings = CreateFrame("Frame", nil, header)
-    settings:SetSize(304, 155)
+    settings:SetSize(304, 184)
     settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
@@ -1590,6 +1599,17 @@ function planning.createSettings(header, anchor)
     gameMap:SetScript("OnClick", function(self)
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.useGameMap = self:GetChecked() or nil
+        planning.applyMapBinding()
+    end)
+    local minimapBox = CreateFrame("CheckButton", nil, settings, "UICheckButtonTemplate")
+    minimapBox:SetSize(24, 24)
+    minimapBox:SetPoint("TOPLEFT", 8, -119)
+    local minimapText = label(settings, "GameFontHighlightSmall", 260)
+    minimapText:SetPoint("LEFT", minimapBox, "RIGHT", 3, 0)
+    minimapBox:SetScript("OnClick", function(self)
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.originalMinimap = not self:GetChecked() or nil
+        addon.UpdateMinimap()
     end)
     local mapButton = control(settings, "", 110, function()
         settings:Hide()
@@ -1601,10 +1621,12 @@ function planning.createSettings(header, anchor)
     settings.refresh = function()
         heading:SetText(L("Трекер заданий"))
         overlayText:SetText(L("Карточка маршрута на карте"))
-        gameMapText:SetText(L("Открывать игровую карту из аддона"))
+        gameMapText:SetText(L("Игровая карта на M и кнопках"))
+        minimapText:SetText(L("Квадратная мини-карта"))
         mapButton.label:SetText(L("Карта"))
         routeOverlay:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute))
         gameMap:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap)
+        minimapBox:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.originalMinimap))
         local tracker = planning.trackerMode()
         for i, option in ipairs(spec) do
             choices[i].label:SetText(L(option[2]))
@@ -2206,6 +2228,15 @@ function planning.openQuestMap(row)
     planning.openGameMap(row)
 end
 
+function addon.OpenCurrentMap()
+    if InCombatLockdown() or addon.CloseAtlas() then return end
+    if WorldMapFrame and WorldMapFrame:IsShown() then
+        HideUIPanel(WorldMapFrame)
+        return
+    end
+    planning.openQuestMap({})
+end
+
 startNavigation = function(row)
     if InCombatLockdown() then
         print(L("Куда дальше: открой маршрут после боя."))
@@ -2521,7 +2552,7 @@ local function createCompact()
     if compact then return end
     compact = CreateFrame("Frame", "ForeverQuestAdvisorCompact", UIParent)
     compact:SetSize(MINI_WIDTH, MINI_HEIGHT)
-    compact:SetPoint("TOPRIGHT", Minimap or UIParent, "BOTTOMRIGHT", 0, -28)
+    compact:SetPoint("TOPRIGHT", Minimap or UIParent, "BOTTOMRIGHT", 0, -35)
     compact:SetFrameStrata("MEDIUM")
     compact:SetClampedToScreen(true)
     compact:SetMovable(true)
@@ -2871,6 +2902,9 @@ end
 journalBinding = CreateFrame("Button", "ForeverQuestAdvisorJournalBinding", UIParent)
 journalBinding:RegisterForClicks("AnyUp")
 journalBinding:SetScript("OnClick", function() toggleCompact(true) end)
+mapBinding = CreateFrame("Button", "ForeverQuestAdvisorMapBinding", UIParent)
+mapBinding:RegisterForClicks("AnyUp")
+mapBinding:SetScript("OnClick", addon.OpenCurrentMap)
 
 local events = CreateFrame("Frame")
 local routeElapsed, coordinatesElapsed = 0, 0
@@ -2965,8 +2999,10 @@ events:SetScript("OnEvent", function(_, event, item)
     if event == "SPELLS_CHANGED" and not (panel and panel:IsShown() and mode == CHARACTER) then return end
     if event == "PLAYER_LOGIN" or event == "UPDATE_BINDINGS" or event == "PLAYER_REGEN_ENABLED" then
         applyJournalBinding()
+        planning.applyMapBinding()
     end
     if event == "PLAYER_ENTERING_WORLD" then
+        C_Timer.After(0, planning.applyMapBinding)
         planning.refreshMapPanel()
         createCompact()
         compact:SetShown(replaceTracker())

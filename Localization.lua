@@ -1,7 +1,11 @@
 local _, addon = ...
 
 local translations = {
-    ["Открывать игровую карту из аддона"] = {"Open the game map from the add-on", "Spielkarte aus dem Add-on öffnen"},
+    ["Игровая карта на M и кнопках"] = {"Use game map on M and map buttons", "Spielkarte über M und Kartentasten öffnen"},
+    ["Квадратная мини-карта"] = {"Square minimap", "Quadratische Minikarte"},
+    ["Отслеживание"] = {"Tracking", "Verfolgung"},
+    ["Календарь"] = {"Calendar", "Kalender"},
+    ["Друзья"] = {"Friends", "Freunde"},
     ["Моя зона"] = {"My zone", "Meine Zone"},
     ["Игровая карта"] = {"Game map", "Spielkarte"},
     ["Области"] = {"Regions", "Gebiete"},
