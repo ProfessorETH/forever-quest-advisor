@@ -1544,11 +1544,65 @@ local updateLocale
 local function applyJournalBinding()
     if InCombatLockdown() then return end
     ClearOverrideBindings(journalBinding)
-    if ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey then
+    if ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey and planning.trackerMode() == "advisor" then
         for _, key in ipairs({GetBindingKey("TOGGLEQUESTLOG")}) do
             SetOverrideBindingClick(journalBinding, true, key, journalBinding:GetName())
         end
     end
+end
+
+function planning.createSettings(header, anchor)
+    local settings = CreateFrame("Frame", nil, header)
+    settings:SetSize(304, 126)
+    settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
+    settings:SetFrameLevel(header:GetFrameLevel() + 15)
+    settings:EnableMouse(true)
+    surface(settings, {0.11, 0.079, 0.055, 1})
+    buttonEdge(settings, 0.66, 0.48, 0.28)
+    local heading = label(settings, "GameFontNormal", 280)
+    heading:SetPoint("TOPLEFT", 12, -9)
+    local spec = {{"advisor", "Наш трекер"}, {"other", "Другой аддон"}, {"classic", "Классический"}}
+    local choices = {}
+    for i, option in ipairs(spec) do
+        local button = control(settings, "", 92, function()
+            planning.setTrackerMode(option[1])
+            settings.refresh()
+        end)
+        button:SetPoint("TOPLEFT", 10 + (i - 1) * 97, -27)
+        button.edge = buttonEdge(button, 0.86, 0.68, 0.39)
+        choices[i] = button
+    end
+    local routeOverlay = CreateFrame("CheckButton", nil, settings, "UICheckButtonTemplate")
+    routeOverlay:SetSize(24, 24)
+    routeOverlay:SetPoint("TOPLEFT", 8, -61)
+    local overlayText = label(settings, "GameFontHighlightSmall", 260)
+    overlayText:SetPoint("LEFT", routeOverlay, "RIGHT", 3, 0)
+    routeOverlay:SetScript("OnClick", function(self)
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.hideMapRoute = not self:GetChecked()
+        planning.refreshMapPanel()
+    end)
+    local mapButton = control(settings, "", 110, function()
+        settings:Hide()
+        local current = panel.selected
+        if not current or mode == CHARACTER or mode == 4 then current = {} end
+        planning.openQuestMap(current.routeQuest or current)
+    end)
+    mapButton:SetPoint("BOTTOMLEFT", 10, 7)
+    settings.refresh = function()
+        heading:SetText(L("Трекер заданий"))
+        overlayText:SetText(L("Карточка маршрута на карте"))
+        mapButton.label:SetText(L("Карта"))
+        routeOverlay:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute))
+        local tracker = planning.trackerMode()
+        for i, option in ipairs(spec) do
+            choices[i].label:SetText(L(option[2]))
+            choices[i].edge:SetShown(tracker == option[1])
+        end
+    end
+    settings:SetScript("OnShow", settings.refresh)
+    settings:Hide()
+    return settings
 end
 
 local function createPanel()
@@ -1582,6 +1636,11 @@ local function createPanel()
     close:SetPoint("RIGHT", -12, 0)
     local refresh = iconControl(header, "Spell_Nature_TimeStop", "Обновить список", 27, render)
     refresh:SetPoint("RIGHT", close, "LEFT", -5, 0)
+    local preferences = iconControl(header, "INV_Misc_Gear_01", "Настройки", 27, function()
+        panel.settings:SetShown(not panel.settings:IsShown())
+    end)
+    preferences:SetPoint("RIGHT", refresh, "LEFT", -5, 0)
+    panel.settings = planning.createSettings(header, preferences)
     local languageMenu = CreateFrame("Frame", nil, header)
     languageMenu:SetFrameLevel(header:GetFrameLevel() + 10)
     languageMenu:SetSize(128, 128)
@@ -1589,7 +1648,7 @@ local function createPanel()
     local languageButton = control(header, addon.GetLanguage().badge, 53, function()
         languageMenu:SetShown(not languageMenu:IsShown())
     end)
-    languageButton:SetPoint("RIGHT", refresh, "LEFT", -6, 0)
+    languageButton:SetPoint("RIGHT", preferences, "LEFT", -6, 0)
     languageButton.label:SetPoint("CENTER", -5, 0)
     for i, tilt in ipairs({-math.pi / 4, math.pi / 4}) do
         local mark = languageButton:CreateTexture(nil, "ARTWORK")
@@ -1622,7 +1681,7 @@ local function createPanel()
         choices[i] = choice
     end
     languageMenu:Hide()
-    panel:HookScript("OnHide", function() languageMenu:Hide() end)
+    panel:HookScript("OnHide", function() languageMenu:Hide(); panel.settings:Hide() end)
     tinsert(UISpecialFrames, panel:GetName())
 
     panel.tabs = {}
@@ -1701,7 +1760,7 @@ local function createPanel()
             drawDetails(self.data)
             if mouse == "RightButton" and mode ~= 4 and mode ~= CHARACTER then
                 local row = self.data
-                if row.category ~= "gear" or row.routeQuest then startNavigation(row.routeQuest or row, false) end
+                if row.category ~= "gear" or row.routeQuest then startNavigation(row.routeQuest or row) end
             end
         end)
         button:SetScript("OnEnter", function(self)
@@ -1725,12 +1784,16 @@ local function createPanel()
     local bind = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
     bind:SetSize(23, 23)
     bind:SetPoint("RIGHT", original, "LEFT", -153, 0)
-    bind:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey)
     local bindLabel = label(panel, "GameFontHighlightSmall")
     bindLabel:SetPoint("LEFT", bind, "RIGHT", 2, 0)
     local key = GetBindingKey("TOGGLEQUESTLOG")
     bindLabel:SetText(key and L("Журнал на %s"):format(key) or L("Назначь клавишу журналу"))
-    bind:SetEnabled(key ~= nil)
+    panel.updateTrackerBinding = function()
+        local enabled = planning.trackerMode() == "advisor"
+        bind:SetEnabled(key ~= nil and enabled)
+        bind:SetChecked(enabled and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey)
+    end
+    panel.updateTrackerBinding()
     bind:SetScript("OnClick", function(self)
         if InCombatLockdown() then
             self:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey)
@@ -1805,7 +1868,7 @@ local function createPanel()
         elseif mode == 4 or mode == CHARACTER then
             auctionSearch(panel.selected)
         else
-            startNavigation(panel.selected.routeQuest or panel.selected, false)
+            startNavigation(panel.selected.routeQuest or panel.selected)
         end
     end)
     card.primary.fill:SetColorTexture(0.12, 0.29, 0.24, 1)
@@ -1832,6 +1895,7 @@ local function createPanel()
         languageButton.label:SetText(addon.GetLanguage().badge)
         bindLabel:SetText(key and L("Журнал на %s"):format(key) or L("Назначь клавишу журналу"))
         for i, name in ipairs(modes) do panel.tabs[i].label:SetText(L(name)) end
+        panel.settings.refresh()
         local preference = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.language or "auto"
         for i, language in ipairs(addon.languages) do
             choices[i].edge:SetShown(preference == language.id)
@@ -1849,28 +1913,37 @@ local oldTrackers, hookedTrackers = {}, {}
 local expandReview, drawCompact
 local euiSuppressed
 
+function planning.trackerMode()
+    local db = ForeverQuestAdvisorDB or {}
+    return db.trackerMode or (db.classicTracker and "other" or "advisor")
+end
+
 local function replaceTracker()
-    return not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.classicTracker)
+    return planning.trackerMode() == "advisor"
+end
+
+function planning.suppressTracker(name)
+    local mode = planning.trackerMode()
+    return compact and (mode == "advisor" or (mode == "classic" and name ~= "ObjectiveTrackerFrame"))
 end
 
 local function syncTrackers()
     if InCombatLockdown() then return end
     if _EQT_SetSuppressed then
-        local enabled = compact ~= nil and replaceTracker()
+        local enabled = compact ~= nil and planning.trackerMode() ~= "other"
         if euiSuppressed ~= enabled then
             _EQT_SetSuppressed(ADDON, enabled)
             euiSuppressed = enabled
         end
-        return
     end
-    for _, name in ipairs({"EUI_CustomQuestTracker", "ObjectiveTrackerFrame", "EllesmereUIQTBackground"}) do
+    for _, name in ipairs({"EUI_CustomQuestTracker", "ObjectiveTrackerFrame", "EllesmereUIQTBackground", "Questie_BaseFrame"}) do
         local tracker = _G[name]
         if tracker and not hookedTrackers[tracker] then
             hookedTrackers[tracker] = true
             tracker:HookScript("OnShow", function(frame)
-                if compact and replaceTracker() then
+                if planning.suppressTracker(name) then
                     C_Timer.After(0, function()
-                        if replaceTracker() and not InCombatLockdown() and frame:IsShown() then
+                        if planning.suppressTracker(name) and not InCombatLockdown() and frame:IsShown() then
                             oldTrackers[frame] = true
                             frame:Hide()
                         end
@@ -1878,25 +1951,64 @@ local function syncTrackers()
                 end
             end)
         end
-        if tracker and compact and replaceTracker() and tracker:IsShown() then
+        if tracker and planning.suppressTracker(name) and tracker:IsShown() then
             oldTrackers[tracker] = true
             tracker:Hide()
-        elseif tracker and not replaceTracker() and oldTrackers[tracker] then
+        elseif tracker and not planning.suppressTracker(name) and oldTrackers[tracker] then
             oldTrackers[tracker] = nil
             tracker:Show()
         end
     end
+    if ObjectiveTrackerFrame and planning.trackerMode() == "classic" and not ObjectiveTrackerFrame:IsShown() then
+        ObjectiveTrackerFrame:Show()
+    end
 end
 
-nativeQuestPoint = function(id, context)
+nativeQuestPoint = function(id, context, includeMapPins)
+    local function validPoint(x, y)
+        return type(x) == "number" and type(y) == "number" and x > 0 and x <= 1 and y > 0 and y <= 1
+    end
     local map, x, y = C_QuestLog.GetNextWaypoint(id)
-    if map and map > 0 and x and y and x > 0 and x <= 1 and y > 0 and y <= 1 then
+    map, x, y = noSecret(map), noSecret(x), noSecret(y)
+    if map and map > 0 and validPoint(x, y) then
         return mapPoint(map, x * 100, y * 100, context), map
     end
-    if not map or map == 0 then map = GetQuestUiMapID and GetQuestUiMapID(id) end
+    if not map or map == 0 then map = GetQuestUiMapID and noSecret(GetQuestUiMapID(id)) end
     if (not map or map == 0) and areaMaps and provider then
         local area = provider.Quest.zoneOrSort(id)
         if area and area > 0 then map = areaMaps[area] or areaMaps[parentAreas[area]] end
+    end
+    if includeMapPins then
+        local maps, seen = {}, {}
+        local function addMap(candidate)
+            if candidate and candidate > 0 and not seen[candidate] then
+                maps[#maps + 1], seen[candidate] = candidate, true
+            end
+        end
+        addMap(map)
+        addMap(context.map)
+        addMap(C_QuestLog.GetMapForQuestPOIs and noSecret(C_QuestLog.GetMapForQuestPOIs()))
+        local current = context.map and C_Map.GetMapInfo(context.map)
+        if current then addMap(current.parentMapID) end
+        for _, mapID in ipairs(maps) do
+            if C_QuestLog.GetNextWaypointForMap then
+                local px, py = C_QuestLog.GetNextWaypointForMap(id, mapID)
+                px, py = noSecret(px), noSecret(py)
+                if validPoint(px, py) then return mapPoint(mapID, px * 100, py * 100, context), mapID end
+            end
+            if C_QuestLog.GetQuestsOnMap then
+                for _, pin in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or {}) do
+                    local px, py = noSecret(pin.x), noSecret(pin.y)
+                    local questStart = noSecret(pin.isQuestStart)
+                    if noSecret(pin.questID) == id and (questStart == false
+                        or (questStart == nil and noSecret(pin.inProgress))) and validPoint(px, py) then
+                        local point = mapPoint(mapID, px * 100, py * 100, context)
+                        point.approximate = true
+                        return point, mapID
+                    end
+                end
+            end
+        end
     end
     if map and map > 0 then return nil, map end
 end
@@ -1929,7 +2041,7 @@ local function updateArrow(delta)
     local mix = cell - index
     arrowCell(navigation.arrow, index % ARROW_FRAMES)
     arrowCell(navigation.arrowBlend, (index + 1) % ARROW_FRAMES)
-    navigation.arrow:SetAlpha(1 - mix * mix)
+    navigation.arrow:SetAlpha(1 - mix)
     navigation.arrowBlend:SetAlpha(mix)
 end
 
@@ -1981,30 +2093,32 @@ end
 
 local function updateNavigation()
     if not destination or InCombatLockdown() then return end
-    if destination.waypoint and not ownsWaypoint(destination.spot) then
-        destination = nil
-        hideNavigation()
-        return
-    end
     local map, continent, world, mapPosition = playerLocation()
     local spot = destination.spot
     local mapInfo = C_Map.GetMapInfo(destination.map)
     local text = mapInfo and mapInfo.name or ""
-    local current = spot and mapPoint(spot.map, spot.x, spot.y, {map = map, continent = continent, world = world})
-    if current and current.measured and current.yards <= ARRIVAL_RADIUS then
+    local current
+    if spot.world and world and continent == spot.continent then
+        local positionNorth, positionWest = world:GetXY()
+        local targetNorth, targetWest = spot.world:GetXY()
+        local north, east = targetNorth - positionNorth, positionWest - targetWest
+        current = {north = north, east = east, yards = math.sqrt(north ^ 2 + east ^ 2)}
+    end
+    if current and current.yards <= ARRIVAL_RADIUS then
         local reached = destination
         destination = nil
         hideNavigation()
-        if reached.waypoint then
+        if reached.waypoint and ownsWaypoint(spot) then
             C_Map.ClearUserWaypoint()
         elseif C_SuperTrack.GetSuperTrackedQuestID() == reached.id then
             C_SuperTrack.SetSuperTrackedQuestID(0)
         end
         arrival = reached.row
+        compact.detailKind = "arrived"
         if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
         return
     end
-    navigation.point = current and current.measured and current or nil
+    navigation.point = current
     if not navigation.point and spot and map == spot.map and mapPosition then
         local x, y = mapPosition:GetXY()
         local width, height
@@ -2018,43 +2132,56 @@ local function updateNavigation()
     if not navigation:IsShown() then return end
     if not navigation.point then navigation.displayBearing = nil end
     if current then
-        if current.measured then
-            local meters = current.yards * 0.9144
-            text = meters < 1000 and (L("%d м")):format(math.floor(meters + 0.5))
-                or ((L("%.1f км")):format(meters / 1000):gsub("%.", ","))
-        elseif map == destination.map then
-            text = ("%.1f, %.1f"):format(spot.x, spot.y)
-        end
-    elseif not spot then
-        text = C_QuestLog.GetNextWaypointText(destination.id) or text
+        local meters = current.yards * 0.9144
+        text = meters < 1000 and (L("%d м")):format(math.floor(meters + 0.5))
+            or ((L("%.1f км")):format(meters / 1000):gsub("%.", ","))
+        if spot.approximate then text = "~" .. text end
+    elseif navigation.point then
+        text = ("%.1f, %.1f"):format(spot.x, spot.y)
     end
-    navigation.detail:SetText(text)
+    if navigation.detail:GetText() ~= text then navigation.detail:SetText(text) end
 end
 
-startNavigation = function(row, openMap)
+function planning.openQuestMap(row)
+    if InCombatLockdown() then return end
+    if row.id then planning.mapQuest = row end
+    if row.active and QuestMapFrame_OpenToQuestDetails then
+        QuestMapFrame_OpenToQuestDetails(row.id)
+    else
+        local map = row.spot and row.spot.map or C_Map.GetBestMapForUnit("player")
+        if map then C_Map.OpenWorldMap(map) end
+    end
+    planning.refreshMapPanel()
+end
+
+startNavigation = function(row)
     if InCombatLockdown() then
         print(L("Куда дальше: открой маршрут после боя."))
         return
     end
+    local context = questContext(false)
     local spot = row.spot
-    local nativeMap
     if row.cellarRoute then
         local x, y = row.cellarRoute[1], row.cellarRoute[2]
-        spot = {map = RIVERGLADES, x = x, y = y, npc = L(row.cellarRoute[3])}
+        spot = mapPoint(RIVERGLADES, x, y, context)
+        spot.npc = L(row.cellarRoute[3])
     end
-    if not spot and row.active then spot, nativeMap = nativeQuestPoint(row.id, questContext(false)) end
-    local map = spot and spot.map or nativeMap
+    if not spot and row.active then spot = nativeQuestPoint(row.id, context, true) end
+    local map = spot and spot.map
     local waypoint = spot and C_Map.CanSetUserWaypointOnMap(spot.map)
     if waypoint then
         showPoint(spot)
         waypoint = ownsWaypoint(spot)
-    elseif row.active and map then
-        C_SuperTrack.SetSuperTrackedQuestID(row.id)
+    else
+        if destination and destination.waypoint and ownsWaypoint(destination.spot) then
+            C_Map.ClearUserWaypoint()
+        end
+        if row.active then C_SuperTrack.SetSuperTrackedQuestID(row.id) end
     end
     if spot then
         destination = {id = row.id, row = row, map = map, spot = spot, waypoint = waypoint, expires = GetTime() + ROUTE_TIMEOUT}
         arrival = nil
-        if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
+        if compact and compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
         navigation.pin:Hide()
         navigation:SetAlpha(1)
         navigation.displayBearing = nil
@@ -2063,22 +2190,16 @@ startNavigation = function(row, openMap)
         updateNavigation()
         if navigation:IsShown() then updateArrow(0) end
     else
-        if destination and destination.waypoint and ownsWaypoint(destination.spot) then
-            C_Map.ClearUserWaypoint()
-        end
         destination = nil
         hideNavigation()
-        arrival = row
-        if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
-    end
-    if openMap then
-        if not spot and row.active and QuestMapFrame_OpenToQuestDetails then
-            QuestMapFrame_OpenToQuestDetails(row.id)
-        else
-            local current = map or C_Map.GetBestMapForUnit("player")
-            if current then C_Map.OpenWorldMap(current) end
+        if compact then
+            arrival = row
+            compact.detailKind = "unmapped"
+            if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
         end
     end
+    planning.mapQuest = row
+    planning.refreshMapPanel()
     updateCoordinates()
 end
 
@@ -2090,7 +2211,7 @@ local function experienceReward(row, maximum)
         :format(ADDON, color, row.active and "" or "~", row.xp)
 end
 
-local ARRIVAL_HEIGHT = 53
+local ARRIVAL_HEIGHT = 91
 
 local function questInstructions(row)
     if row.category == "farm" then return row.lines end
@@ -2098,6 +2219,51 @@ local function questInstructions(row)
     if not row.active then return {L("Возьми задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
     if row.pending and #row.pending > 0 then return row.pending end
     return {L("Открой описание задания на карте.")}
+end
+
+function planning.refreshMapPanel()
+    local worldMap = WorldMapFrame
+    if not worldMap or InCombatLockdown() then return end
+    if not planning.mapHooked then
+        worldMap:HookScript("OnShow", planning.refreshMapPanel)
+        planning.mapHooked = true
+    end
+    local mapPanel = planning.mapPanel
+    local row = planning.mapQuest or (destination and destination.row)
+    local show = worldMap:IsShown() and row and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute)
+    if not show then
+        if mapPanel then mapPanel:Hide() end
+        return
+    end
+    if not mapPanel then
+        mapPanel = CreateFrame("Frame", nil, worldMap)
+        mapPanel:SetSize(295, 101)
+        mapPanel:SetPoint("BOTTOMLEFT", 25, 30)
+        mapPanel:SetFrameLevel(worldMap:GetFrameLevel() + 20)
+        mapPanel:EnableMouse(true)
+        surface(mapPanel, {0.11, 0.079, 0.055, 0.98})
+        buttonEdge(mapPanel, 0.67, 0.48, 0.28)
+        mapPanel.title = label(mapPanel, "GameFontNormal", 252)
+        mapPanel.title:SetPoint("TOPLEFT", 9, -8)
+        mapPanel.title:SetWordWrap(false)
+        mapPanel.goal = label(mapPanel, "GameFontHighlightSmall", 274)
+        mapPanel.goal:SetPoint("TOPLEFT", 9, -27)
+        mapPanel.goal:SetMaxLines(2)
+        mapPanel.reward = label(mapPanel, "GameFontHighlightSmall", 155)
+        mapPanel.reward:SetPoint("BOTTOMLEFT", 9, 14)
+        mapPanel.action = control(mapPanel, "", 108, function() startNavigation(mapPanel.quest) end)
+        mapPanel.action:SetPoint("BOTTOMRIGHT", -8, 7)
+        local close = control(mapPanel, "×", 21, function() mapPanel:Hide() end)
+        close:SetSize(21, 21)
+        close:SetPoint("TOPRIGHT", -4, -4)
+        planning.mapPanel = mapPanel
+    end
+    mapPanel.quest = row
+    mapPanel.title:SetText(row.title)
+    mapPanel.goal:SetText(row.cellarGuide or questInstructions(row)[1])
+    mapPanel.reward:SetText(questRewardCaption(row, 12))
+    mapPanel.action.label:SetText(L("Маршрут"))
+    mapPanel:Show()
 end
 
 local function showQuestTooltip(owner, quest)
@@ -2130,18 +2296,25 @@ local function showQuestTooltip(owner, quest)
     if quest.xpRate then
         GameTooltip:AddLine((L("Примерно %d опыта/мин с дорогой")):format(quest.xpRate), 0.71, 0.81, 0.86)
     end
+    GameTooltip:AddLine(L("ЛКМ — цели. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
     GameTooltip:Show()
 end
 
 drawCompact = function(rows, emptyMessage)
     visibleRows = rows
-    offset = math.max(0, math.min(offset, #rows - MINI_ROWS))
+    local extra = arrival and ARRIVAL_HEIGHT or 0
+    local top, bottom = compact:GetTop(), UIParent:GetBottom()
+    local availableHeight = top and bottom and top - bottom - 6 or MINI_HEIGHT + extra
+    local baseHeight = MINI_HEIGHT - MINI_ROWS * 36
+    local limit = math.max(3, math.min(MINI_ROWS, math.floor((availableHeight - baseHeight - extra) / 36)))
+    compact.rowLimit = limit
+    offset = math.max(0, math.min(offset, #rows - limit))
     local arrivalIndex = 0
     if arrival then
         for i, row in ipairs(rows) do
             if row.id == arrival.id then
                 arrival = row
-                if i > offset and i <= offset + MINI_ROWS then arrivalIndex = i - offset end
+                if i > offset and i <= offset + limit then arrivalIndex = i - offset end
                 break
             end
         end
@@ -2149,23 +2322,29 @@ drawCompact = function(rows, emptyMessage)
         local goals = questInstructions(arrival)
         card:SetPoint("TOPLEFT", 9, -43 - arrivalIndex * 36)
         card.title:SetText(arrivalIndex == 0 and arrival.title or L("Что сделать"))
-        card.goal:SetText(arrival.cellarGuide or (goals[1] .. (#goals > 1 and ("  +%d"):format(#goals - 1) or "")))
+        local instructions = {}
+        if arrival.cellarGuide then instructions[#instructions + 1] = arrival.cellarGuide end
+        for i = 1, math.min(3 - #instructions, #goals) do instructions[#instructions + 1] = goals[i] end
+        card.goal:SetText(table.concat(instructions, "\n"))
+        local detailKind = compact.detailKind
+        card.status:SetText(detailKind == "arrived" and L("У цели") or
+            (detailKind == "unmapped" and L("Точная точка неизвестна") or ""))
     end
     compact.arrival:SetShown(arrival ~= nil)
-    compact:SetHeight(MINI_HEIGHT + (arrival and ARRIVAL_HEIGHT or 0))
+    compact:SetHeight(baseHeight + limit * 36 + extra)
     compact.message:SetText(#rows == 0 and not arrival and (emptyMessage or L("В этом списке пока пусто.")) or "")
-    compact.range:SetText(#rows == 0 and "" or ("%d–%d / %d"):format(offset + 1, math.min(offset + MINI_ROWS, #rows), #rows))
+    compact.range:SetText(#rows == 0 and "" or ("%d–%d / %d"):format(offset + 1, math.min(offset + limit, #rows), #rows))
     compact.previous:SetEnabled(offset > 0)
-    compact.next:SetEnabled(offset + MINI_ROWS < #rows)
+    compact.next:SetEnabled(offset + limit < #rows)
     for name, button in pairs(compact.tabs) do
         local selected = name == tab
-        button.fill:SetColorTexture(selected and 0.14 or 0.085, selected and 0.28 or 0.113,
-            selected and 0.23 or 0.15, 1)
+        button.fill:SetColorTexture(selected and 0.33 or 0.15, selected and 0.22 or 0.108,
+            selected and 0.11 or 0.077, 1)
     end
     local maximum = math.max(1, noSecret(UnitXPMax("player")) or 1)
     for i, button in ipairs(compact.rows) do
         button:SetPoint("TOPLEFT", 9, -43 - (i - 1) * 36 - (arrival and i > arrivalIndex and ARRIVAL_HEIGHT or 0))
-        local row = rows[offset + i]
+        local row = i <= limit and rows[offset + i] or nil
         button.data = row
         button:SetShown(row ~= nil)
         if row then
@@ -2286,20 +2465,20 @@ local function createCompact()
     compact:SetFrameStrata("MEDIUM")
     compact:SetClampedToScreen(true)
     compact:SetMovable(true)
-    local edge = surface(compact, {0.27, 0.42, 0.40, 0.9})
+    local edge = surface(compact, {0.44, 0.32, 0.20, 0.9})
     local backdrop = compact:CreateTexture(nil, "BORDER")
     backdrop:SetPoint("TOPLEFT", edge, "TOPLEFT", 1, -1)
     backdrop:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -1, 1)
-    backdrop:SetColorTexture(0.038, 0.057, 0.074, 0.97)
+    backdrop:SetColorTexture(0.060, 0.047, 0.037, 0.97)
     local header = CreateFrame("Frame", nil, compact)
     header:SetPoint("TOPLEFT")
     header:SetPoint("TOPRIGHT")
     header:SetHeight(38)
-    surface(header, {0.073, 0.113, 0.136, 1})
+    surface(header, {0.15, 0.105, 0.070, 1})
     local accent = header:CreateTexture(nil, "ARTWORK")
     accent:SetPoint("LEFT", 1, 0)
     accent:SetSize(3, 21)
-    accent:SetColorTexture(0.38, 0.83, 0.67, 1)
+    accent:SetColorTexture(0.84, 0.59, 0.30, 1)
     header:EnableMouse(true)
     header:RegisterForDrag("LeftButton")
     header:SetScript("OnDragStart", function() compact:StartMoving() end)
@@ -2316,6 +2495,7 @@ local function createCompact()
     local heading = label(header, "GameFontHighlightLarge")
     heading:SetPoint("LEFT", 10, 0)
     heading:SetText(L("Задания"))
+    heading:SetTextColor(0.99, 0.84, 0.59)
     compact.count = label(header, "GameFontHighlightSmall", 102)
     compact.count:SetPoint("LEFT", heading, "RIGHT", 11, 0)
     compact.count:SetTextColor(0.65, 0.77, 0.81)
@@ -2356,6 +2536,7 @@ local function createCompact()
         local key = spec[1]
         local button = control(compact.body, L(spec[2]), 77, function()
             tab, offset, visibleRows = key, 0, {}
+            arrival = nil
             refreshCompact()
         end)
         button:SetPoint("TOPLEFT", 9 + (i - 1) * 82, -7)
@@ -2369,13 +2550,26 @@ local function createCompact()
     compact.message:SetPoint("TOPLEFT", 13, -51)
     local arrivalCard = CreateFrame("Frame", nil, compact.body)
     arrivalCard:SetSize(MINI_WIDTH - 18, ARRIVAL_HEIGHT - 4)
-    surface(arrivalCard, {0.09, 0.18, 0.18, 1})
-    arrivalCard.title = label(arrivalCard, "GameFontHighlightSmall", 268)
+    local parchmentEdge = surface(arrivalCard, {0.53, 0.34, 0.19, 1})
+    local paper = arrivalCard:CreateTexture(nil, "BORDER")
+    paper:SetPoint("TOPLEFT", parchmentEdge, "TOPLEFT", 1, -1)
+    paper:SetPoint("BOTTOMRIGHT", parchmentEdge, "BOTTOMRIGHT", -1, 1)
+    paper:SetColorTexture(1, 1, 1)
+    paper:SetGradient("VERTICAL", CreateColor(0.64, 0.47, 0.28, 1), CreateColor(0.86, 0.72, 0.49, 1))
+    arrivalCard.title = label(arrivalCard, "GameFontHighlightSmall", 270)
     arrivalCard.title:SetPoint("TOPLEFT", 9, -5)
-    arrivalCard.title:SetTextColor(0.59, 0.93, 0.78)
+    arrivalCard.title:SetTextColor(0.24, 0.13, 0.06)
+    arrivalCard.title:SetShadowOffset(0, 0)
+    arrivalCard.title:SetWordWrap(false)
     arrivalCard.goal = label(arrivalCard, "GameFontHighlight", 295)
-    arrivalCard.goal:SetPoint("TOPLEFT", 9, -19)
-    arrivalCard.goal:SetMaxLines(2)
+    arrivalCard.goal:SetPoint("TOPLEFT", 9, -21)
+    arrivalCard.goal:SetMaxLines(3)
+    arrivalCard.goal:SetTextColor(0.20, 0.10, 0.04)
+    arrivalCard.goal:SetShadowOffset(0, 0)
+    arrivalCard.status = label(arrivalCard, "GameFontHighlightSmall", 218)
+    arrivalCard.status:SetPoint("BOTTOMLEFT", 9, 7)
+    arrivalCard.status:SetTextColor(0.24, 0.13, 0.06)
+    arrivalCard.status:SetShadowOffset(0, 0)
     arrivalCard:EnableMouse(true)
     arrivalCard:SetScript("OnEnter", function(self) if arrival then showQuestTooltip(self, arrival) end end)
     arrivalCard:SetScript("OnLeave", GameTooltip_Hide)
@@ -2385,14 +2579,18 @@ local function createCompact()
     end)
     closeArrival:SetSize(22, 19)
     closeArrival:SetPoint("TOPRIGHT", -4, -3)
+    local questMap = iconControl(arrivalCard, "INV_Misc_Map_01", "Карта", 22, function()
+        if arrival then planning.openQuestMap(arrival) end
+    end)
+    questMap:SetPoint("BOTTOMRIGHT", -6, 5)
     arrivalCard:Hide()
     compact.arrival = arrivalCard
     for i = 1, MINI_ROWS do
         local row = CreateFrame("Button", nil, compact.body)
         row:SetSize(MINI_WIDTH - 18, 34)
         row:SetPoint("TOPLEFT", 9, -43 - (i - 1) * 36)
-        surface(row, i % 2 == 0 and {0.068, 0.099, 0.126, 1} or {0.078, 0.113, 0.140, 1})
-        surface(row, {0.42, 0.75, 0.66, 0.14}, "HIGHLIGHT")
+        surface(row, i % 2 == 0 and {0.100, 0.079, 0.061, 1} or {0.117, 0.089, 0.066, 1})
+        surface(row, {0.82, 0.62, 0.35, 0.17}, "HIGHLIGHT")
         row.rail = row:CreateTexture(nil, "BORDER")
         row.rail:SetPoint("TOPLEFT", 0, -3)
         row.rail:SetPoint("BOTTOMLEFT", 0, 3)
@@ -2413,7 +2611,7 @@ local function createCompact()
         row.rewards:SetPoint("TOPRIGHT", -37, -18)
         row.rewards:SetJustifyH("RIGHT")
         row.rewards:SetWordWrap(false)
-        local item = CreateFrame("Frame", nil, row)
+        local item = CreateFrame("Button", nil, row)
         item:SetSize(26, 26)
         item:SetPoint("RIGHT", -5, 0)
         item:EnableMouse(true)
@@ -2436,18 +2634,30 @@ local function createCompact()
             GameTooltip:Show()
         end)
         item:SetScript("OnLeave", GameTooltip_Hide)
+        item:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        local function clickQuest(button)
+            local quest = row.data
+            if not quest then return end
+            GameTooltip_Hide()
+            if button == "RightButton" then
+                startNavigation(quest)
+            else
+                if arrival and arrival.id == quest.id then arrival = nil else arrival = quest end
+                compact.detailKind = "selected"
+                drawCompact(visibleRows)
+            end
+        end
+        item:SetScript("OnClick", function(_, button) clickQuest(button) end)
         row.item = item
-        row:SetScript("OnClick", function(self, button)
-            if self.data then startNavigation(self.data, button ~= "RightButton") end
-        end)
+        row:SetScript("OnClick", function(_, button) clickQuest(button) end)
         row:SetScript("OnEnter", function(self) if self.data then showQuestTooltip(self, self.data) end end)
         row:SetScript("OnLeave", GameTooltip_Hide)
         compact.rows[i] = row
     end
-    compact.previous = control(compact.body, "‹", 25, function() scrollCompact(-MINI_ROWS) end)
+    compact.previous = control(compact.body, "‹", 25, function() scrollCompact(-(compact.rowLimit or MINI_ROWS)) end)
     compact.previous:SetSize(25, 24)
     compact.previous:SetPoint("BOTTOMLEFT", 9, 7)
-    compact.next = control(compact.body, "›", 25, function() scrollCompact(MINI_ROWS) end)
+    compact.next = control(compact.body, "›", 25, function() scrollCompact(compact.rowLimit or MINI_ROWS) end)
     compact.next:SetSize(25, 24)
     compact.next:SetPoint("BOTTOMLEFT", 115, 7)
     compact.range = label(compact.body, "GameFontHighlightSmall")
@@ -2519,6 +2729,21 @@ local function createCompact()
     navigation:Hide()
 end
 
+function planning.setTrackerMode(tracker)
+    if InCombatLockdown() then
+        print(L("Сменить трекер после боя."))
+        return
+    end
+    ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+    ForeverQuestAdvisorDB.trackerMode = tracker
+    createCompact()
+    compact:SetShown(replaceTracker())
+    syncTrackers()
+    applyJournalBinding()
+    if panel then panel.updateTrackerBinding() end
+    if replaceTracker() then refreshCompact() end
+end
+
 expandReview = function(nextMode)
     if not panel then createPanel() end
     panel:Show()
@@ -2558,13 +2783,7 @@ SLASH_FOREVERQUESTADVISOR1 = "/fqa"
 SlashCmdList.FOREVERQUESTADVISOR = function(command)
     local role = command:match("^role%s+(%S+)%s*$")
     if command == "tracker" then
-        if InCombatLockdown() then return end
-        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
-        ForeverQuestAdvisorDB.classicTracker = replaceTracker()
-        createCompact()
-        compact:SetShown(replaceTracker())
-        syncTrackers()
-        if replaceTracker() then refreshCompact() end
+        planning.setTrackerMode(replaceTracker() and "other" or "advisor")
     elseif role then
         if role ~= "auto" and not roleWeights[role] then
             print(L("Роли: auto, fire, caster, healer, melee, agility, ranged, tank."))
@@ -2595,18 +2814,26 @@ journalBinding:RegisterForClicks("AnyUp")
 journalBinding:SetScript("OnClick", function() toggleCompact(true) end)
 
 local events = CreateFrame("Frame")
-local routeElapsed = 0
+local routeElapsed, coordinatesElapsed = 0, 0
 events:SetScript("OnUpdate", function(_, delta)
     if not destination and not (compact and compact:IsShown()) then return end
-    routeElapsed = routeElapsed + delta
-    if routeElapsed < 0.15 then return end
-    routeElapsed = 0
-    updateNavigation()
-    updateCoordinates()
+    if destination then
+        routeElapsed = routeElapsed + delta
+        local interval = navigation:IsShown() and 0.05 or 0.2
+        if routeElapsed >= interval then
+            routeElapsed = routeElapsed % interval
+            updateNavigation()
+        end
+    end
+    coordinatesElapsed = coordinatesElapsed + delta
+    if coordinatesElapsed >= 0.2 then
+        coordinatesElapsed = coordinatesElapsed % 0.2
+        updateCoordinates()
+    end
 end)
 for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
-    "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED"}) do events:RegisterEvent(event) end
+    "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED", "ADDON_LOADED"}) do events:RegisterEvent(event) end
 local refreshQueued, auctionListener
 local auctionOpen
 local function captureAuctionPage(event, itemKey)
@@ -2657,6 +2884,10 @@ local function trackAuctionUpdates()
     auctionListener = true
 end
 events:SetScript("OnEvent", function(_, event, item)
+    if event == "ADDON_LOADED" then
+        if item == "Blizzard_WorldMap" then planning.refreshMapPanel() end
+        return
+    end
     if event == "AUCTION_ITEM_LIST_UPDATE" or event == "ITEM_SEARCH_RESULTS_UPDATED" then
         if auctionOpen then captureAuctionPage(event, item) end
         return
@@ -2677,6 +2908,7 @@ events:SetScript("OnEvent", function(_, event, item)
         applyJournalBinding()
     end
     if event == "PLAYER_ENTERING_WORLD" then
+        planning.refreshMapPanel()
         createCompact()
         compact:SetShown(replaceTracker())
         if replaceTracker() then setCompactExpanded(true) end
@@ -2685,6 +2917,7 @@ events:SetScript("OnEvent", function(_, event, item)
         C_Timer.After(1, syncTrackers)
     elseif event == "PLAYER_REGEN_ENABLED" then
         syncTrackers()
+        planning.refreshMapPanel()
     end
     if event == "GET_ITEM_INFO_RECEIVED" and not reloadingItems[item] then return end
     if event == "GET_ITEM_INFO_RECEIVED" and planning.gearScan and panel and panel:IsShown() then
@@ -2693,6 +2926,15 @@ events:SetScript("OnEvent", function(_, event, item)
     end
     if (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and arrival and arrival.id == item then
         arrival = nil
+    end
+    if event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED" then
+        if planning.mapQuest and planning.mapQuest.id == item then planning.mapQuest = nil end
+        if destination and destination.id == item and destination.row.active then
+            if destination.waypoint and ownsWaypoint(destination.spot) and not InCombatLockdown() then C_Map.ClearUserWaypoint() end
+            destination = nil
+            hideNavigation()
+        end
+        planning.refreshMapPanel()
     end
     if event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_EQUIPMENT_CHANGED" then
         offset = 0

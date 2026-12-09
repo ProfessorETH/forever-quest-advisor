@@ -1,6 +1,17 @@
 local _, addon = ...
 
 local translations = {
+    ["Настройки"] = {"Settings", "Einstellungen"},
+    ["Трекер заданий"] = {"Quest tracker", "Questtracker"},
+    ["Наш трекер"] = {"Advisor", "Berater"},
+    ["Другой аддон"] = {"Other add-on", "Anderes Add-on"},
+    ["Классический"] = {"Classic", "Klassisch"},
+    ["Карта"] = {"Map", "Karte"},
+    ["Карточка маршрута на карте"] = {"Route card on the map", "Routenkarte auf der Weltkarte"},
+    ["Сменить трекер после боя."] = {"Switch trackers after combat.", "Tracker nach dem Kampf wechseln."},
+    ["ЛКМ — цели. ПКМ — маршрут."] = {"Left-click: objectives. Right-click: route.", "Linksklick: Ziele. Rechtsklick: Route."},
+    ["У цели"] = {"Near the objective", "Am Ziel"},
+    ["Точная точка неизвестна"] = {"Exact location unknown", "Genauer Ort unbekannt"},
     ["Рядом"] = {"Nearby", "In der Nähe"},
     ["По миру"] = {"World", "Weltweit"},
     ["В журнале"] = {"In log", "Im Questlog"},
