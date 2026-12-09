@@ -17,6 +17,15 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build Windows HD installer
+        shell: pwsh
+        run: |
+          python -m pip install -r tools/hd/build-requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./release/Build-HD-Installer.ps1
       - name: Build and verify ZIP
         id: package
         shell: pwsh
@@ -36,7 +45,9 @@ jobs:
         run: |
           $releaseOptions = @()
           if ($env:GITHUB_REF_NAME.Contains('-')) { $releaseOptions += '--prerelease' }
-          gh release create $env:GITHUB_REF_NAME $env:ADDON_ARCHIVE "$env:ADDON_ARCHIVE.sha256" --verify-tag --title $env:GITHUB_REF_NAME --notes-file release/CHANGELOG.md @releaseOptions
+          $installer = Join-Path (Split-Path -Parent $env:ADDON_ARCHIVE) 'ForeverQuestAdvisor-HD-Setup.exe'
+          $notices = Join-Path (Split-Path -Parent $env:ADDON_ARCHIVE) 'ForeverQuestAdvisor-HD-Setup-NOTICES.txt'
+          gh release create $env:GITHUB_REF_NAME $env:ADDON_ARCHIVE "$env:ADDON_ARCHIVE.sha256" $installer "$installer.sha256" $notices --verify-tag --title $env:GITHUB_REF_NAME --notes-file release/CHANGELOG.md @releaseOptions
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   curseforge:

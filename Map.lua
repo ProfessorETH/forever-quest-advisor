@@ -14,6 +14,7 @@ local bronze = {0.52, 0.35, 0.19, 1}
 local leather = {0.11, 0.074, 0.049, 1}
 local gold = {0.98, 0.80, 0.49}
 local inkLine = {0.41, 0.26, 0.12, 0.28}
+local teal = {0.19, 0.54, 0.43, 1}
 
 local function known(value)
     if not issecretvalue or not issecretvalue(value) then return value end
@@ -145,10 +146,17 @@ local function button(parent, width, action, onPaper)
     return control
 end
 
-local function questMark(row)
-    if row.ready then return "?", 1, 0.82, 0.24 end
-    if row.active then return "•", 0.42, 0.91, 0.76 end
-    return "!", 1, 0.67, 0.25
+local function questGlyph(row)
+    if row.ready then return assets .. "AtlasQuestTurnIn.tga" end
+    if row.active then return assets .. "AtlasQuestActive.tga" end
+    return assets .. "AtlasQuestAvailable.tga"
+end
+
+local function playMapSound(open)
+    if PlaySound and SOUNDKIT then
+        local sound = open and SOUNDKIT.IG_QUEST_LOG_OPEN or SOUNDKIT.IG_QUEST_LOG_CLOSE
+        if sound then PlaySound(sound) end
+    end
 end
 
 local function place(marker, x, y)
@@ -393,6 +401,9 @@ local function drawList()
     atlas.questTab.text:SetAlpha((atlas.showZones or atlas.showJournal) and 0.72 or 1)
     atlas.zoneTab.text:SetAlpha(atlas.showZones and 1 or 0.72)
     atlas.journalTab.text:SetAlpha(atlas.showJournal and 1 or 0.72)
+    atlas.questTab.accent:SetShown(not atlas.showZones and not atlas.showJournal)
+    atlas.zoneTab.accent:SetShown(atlas.showZones)
+    atlas.journalTab.accent:SetShown(atlas.showJournal)
     for _, pin in ipairs(atlas.pins) do
         pin:SetShown(not atlas.showZones and atlas.layer ~= nil and pin.row ~= nil)
     end
@@ -407,20 +418,21 @@ local function drawList()
         control.row = row
         control:SetShown(row ~= nil)
         if row then
-            local mark, r, g, b = questMark(row)
-            control.mark:SetText(atlas.showZones and "›" or mark)
-            if atlas.showZones then r, g, b = 0.39, 0.25, 0.12
-            else r, g, b = r * 0.49, g * 0.43, b * 0.36 end
-            control.mark:SetTextColor(r, g, b)
+            control.mark:SetShown(atlas.showZones)
+            control.icon:SetShown(not atlas.showZones)
+            if not atlas.showZones then control.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR") end
             control.text:SetText(atlas.showZones and row.name or row.title)
             local mapID = row.spot and row.spot.map or row.mapID
             local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
             control.summary:SetText(atlas.showZones and "" or (map and map.name or atlas.actions.describe(row):match("^[^\n]+")))
-            control.active:SetShown(not atlas.showZones and atlas.selected and atlas.selected.id == row.id)
+            local selected = not atlas.showZones and atlas.selected and atlas.selected.id == row.id
+            control.active:SetShown(not not selected)
+            control.rail:SetShown(not not selected)
         end
     end
     local row = not atlas.showZones and atlas.selected
     local showDetail = not not row
+    atlas.route:SetEnabled(not InCombatLockdown())
     if atlas.detail:IsShown() ~= showDetail then
         atlas.detail:SetShown(showDetail)
         sizeAtlas()
@@ -439,7 +451,7 @@ end
 local function selectQuest(row, navigate, fromList)
     atlas.selected = row
     if navigate then
-        atlas:Hide()
+        if not InCombatLockdown() then atlas:Hide() end
         atlas.actions.navigate(row)
         return
     end
@@ -484,9 +496,8 @@ local function drawPins()
             local pin = atlas.pins[count] or createQuestPin()
             atlas.pins[count], pin.row = pin, row
             local inProgress = row.active and not row.ready
-            local glyph = row.ready and "AtlasQuestTurnIn.tga" or (inProgress and "AtlasQuestActive.tga" or "AtlasQuestAvailable.tga")
             local size = inProgress and 16 or 29
-            pin.icon:SetTexture(assets .. glyph, nil, nil, "LINEAR")
+            pin.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR")
             pin.icon:SetSize(size, size)
             pin:SetAlpha(atlas.selected == row and 1 or 0.88)
             pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
@@ -647,7 +658,7 @@ local function createAtlas()
     end)
     window.gameMap:SetPoint("RIGHT", close, "LEFT", -7, 0)
     window.here = button(header, 99, function()
-        local current = C_Map.GetBestMapForUnit("player")
+        local current = known(C_Map.GetBestMapForUnit("player"))
         if current then setMap(current) end
     end)
     window.here:SetPoint("RIGHT", window.gameMap, "LEFT", -7, 0)
@@ -757,6 +768,13 @@ local function createAtlas()
     window.journalTab:SetPoint("LEFT", window.questTab, "RIGHT", 4, 0)
     window.zoneTab = button(side, 72, function() window.showZones, window.showJournal, window.page = true, false, 1; drawList() end)
     window.zoneTab:SetPoint("LEFT", window.journalTab, "RIGHT", 4, 0)
+    for _, tab in ipairs({window.questTab, window.journalTab, window.zoneTab}) do
+        tab.accent = tab:CreateTexture(nil, "ARTWORK")
+        tab.accent:SetPoint("BOTTOMLEFT", 5, 1)
+        tab.accent:SetPoint("BOTTOMRIGHT", -5, 1)
+        tab.accent:SetHeight(2)
+        tab.accent:SetColorTexture(0.82, 0.61, 0.32, 0.95)
+    end
     window.empty = caption(side, "GameFontHighlightSmall", 219)
     window.empty:SetPoint("TOPLEFT", 10, -43)
     darkText(window.empty)
@@ -780,11 +798,21 @@ local function createAtlas()
         control.text:SetMaxLines(2)
         control.mark = caption(control, "GameFontNormal", 15)
         control.mark:SetPoint("LEFT", 7, 0)
+        control.mark:SetText("›")
+        control.mark:SetTextColor(0.39, 0.25, 0.12)
+        control.icon = control:CreateTexture(nil, "ARTWORK")
+        control.icon:SetPoint("LEFT", 5, 0)
+        control.icon:SetSize(17, 17)
         control.summary = caption(control, "GameFontHighlightSmall", 194)
         control.summary:SetPoint("BOTTOMLEFT", 24, 4)
         control.summary:SetWordWrap(false)
         darkText(control.summary)
-        control.active = fill(control, "BORDER", {0.68, 0.48, 0.19, 0.23})
+        control.active = fill(control, "BORDER", {0.20, 0.46, 0.31, 0.20})
+        control.rail = control:CreateTexture(nil, "ARTWORK")
+        control.rail:SetPoint("TOPLEFT", 0, -4)
+        control.rail:SetPoint("BOTTOMLEFT", 0, 4)
+        control.rail:SetWidth(2)
+        control.rail:SetColorTexture(unpack(teal))
         window.rows[i] = control
     end
     window.previous = button(side, 25, function() window.page = window.page - 1; drawList() end)
@@ -845,22 +873,37 @@ local function createAtlas()
         hoverElapsed = hoverElapsed + delta
         if hoverElapsed >= 0.035 then hoverElapsed = 0; updateHighlight() end
     end)
-    window:SetScript("OnHide", function(self) self.dragX, self.pressX = nil, nil end)
+    window:SetScript("OnShow", function() playMapSound(true) end)
+    window:SetScript("OnHide", function(self)
+        self.dragX, self.pressX = nil, nil
+        if self.opened then playMapSound(false) end
+    end)
+    window:RegisterEvent("PLAYER_REGEN_DISABLED")
+    window:RegisterEvent("PLAYER_REGEN_ENABLED")
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
         window:RegisterEvent("MAP_EXPLORATION_UPDATED")
-        window:SetScript("OnEvent", function(self)
-            if self:IsShown() then
-                loadExploration()
-                drawGeometry()
-            end
-        end)
     end
+    window:SetScript("OnEvent", function(self, event)
+        if not self:IsShown() then return end
+        if event == "MAP_EXPLORATION_UPDATED" then
+            loadExploration()
+            drawGeometry()
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            if self.showJournal and self.actions.journal then self.journal = self.actions.journal() end
+            self.quests = self.actions.quests(self.mapID, self.selected)
+            drawList()
+            drawPins()
+            drawGeometry()
+        else
+            self.route:Disable()
+        end
+    end)
     tinsert(UISpecialFrames, window:GetName())
     window:Hide()
 end
 
 function addon.OpenAtlas(mapID, row, actions)
-    if InCombatLockdown() or not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
+    if not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
         and C_Map.GetMapChildrenInfo) then return false end
     if not atlas then createAtlas() end
     atlas.actions, atlas.showZones, atlas.page = actions, false, 1
@@ -872,6 +915,7 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.route.text:SetText(L("Поставить метку"))
     atlas.noArt:SetText(L("Карта этой области недоступна."))
     if not setMap(mapID, row) then return false end
+    atlas.opened = true
     atlas:Show()
     return true
 end

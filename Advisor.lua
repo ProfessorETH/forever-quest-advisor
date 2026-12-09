@@ -2224,7 +2224,10 @@ local function updateNavigation()
 end
 
 function planning.openGameMap(row, mapID)
-    if InCombatLockdown() then return end
+    if InCombatLockdown() then
+        if ToggleWorldMap then ToggleWorldMap() end
+        return
+    end
     if row.id then planning.mapQuest = row end
     if not mapID and row.active and QuestMapFrame_OpenToQuestDetails then
         QuestMapFrame_OpenToQuestDetails(row.id)
@@ -2236,11 +2239,13 @@ function planning.openGameMap(row, mapID)
 end
 
 function planning.atlasQuests(mapID, requested)
-    loadProviders()
-    local context = questContext(false)
-    local active = activeRows(context)
+    local combat = InCombatLockdown()
+    local context
+    if not combat then loadProviders(); context = questContext(false) end
+    local active = combat and (planning.atlasActiveSnapshot or {}) or activeRows(context)
+    if not combat then planning.atlasActiveSnapshot = active end
     local rows, seen, pins = {}, {}, {}
-    if C_QuestLog.GetQuestsOnMap then
+    if not combat and C_QuestLog.GetQuestsOnMap then
         for _, pin in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or {}) do
             local id, x, y = noSecret(pin.questID), noSecret(pin.x), noSecret(pin.y)
             if id and x and y and x > 0 and x <= 1 and y > 0 and y <= 1 and not noSecret(pin.isQuestStart) then
@@ -2255,7 +2260,7 @@ function planning.atlasQuests(mapID, requested)
         if not spot or spot.map ~= mapID then
             spot = row.active and pins[row.id] or nil
             local questMap = spot and mapID or row.mapID
-            if not questMap and row.active and not row.spot then
+            if not combat and not questMap and row.active and not row.spot then
                 questMap = GetQuestUiMapID and noSecret(GetQuestUiMapID(row.id))
             end
             if questMap ~= mapID then return end
@@ -2274,11 +2279,14 @@ function planning.atlasQuests(mapID, requested)
 end
 
 function planning.atlasJournal()
+    if InCombatLockdown() then return planning.atlasActiveSnapshot or {} end
     loadProviders()
-    return activeRows(questContext(false))
+    planning.atlasActiveSnapshot = activeRows(questContext(false))
+    return planning.atlasActiveSnapshot
 end
 
 function planning.atlasLocate(row)
+    if InCombatLockdown() then return row end
     loadProviders()
     local map, spot = planning.questMapLocation(row, questContext(false))
     local result = {}
@@ -2288,19 +2296,22 @@ function planning.atlasLocate(row)
 end
 
 function planning.openQuestMap(row)
-    if InCombatLockdown() then return end
     if not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap) then
         local found = row.id and planning.atlasLocate(row)
-        local map = found and found.mapID or C_Map.GetBestMapForUnit("player")
+        local map = found and (found.mapID or (found.spot and found.spot.map)) or noSecret(C_Map.GetBestMapForUnit("player"))
         if addon.OpenAtlas(map, found, planning.atlasActions) then return end
     end
     planning.openGameMap(row)
 end
 
 function addon.OpenCurrentMap()
-    if addon.CloseAtlas() or InCombatLockdown() then return end
+    if addon.CloseAtlas() then return end
     if WorldMapFrame and WorldMapFrame:IsShown() then
-        HideUIPanel(WorldMapFrame)
+        if InCombatLockdown() then
+            if ToggleWorldMap then ToggleWorldMap() end
+        else
+            HideUIPanel(WorldMapFrame)
+        end
         return
     end
     planning.openQuestMap({})
@@ -2374,7 +2385,7 @@ local function questInstructions(row)
 end
 
 function planning.questStory(row)
-    if row.active and GetQuestLogQuestText and C_QuestLog.GetLogIndexForQuestID then
+    if not InCombatLockdown() and row.active and GetQuestLogQuestText and C_QuestLog.GetLogIndexForQuestID then
         local index = noSecret(C_QuestLog.GetLogIndexForQuestID(row.id))
         if index and index > 0 then
             local description, objective = GetQuestLogQuestText(index)
@@ -2568,6 +2579,7 @@ local function refreshCompact()
     loadProviders()
     local context = questContext(false)
     local rows, active, total = activeRows(context)
+    planning.atlasActiveSnapshot = rows
     local ringID, stage, ring
     if context.level >= 36 and UnitFactionGroup("player") == "Horde" then
         ringID, stage = nextRingStage(active, completeSet())

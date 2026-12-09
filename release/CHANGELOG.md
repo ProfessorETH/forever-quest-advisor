@@ -1,7 +1,7 @@
 Обновлённый атлас для World of Warcraft: Forever.
 
-- Золотые знаки вопроса и восклицания обозначают сдачу и начало задания. Бирюзовый ромб показывает цель в процессе.
-- Клик по заданию в трекере или во вкладке «Журнал» на карте открывает область цели. Если известна только зона, атлас откроет её без точечной метки.
-- Атлас автоматически использует более детальный слой карты клиента, если он доступен и нужен при выбранном масштабе.
+- Атлас открывается и закрывается клавишей M в бою. Вернулись штатные звуки карты.
+- Активная вкладка, выбранное задание и значки статуса теперь заметнее.
+- В релизе на GitHub появился установщик HD для Windows x64. Он находит клиент и собирает текстуры локально.
 
-New quest glyphs. Select a quest from the tracker or the atlas journal to open its objective region. The atlas uses higher-detail native art where available.
+The atlas opens and closes in combat with the default map sounds. Selected quests and tabs are easier to spot. The GitHub release includes a Windows HD installer.

@@ -32,12 +32,13 @@ def convert_tile(data, target):
         larger.save(target, compress_level=3)
 
 
-def generate(game, output):
-    from casc import Casc
+def generate(game, output, locale, progress=lambda *_: None):
+    import casc
 
     ids = [int(line) for line in (TOOL_DIR / "forever-map-files.txt").read_text().splitlines()]
-    source = Casc(str(game), "wowf")
     output.parent.mkdir(parents=True, exist_ok=True)
+    casc.LOCALE = casc.LOCALES[locale]
+    source = casc.Casc(str(game), "wowf")
     with tempfile.TemporaryDirectory(prefix="fqa-hd-", dir=output.parent) as temp:
         staging = Path(temp)
         textures = staging / "Textures"
@@ -50,10 +51,10 @@ def generate(game, output):
                 continue
             convert_tile(data, textures / f"{file_id}.png")
             converted.append(file_id)
-            if len(converted) % 250 == 0:
-                print(f"Processed {len(converted)} tiles", flush=True)
+            if len(converted) % 25 == 0:
+                progress(len(converted), len(ids))
         if not converted:
-            raise SystemExit("No map tiles found. Verify the WoW Forever installation and client language.")
+            raise ValueError("No map tiles found. Verify the WoW Forever installation and client language.")
 
         manifest = "ForeverQuestAdvisorHD = {\n"
         manifest += "".join(f"    [{file_id}] = true,\n" for file_id in converted)
@@ -72,7 +73,7 @@ def generate(game, output):
             tile.replace(destination / tile.name)
         for name in ("Textures.lua", f"{ADDON}.toc"):
             (staging / name).replace(output / name)
-    print(f"Installed {len(converted)} of {len(ids)} HD map tiles in {output}")
+    return len(converted), len(ids)
 
 
 def main():
@@ -83,8 +84,10 @@ def main():
     args = parser.parse_args()
     if not (args.wow / ".build.info").is_file():
         parser.error("Pass your World of Warcraft installation folder with --wow.")
-    os.environ["OPENMAP_LOCALE"] = args.locale
-    generate(args.wow, args.output or args.wow / "_forever_" / "Interface" / "AddOns" / ADDON)
+    output = args.output or args.wow / "_forever_" / "Interface" / "AddOns" / ADDON
+    done, total = generate(args.wow, output, args.locale,
+                           lambda count, _: print(f"Processed {count} tiles", flush=True) if count % 250 == 0 else None)
+    print(f"Installed {done} of {total} HD map tiles in {output}")
 
 
 if __name__ == "__main__":
