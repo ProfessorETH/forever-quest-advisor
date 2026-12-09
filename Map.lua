@@ -6,6 +6,9 @@ local localMapTextures = "Interface\\AddOns\\ForeverQuestAdvisorHD\\Textures\\"
 local PAGE_SIZE = 6
 local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 638, 354, 465
 local TURN = 2 * math.pi
+local QUEST_DETAIL_HEIGHT = 148
+local questBodyFont = QuestFont and "QuestFont" or "GameFontHighlight"
+local questTitleFont = QuestTitleFont and "QuestTitleFont" or "GameFontNormalLarge"
 local bronze = {0.52, 0.35, 0.19, 1}
 local leather = {0.11, 0.074, 0.049, 1}
 local gold = {0.98, 0.80, 0.49}
@@ -31,16 +34,21 @@ local function fill(parent, layer, color)
     return texture
 end
 
-function addon.CreateParchment(parent)
+function addon.CreateParchment(parent, showEdges)
     fill(parent, "BACKGROUND", {0.91, 0.81, 0.62, 1})
     local texture = parent:CreateTexture(nil, "BACKGROUND", nil, 1)
     texture:SetAllPoints()
     texture:SetTexture(assets .. "AtlasParchment.tga")
+    if showEdges then
+        texture:SetTexCoord(0, 1, 0, 1)
+        return texture
+    end
     local function fitPaper(frame)
         local width, height = frame:GetWidth(), frame:GetHeight()
         if width <= 0 or height <= 0 then return end
-        local x = (1 - math.min(1, width / height)) / 2
-        local y = (1 - math.min(1, height / width)) / 2
+        local aspect = width / height / 1.5
+        local x = (1 - math.min(1, aspect)) / 2
+        local y = (1 - math.min(1, 1 / aspect)) / 2
         texture:SetTexCoord(x, 1 - x, y, 1 - y)
     end
     parent:HookScript("OnSizeChanged", fitPaper)
@@ -68,28 +76,46 @@ function addon.CreateQuestReader(parent, width, height)
     local page = CreateFrame("Frame", nil, viewport)
     page:SetSize(width, height)
     viewport:SetScrollChild(page)
-    local text = caption(page, "GameFontHighlight", width - 12)
+    local text = caption(page, questBodyFont, width - 12)
     text:SetPoint("TOPLEFT")
     text:SetSpacing(5)
     darkText(text)
-    local hint = caption(parent, "GameFontHighlightSmall", 13)
-    hint:SetPoint("RIGHT", viewport, "RIGHT", 3, 0)
-    hint:SetText("↕")
-    darkText(hint)
+    local track = parent:CreateTexture(nil, "ARTWORK")
+    track:SetSize(3, height)
+    track:SetPoint("TOPLEFT", viewport, "TOPRIGHT", 3, 0)
+    track:SetColorTexture(0.28, 0.16, 0.07, 0.22)
+    local thumb = parent:CreateTexture(nil, "OVERLAY")
+    thumb:SetWidth(3)
+    thumb:SetColorTexture(0.36, 0.20, 0.09, 0.72)
+    local function updateScroll()
+        local full = page:GetHeight()
+        local scrollable = full > height
+        track:SetShown(scrollable)
+        thumb:SetShown(scrollable)
+        if scrollable then
+            local length = math.max(12, height * height / full)
+            local offset = (height - length) * viewport:GetVerticalScroll() / (full - height)
+            thumb:SetHeight(length)
+            thumb:SetPoint("TOPLEFT", track, "TOPLEFT", 0, -offset)
+        end
+    end
     viewport:SetScript("OnMouseWheel", function(self, delta)
         local maximum = math.max(0, page:GetHeight() - self:GetHeight())
         self:SetVerticalScroll(math.max(0, math.min(maximum, self:GetVerticalScroll() - delta * 28)))
+        updateScroll()
     end)
     viewport.SetStory = function(self, story)
         story = story or ""
         if self.story ~= story then
             self.story = story
-            text:SetText((story:gsub(" ", " "):gsub(" ", " "):gsub("​", "")))
+            local clean = story:gsub("\r\n?", "\n"):gsub("[%z\1-\8\11\12\14-\31\127]", "")
+            clean = clean:gsub(" ", " "):gsub(" ", " "):gsub("​", ""):gsub("\194\173", "")
+            text:SetText(clean)
             self:SetVerticalScroll(0)
         end
         local textHeight = math.ceil(text:GetStringHeight()) + 4
         page:SetHeight(math.max(height, textHeight))
-        hint:SetShown(textHeight > height)
+        updateScroll()
     end
     viewport:SetScript("OnShow", function(self) self:SetStory(self.story) end)
     return viewport
@@ -100,7 +126,7 @@ local function button(parent, width, action, onPaper)
     control:SetSize(width, 25)
     fill(control, "BACKGROUND", onPaper and {0.42, 0.25, 0.10, 0.14} or {0.24, 0.15, 0.082, 1})
     fill(control, "HIGHLIGHT", {0.53, 0.31, 0.12, 0.24})
-    control.text = caption(control, onPaper and "GameFontHighlight" or "GameFontHighlightSmall", width - 8)
+    control.text = caption(control, "GameFontHighlight", width - 8)
     control.text:SetPoint("CENTER")
     control.text:SetJustifyH("CENTER")
     control.text:SetWordWrap(false)
@@ -285,14 +311,37 @@ local function updatePositionText()
     atlas.coords:SetText(here)
 end
 
+local function sizeAtlas()
+    local base = atlas.layers[1]
+    local layer = base and base.layer
+    local ratio = layer and layer.layerHeight / layer.layerWidth or 0.66
+    local mapHeight = math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, MAP_WIDTH * ratio)))
+    local width = MAP_WIDTH + 270
+    local fullHeight = mapHeight + 68 + QUEST_DETAIL_HEIGHT + 8
+    local height = atlas.detail:IsShown() and fullHeight or mapHeight + 68
+    local scale = math.min(1, (UIParent:GetWidth() - 30) / width, (UIParent:GetHeight() - 30) / fullHeight)
+    atlas:SetScale(scale)
+    atlas:SetSize(width, height)
+    atlas.canvas:SetSize(MAP_WIDTH, mapHeight)
+    local offset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
+    atlas:ClearAllPoints()
+    atlas:SetPoint("TOP", UIParent, "CENTER", offset and offset[1] / scale or 0,
+        fullHeight / 2 + (offset and offset[2] / scale or 0))
+end
+
 local function drawList()
     local rows = atlas.showZones and atlas.zones or atlas.quests
+    atlas.questTab.text:SetTextColor(atlas.showZones and 0.78 or 1, atlas.showZones and 0.67 or 0.85, 0.56)
+    atlas.zoneTab.text:SetTextColor(atlas.showZones and 1 or 0.78, atlas.showZones and 0.85 or 0.67, 0.56)
+    for _, pin in ipairs(atlas.pins) do
+        pin:SetShown(not atlas.showZones and atlas.layer ~= nil and pin.row ~= nil)
+    end
     local pages = math.max(1, math.ceil(#rows / PAGE_SIZE))
     atlas.page = math.max(1, math.min(atlas.page, pages))
     atlas.range:SetText(("%d / %d"):format(atlas.page, pages))
     atlas.previous:SetEnabled(atlas.page > 1)
     atlas.next:SetEnabled(atlas.page < pages)
-    atlas.empty:SetText(#rows == 0 and L(atlas.showZones and "Нет областей на этой карте." or "На этой карте пока нет целей.") or "")
+    atlas.empty:SetText(#rows == 0 and L("На этой карте пока нет целей.") or "")
     for i, control in ipairs(atlas.rows) do
         local row = rows[(atlas.page - 1) * PAGE_SIZE + i]
         control.row = row
@@ -300,24 +349,25 @@ local function drawList()
         if row then
             local mark, r, g, b = questMark(row)
             control.mark:SetText(atlas.showZones and "›" or mark)
-            control.mark:SetTextColor(r * 0.49, g * 0.43, b * 0.36)
+            if atlas.showZones then r, g, b = 0.39, 0.25, 0.12
+            else r, g, b = r * 0.49, g * 0.43, b * 0.36 end
+            control.mark:SetTextColor(r, g, b)
             control.text:SetText(atlas.showZones and row.name or row.title)
             control.summary:SetText(atlas.showZones and "" or atlas.actions.describe(row):match("^[^\n]+"))
             control.active:SetShown(not atlas.showZones and atlas.selected and atlas.selected.id == row.id)
         end
     end
     local row = not atlas.showZones and atlas.selected
-    atlas.route:SetShown(not not row)
+    local showDetail = not not row
+    if atlas.detail:IsShown() ~= showDetail then
+        atlas.detail:SetShown(showDetail)
+        sizeAtlas()
+    end
     if row then
         atlas.detail.title:SetText(row.title)
         atlas.detail.goal:SetText(atlas.actions.describe(row))
         atlas.detail.story:SetStory(atlas.actions.story and atlas.actions.story(row) or "")
         atlas.detail.reward:SetText(atlas.actions.rewards(row))
-    else
-        atlas.detail.title:SetText(L(atlas.showZones and "Выбери область" or "Выбери задание"))
-        atlas.detail.goal:SetText("")
-        atlas.detail.story:SetStory("")
-        atlas.detail.reward:SetText("")
     end
 end
 
@@ -339,13 +389,13 @@ local function drawPins()
         local pin = atlas.pins[i]
         if not pin then
             pin = CreateFrame("Button", nil, atlas.art)
-            pin:SetSize(28, 28)
+            pin:SetSize(24, 24)
             pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             local badge = pin:CreateTexture(nil, "BACKGROUND")
             badge:SetAllPoints()
             badge:SetTexture(assets .. "AtlasBadge.tga")
             pin.badge = badge
-            pin.mark = caption(pin, "GameFontNormalLarge", 20)
+            pin.mark = caption(pin, "GameFontNormal", 20)
             pin.mark:SetPoint("CENTER")
             pin.mark:SetJustifyH("CENTER")
             pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
@@ -368,7 +418,7 @@ local function drawPins()
         pin.mark:SetTextColor(r, g, b)
         pin.badge:SetVertexColor(row.active and not row.ready and 0.67 or 1, 0.97, row.active and not row.ready and 1 or 0.84)
         pin:SetAlpha(atlas.selected == row and 1 or 0.88)
-        pin:SetShown(atlas.layer ~= nil)
+        pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
     end
     for i = #atlas.quests + 1, #atlas.pins do
         atlas.pins[i].row = nil
@@ -376,20 +426,8 @@ local function drawPins()
     end
 end
 
-local function sizeAtlas(layer)
-    local ratio = layer and layer.layerHeight / layer.layerWidth or 0.66
-    local mapHeight = math.floor(math.max(MIN_MAP_HEIGHT, math.min(MAX_MAP_HEIGHT, MAP_WIDTH * ratio)))
-    local width, height = MAP_WIDTH + 270, mapHeight + 206
-    local scale = math.min(1, (UIParent:GetWidth() - 30) / width, (UIParent:GetHeight() - 30) / height)
-    atlas:SetScale(scale)
-    atlas:SetSize(width, height)
-    atlas.canvas:SetSize(MAP_WIDTH, mapHeight)
-    local offset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
-    atlas:ClearAllPoints()
-    atlas:SetPoint("CENTER", UIParent, "CENTER", offset and offset[1] / scale or 0, offset and offset[2] / scale or 0)
-end
-
-local function setMap(mapID, requested)
+local function setMap(mapID, requested, preferAreas)
+    if not mapID or mapID <= 0 then return false end
     local info = C_Map.GetMapInfo(mapID)
     if not info then return false end
     local changed = atlas.mapID ~= mapID
@@ -399,10 +437,13 @@ local function setMap(mapID, requested)
         atlas.zoom, atlas.panX, atlas.panY = 1, 0, 0
         atlas.player.x, atlas.player.y, atlas.player.facing = nil, nil, nil
     end
-    atlas.zone:SetText(info.name)
+    local parent = atlas.parent and atlas.parent > 0 and C_Map.GetMapInfo(atlas.parent)
+    atlas.zone:SetText(parent and (parent.name .. " › " .. info.name) or info.name)
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
     table.sort(atlas.zones, function(a, b) return a.name < b.name end)
+    atlas.zoneByID = {}
+    for _, zone in ipairs(atlas.zones) do atlas.zoneByID[zone.mapID] = zone end
     atlas.layers = {}
     for i, layer in ipairs(C_Map.GetMapArtLayers(mapID) or {}) do
         local ids = C_Map.GetMapArtLayerTextures(mapID, i)
@@ -411,8 +452,6 @@ local function setMap(mapID, requested)
             atlas.layers[#atlas.layers + 1] = {layer = layer, tiles = ids}
         end
     end
-    local base = atlas.layers[1]
-    sizeAtlas(base and base.layer)
     atlas.layer = nil
     updateMapArt()
     if not atlas.layer then
@@ -421,18 +460,42 @@ local function setMap(mapID, requested)
     end
     atlas.noArt:SetShown(not atlas.layer)
     atlas.quests = atlas.actions.quests(mapID, requested)
+    local hasZones = #atlas.zones > 0
+    atlas.showZones = hasZones and not requested and (preferAreas or (info.mapType or 3) <= 2) or false
+    atlas.zoneTab:SetShown(hasZones)
+    atlas.questTab:SetWidth(hasZones and 111 or 225)
+    atlas.questTab.text:SetWidth(hasZones and 103 or 217)
     atlas.selected = requested or atlas.quests[1]
     if requested then
         for _, row in ipairs(atlas.quests) do
             if row.id == requested.id then atlas.selected = row; break end
         end
     end
+    drawList()
+    sizeAtlas()
     drawPins()
     drawGeometry()
     updatePlayer()
     updatePositionText()
-    drawList()
     return true
+end
+
+local function regionAtCursor()
+    if not atlas.showZones or not atlas.layer or not C_Map.GetMapInfoAtPosition then return end
+    local left, top = atlas.art:GetLeft(), atlas.art:GetTop()
+    if not left or not top then return end
+    local x, y = GetCursorPosition()
+    local scale = atlas.art:GetEffectiveScale()
+    x = (x / scale - left) / atlas.art:GetWidth()
+    y = (top - y / scale) / atlas.art:GetHeight()
+    if x < 0 or x > 1 or y < 0 or y > 1 then return end
+    local candidate = C_Map.GetMapInfoAtPosition(atlas.mapID, x, y)
+    for _ = 1, 8 do
+        if not candidate or candidate.mapID == atlas.mapID then return end
+        if atlas.zoneByID[candidate.mapID] then return candidate.mapID end
+        if not candidate.parentMapID or candidate.parentMapID <= 0 then return end
+        candidate = C_Map.GetMapInfo(candidate.parentMapID)
+    end
 end
 
 local function createAtlas()
@@ -458,12 +521,14 @@ local function createAtlas()
     header:SetScript("OnDragStart", function() window:StartMoving() end)
     header:SetScript("OnDragStop", function()
         window:StopMovingOrSizing()
-        local x, y = window:GetCenter()
+        local x = window:GetCenter()
+        local y = window:GetTop()
         local parentX, parentY = UIParent:GetCenter()
         if not (x and y and parentX and parentY) then return end
         local scale = window:GetEffectiveScale() / UIParent:GetEffectiveScale()
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
-        ForeverQuestAdvisorDB.atlasOffset = {x * scale - parentX, y * scale - parentY}
+        local fullHeight = window.canvas:GetHeight() + 68 + QUEST_DETAIL_HEIGHT + 8
+        ForeverQuestAdvisorDB.atlasOffset = {x * scale - parentX, y * scale - parentY - fullHeight * scale / 2}
     end)
     local close = button(header, 26, function() window:Hide() end)
     close.text:SetText("×")
@@ -479,12 +544,11 @@ local function createAtlas()
     end)
     window.here:SetPoint("RIGHT", window.gameMap, "LEFT", -7, 0)
     window.up = button(header, 28, function()
-        window.showZones = true
-        setMap(window.parent)
+        setMap(window.parent, nil, true)
     end)
     window.up.text:SetText("‹")
     window.up:SetPoint("LEFT")
-    window.zone = caption(header, "GameFontNormalLarge", 285)
+    window.zone = caption(header, "GameFontNormalLarge", 540)
     window.zone:SetPoint("LEFT", window.up, "RIGHT", 10, 0)
     window.zone:SetWordWrap(false)
 
@@ -501,12 +565,8 @@ local function createAtlas()
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
     window.player:SetSize(29, 29)
-    local playerBadge = window.player:CreateTexture(nil, "BACKGROUND")
-    playerBadge:SetAllPoints()
-    playerBadge:SetTexture(assets .. "AtlasBadge.tga")
-    playerBadge:SetVertexColor(0.48, 0.82, 1)
     window.player.arrow = window.player:CreateTexture(nil, "ARTWORK")
-    window.player.arrow:SetSize(25, 25)
+    window.player.arrow:SetSize(29, 29)
     window.player.arrow:SetPoint("CENTER")
     window.player.arrow:SetTexture(assets .. "AtlasPlayer.tga")
     window.waypoint = CreateFrame("Frame", nil, window.art)
@@ -524,9 +584,23 @@ local function createAtlas()
     window.noArt:SetPoint("CENTER")
     window.noArt:SetJustifyH("CENTER")
     canvas:SetScript("OnMouseDown", function(_, key)
-        if key == "LeftButton" then window.dragX, window.dragY = GetCursorPosition() end
+        if key == "LeftButton" then
+            window.pressX, window.pressY = GetCursorPosition()
+            window.dragX, window.dragY = window.pressX, window.pressY
+            window.dragMoved = false
+        end
     end)
-    canvas:SetScript("OnMouseUp", function() window.dragX = nil end)
+    canvas:SetScript("OnMouseUp", function(self, key)
+        if key == "RightButton" then
+            setMap(window.parent, nil, true)
+        elseif key == "LeftButton" and window.pressX then
+            local x, y = GetCursorPosition()
+            local clicked = not window.dragMoved and math.abs(x - window.pressX) + math.abs(y - window.pressY) <= 5 * self:GetEffectiveScale()
+            window.dragX, window.pressX = nil, nil
+            local region = clicked and regionAtCursor()
+            if region then setMap(region) end
+        end
+    end)
     canvas:SetScript("OnMouseWheel", function(self, delta)
         if not window.layer then return end
         local zoom = math.max(1, math.min(4, window.zoom * 1.24 ^ delta))
@@ -541,7 +615,7 @@ local function createAtlas()
         updateMapArt()
         drawGeometry()
     end)
-    window.coords = caption(window, "GameFontHighlightSmall", 155)
+    window.coords = caption(window, "GameFontHighlight", 155)
     window.coords:SetPoint("BOTTOMLEFT", 14, 9)
 
     local side = CreateFrame("Frame", nil, window)
@@ -560,7 +634,6 @@ local function createAtlas()
     for i = 1, PAGE_SIZE do
         local control = button(side, 225, function(self, mouse)
             if window.showZones then
-                window.showZones = false
                 setMap(self.row.mapID)
             else
                 selectQuest(self.row, mouse == "RightButton")
@@ -597,31 +670,31 @@ local function createAtlas()
     window.detail = CreateFrame("Frame", nil, window)
     window.detail:SetPoint("TOPLEFT", canvas, "BOTTOMLEFT", 0, -8)
     window.detail:SetPoint("TOPRIGHT", side, "BOTTOMRIGHT", 0, -8)
-    window.detail:SetHeight(130)
-    addon.CreateParchment(window.detail)
-    window.detail.title = caption(window.detail, "GameFontNormalLarge", 507)
-    window.detail.title:SetPoint("TOPLEFT", 12, -9)
+    window.detail:SetHeight(QUEST_DETAIL_HEIGHT)
+    addon.CreateParchment(window.detail, true)
+    window.detail.title = caption(window.detail, questTitleFont, 548)
+    window.detail.title:SetPoint("TOPLEFT", 18, -12)
     window.detail.title:SetMaxLines(2)
-    window.detail.story = addon.CreateQuestReader(window.detail, 494, 74)
+    window.detail.story = addon.CreateQuestReader(window.detail, 546, 83)
     window.detail.story:SetPoint("TOPLEFT", window.detail.title, "BOTTOMLEFT", 0, -6)
     window.detail.goal = caption(window.detail, "GameFontHighlight", 225)
-    window.detail.goal:SetPoint("TOPRIGHT", -12, -11)
+    window.detail.goal:SetPoint("TOPRIGHT", -18, -13)
     window.detail.goal:SetMaxLines(3)
     window.detail.reward = caption(window.detail, "GameFontHighlight", 225)
-    window.detail.reward:SetPoint("BOTTOMRIGHT", -12, 40)
+    window.detail.reward:SetPoint("BOTTOMRIGHT", -18, 46)
     for _, text in ipairs({window.detail.title, window.detail.goal, window.detail.reward}) do
         darkText(text)
     end
-    window.route = button(window.detail, 157, function() selectQuest(window.selected, true) end)
-    window.route:SetPoint("BOTTOMRIGHT", -12, 7)
+    window.route = button(window.detail, 157, function() selectQuest(window.selected, true) end, true)
+    window.route:SetPoint("BOTTOMRIGHT", -18, 11)
     local elapsed = 0
     window:SetScript("OnUpdate", function(self, delta)
         updatePlayer(delta)
         if self.dragX then
-            if not IsMouseButtonDown("LeftButton") then self.dragX = nil
-            else
-                local x, y = GetCursorPosition()
-                local scale = canvas:GetEffectiveScale()
+            local x, y = GetCursorPosition()
+            local scale = canvas:GetEffectiveScale()
+            if self.dragMoved or math.abs(x - self.pressX) + math.abs(y - self.pressY) > 5 * scale then
+                self.dragMoved = true
                 self.panX, self.panY = self.panX + (x - self.dragX) / scale, self.panY + (y - self.dragY) / scale
                 self.dragX, self.dragY = x, y
                 drawGeometry()
@@ -630,7 +703,7 @@ local function createAtlas()
         elapsed = elapsed + delta
         if elapsed >= 0.12 then elapsed = 0; updatePositionText() end
     end)
-    window:SetScript("OnHide", function(self) self.dragX = nil end)
+    window:SetScript("OnHide", function(self) self.dragX, self.pressX = nil, nil end)
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
         window:RegisterEvent("MAP_EXPLORATION_UPDATED")
         window:SetScript("OnEvent", function(self)

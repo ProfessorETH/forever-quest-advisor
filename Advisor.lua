@@ -2408,7 +2408,7 @@ function planning.refreshMapPanel()
     mapPanel.title:SetText(row.title)
     mapPanel.goal:SetText(row.cellarGuide or questInstructions(row)[1])
     mapPanel.story:SetStory(planning.questStory(row))
-    mapPanel.reward:SetText(questRewardCaption(row, 12))
+    mapPanel.reward:SetText(questRewardCaption(row, 12, true))
     mapPanel.action.label:SetText(L("Маршрут"))
     mapPanel:Show()
 end
