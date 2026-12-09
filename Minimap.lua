@@ -4,6 +4,82 @@ local SQUARE_MASK, ROUND_MASK = 130937, 186178
 local state = {}
 local function squareShape() return "SQUARE" end
 
+local function layoutTarget(minimap)
+    local parent = minimap:GetParent()
+    local ancestor = parent
+    while ancestor and ancestor ~= UIParent do
+        if ancestor == MinimapCluster then return ancestor end
+        ancestor = ancestor:GetParent()
+    end
+    if parent and parent ~= UIParent and parent ~= WorldFrame and parent ~= MinimapBackdrop
+        and parent:GetWidth() > 0 and parent:GetWidth() <= minimap:GetWidth() + 24
+        and parent:GetHeight() > 0 and parent:GetHeight() <= minimap:GetHeight() + 36 then
+        return parent
+    end
+    return minimap
+end
+
+local function positionOf(frame)
+    local right, top = frame:GetRight(), frame:GetTop()
+    local screenRight, screenTop = UIParent:GetRight(), UIParent:GetTop()
+    if right and top and screenRight and screenTop then
+        local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        return right * scale - screenRight, top * scale - screenTop
+    end
+end
+
+local function place(frame, x, y)
+    local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local width, height = frame:GetWidth() * scale, frame:GetHeight() * scale
+    x = math.max(math.min(-7, width - UIParent:GetWidth() + 7), math.min(-7, x))
+    y = math.max(math.min(-7, height - UIParent:GetHeight() + 38), math.min(-7, y))
+    local currentX, currentY = positionOf(frame)
+    if not currentX or math.abs(currentX - x) > 0.1 or math.abs(currentY - y) > 0.1 then
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x / scale, y / scale)
+    end
+    return x, y
+end
+
+local function restoreLayout()
+    local layout = state.layout
+    if not layout then return end
+    local frame = layout.frame
+    frame:SetScale(layout.scale)
+    frame:ClearAllPoints()
+    for _, point in ipairs(layout.points) do frame:SetPoint(unpack(point, 1, 5)) end
+    state.layout = nil
+end
+
+function addon.MinimapSize()
+    return ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.minimapSize or 100
+end
+
+local function updateLayout(minimap)
+    if state.dragging then return end
+    local frame = layoutTarget(minimap)
+    local layout = state.layout
+    if layout and layout.frame ~= frame then restoreLayout(); layout = nil end
+    if not layout then
+        local x, y = positionOf(frame)
+        if not x then return end
+        layout = {frame = frame, scale = frame:GetScale(), points = {}, x = x, y = y + 11}
+        for i = 1, frame:GetNumPoints() do layout.points[i] = {frame:GetPoint(i)} end
+        state.layout = layout
+    end
+    local scale = layout.scale * addon.MinimapSize() / 100
+    if math.abs(frame:GetScale() - scale) > 0.001 then frame:SetScale(scale) end
+    local saved = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.minimapOffset
+    place(frame, saved and saved[1] or layout.x, saved and saved[2] or layout.y)
+end
+
+function addon.ResizeMinimap(delta)
+    if InCombatLockdown() then return end
+    ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+    ForeverQuestAdvisorDB.minimapSize = math.max(80, math.min(160, addon.MinimapSize() + delta))
+    addon.UpdateMinimap()
+end
+
 local function corner(parent, point, x, y)
     local edge = parent:CreateTexture(nil, "OVERLAY")
     edge:SetSize(5, 5)
@@ -84,9 +160,41 @@ local function build(minimap)
     local tools = CreateFrame("Frame", nil, minimap)
     tools:SetFrameLevel(minimap:GetFrameLevel() + 6)
     tools:SetPoint("TOPRIGHT", minimap, "BOTTOMRIGHT", 0, -5)
-    tools:SetSize(109, 23)
+    tools:SetSize(137, 23)
+    local grip = tool(tools, "INV_Misc_MonsterScales_15", "Перетащить мини-карту", function() end)
+    grip:SetPoint("LEFT")
+    grip:EnableMouseWheel(true)
+    grip:SetScript("OnMouseWheel", function(_, delta) addon.ResizeMinimap(delta > 0 and 10 or -10) end)
+    grip:RegisterForDrag("LeftButton")
+    grip:SetScript("OnDragStart", function(self)
+        if InCombatLockdown() or not state.layout then return end
+        local x, y = positionOf(state.layout.frame)
+        if not x then return end
+        local mouseX, mouseY = GetCursorPosition()
+        state.dragging = {mouseX = mouseX, mouseY = mouseY, x = x, y = y}
+        self:SetScript("OnUpdate", function()
+            local drag = state.dragging
+            if not drag or InCombatLockdown() then return end
+            local cx, cy = GetCursorPosition()
+            local scale = UIParent:GetEffectiveScale()
+            drag.finalX, drag.finalY = place(state.layout.frame,
+                drag.x + (cx - drag.mouseX) / scale, drag.y + (cy - drag.mouseY) / scale)
+        end)
+    end)
+    local function stopDrag(self)
+        local drag = state.dragging
+        if not drag then return end
+        self:SetScript("OnUpdate", nil)
+        state.dragging = nil
+        if drag.finalX then
+            ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+            ForeverQuestAdvisorDB.minimapOffset = {drag.finalX, drag.finalY}
+        end
+    end
+    grip:SetScript("OnDragStop", stopDrag)
+    grip:SetScript("OnHide", stopDrag)
     local atlas = tool(tools, "INV_Misc_Map_01", "Карта", function() addon.OpenCurrentMap() end)
-    atlas:SetPoint("LEFT")
+    atlas:SetPoint("LEFT", grip, "RIGHT", 3, 0)
     local tracking = tool(tools, "INV_Misc_Spyglass_03", "Отслеживание", trackingMenu)
     tracking:SetPoint("LEFT", atlas, "RIGHT", 3, 0)
     local calendar, calendarIcon = tool(tools, "INV_Misc_Note_01", "Календарь", function()
@@ -115,7 +223,7 @@ local function build(minimap)
     hooksecurefunc(minimap, "SetMaskTexture", function(_, asset)
         if state.writingMask then return end
         state.baseMask, state.currentMask = asset, asset
-        if state.enabled and asset ~= SQUARE_MASK and not state.maskQueued then
+        if state.enabled and not state.maskQueued then
             state.maskQueued = true
             C_Timer.After(0, function()
                 state.maskQueued = nil
@@ -152,8 +260,10 @@ function addon.UpdateMinimap()
             state.previousShape = GetMinimapShape
             GetMinimapShape = squareShape
         end
+        updateLayout(minimap)
         refreshCalendar()
     elseif state.enabled then
+        restoreLayout()
         if state.baseMask ~= SQUARE_MASK then setMask(minimap, state.baseMask) end
         if GetMinimapShape == squareShape then GetMinimapShape = state.previousShape end
         if decoration and state.borderAlpha then decoration:SetAlpha(state.borderAlpha) end

@@ -1,6 +1,7 @@
-Атлас на M и квадратная мини-карта для World of Warcraft: Forever.
+Исправление атласа и настройка мини-карты для World of Warcraft: Forever.
 
-- Клавиша карты мира открывает и закрывает атлас. В настройках можно вернуть штатную карту на эту клавишу.
-- Квадратная мини-карта сохраняет игровые метки и добавляет кнопки атласа, отслеживания, календаря и друзей. Оформление можно выключить в настройках.
+- Атлас открывается на M при установленной метке. L открывает и закрывает большой обзор.
+- Атлас запоминает положение. У мини-карты есть ручка перетаскивания и настройка размера.
+- Стрелка отображается ближе к центру экрана. Её можно переместить, удерживая Shift.
 
-The world-map hotkey toggles the atlas. The optional square minimap skin keeps native pins and adds map, tracking, calendar, and friends shortcuts.
+The atlas opens with an existing waypoint. The quest-log key toggles the overview. Move the minimap with its handle, resize it, and Shift-drag the route arrow.

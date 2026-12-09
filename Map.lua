@@ -11,6 +11,16 @@ local function known(value)
     if not issecretvalue or not issecretvalue(value) then return value end
 end
 
+local function coordinates(point)
+    if not point then return end
+    local x, y = known(point.x), known(point.y)
+    if type(x) == "number" and type(y) == "number" then return x, y end
+    if type(point.GetXY) == "function" then
+        x, y = point:GetXY()
+        return known(x), known(y)
+    end
+end
+
 local function fill(parent, layer, color)
     local texture = parent:CreateTexture(nil, layer)
     texture:SetAllPoints()
@@ -80,16 +90,12 @@ end
 
 local function updatePosition()
     local position = C_Map.GetPlayerMapPosition(atlas.mapID, "player")
-    local x, y
-    if position then x, y = position:GetXY() end
-    x, y = known(x), known(y)
+    local x, y = coordinates(position)
     atlas.player:SetShown(atlas.layer ~= nil and x ~= nil and y ~= nil)
     if atlas.player:IsShown() then place(atlas.player, x, y) end
     local waypoint = C_Map.GetUserWaypoint and C_Map.GetUserWaypoint()
     local point = waypoint and waypoint.uiMapID == atlas.mapID and waypoint.position
-    local wx, wy
-    if point then wx, wy = point:GetXY() end
-    wx, wy = known(wx), known(wy)
+    local wx, wy = coordinates(point)
     atlas.waypoint:SetShown(atlas.layer ~= nil and wx ~= nil and wy ~= nil)
     if atlas.waypoint:IsShown() then place(atlas.waypoint, wx, wy) end
     local here = x and y and (L("Ты") .. (" %.1f / %.1f"):format(x * 100, y * 100)) or ""
@@ -243,7 +249,15 @@ local function createAtlas()
     header:EnableMouse(true)
     header:RegisterForDrag("LeftButton")
     header:SetScript("OnDragStart", function() window:StartMoving() end)
-    header:SetScript("OnDragStop", function() window:StopMovingOrSizing() end)
+    header:SetScript("OnDragStop", function()
+        window:StopMovingOrSizing()
+        local x, y = window:GetCenter()
+        local parentX, parentY = UIParent:GetCenter()
+        if not (x and y and parentX and parentY) then return end
+        local scale = window:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.atlasOffset = {x * scale - parentX, y * scale - parentY}
+    end)
     local close = button(header, 26, function() window:Hide() end)
     close.text:SetText("×")
     close:SetPoint("RIGHT")
@@ -397,6 +411,9 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas:SetScale(scale)
     atlas:SetSize(side + 279, side + 76)
     atlas.canvas:SetSize(side, side)
+    local offset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasOffset
+    atlas:ClearAllPoints()
+    atlas:SetPoint("CENTER", UIParent, "CENTER", offset and offset[1] / scale or 0, offset and offset[2] / scale or 0)
     atlas.actions, atlas.showZones, atlas.page = actions, false, 1
     atlas.here.text:SetText(L("Моя зона"))
     atlas.gameMap.text:SetText(L("Игровая карта"))

@@ -1,6 +1,10 @@
 local _, addon = ...
 
 local translations = {
+    ["Обзор на %s"] = {"Overview on %s", "Übersicht auf %s"},
+    ["Перетащить мини-карту"] = {"Drag the minimap", "Minikarte ziehen"},
+    ["Мини %d%%"] = {"Map %d%%", "Karte %d%%"},
+    ["Shift + перетаскивание — переместить стрелку."] = {"Shift-drag to reposition the arrow.", "Umschalt-Ziehen verschiebt den Pfeil."},
     ["Игровая карта на M и кнопках"] = {"Use game map on M and map buttons", "Spielkarte über M und Kartentasten öffnen"},
     ["Квадратная мини-карта"] = {"Square minimap", "Quadratische Minikarte"},
     ["Отслеживание"] = {"Tracking", "Verfolgung"},

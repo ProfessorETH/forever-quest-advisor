@@ -1544,7 +1544,7 @@ local updateLocale
 local function applyJournalBinding()
     if InCombatLockdown() then return end
     ClearOverrideBindings(journalBinding)
-    if ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey and planning.trackerMode() == "advisor" then
+    if not ForeverQuestAdvisorDB or ForeverQuestAdvisorDB.journalKey ~= false then
         for _, key in ipairs({GetBindingKey("TOGGLEQUESTLOG")}) do
             SetOverrideBindingClick(journalBinding, true, key, journalBinding:GetName())
         end
@@ -1610,6 +1610,7 @@ function planning.createSettings(header, anchor)
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.originalMinimap = not self:GetChecked() or nil
         addon.UpdateMinimap()
+        settings.refresh()
     end)
     local mapButton = control(settings, "", 110, function()
         settings:Hide()
@@ -1618,6 +1619,19 @@ function planning.createSettings(header, anchor)
         planning.openQuestMap(current.routeQuest or current)
     end)
     mapButton:SetPoint("BOTTOMLEFT", 10, 7)
+    local smaller = control(settings, "−", 25, function()
+        addon.ResizeMinimap(-10)
+        settings.refresh()
+    end)
+    smaller:SetPoint("BOTTOMLEFT", 159, 7)
+    local larger = control(settings, "+", 25, function()
+        addon.ResizeMinimap(10)
+        settings.refresh()
+    end)
+    larger:SetPoint("BOTTOMRIGHT", -10, 7)
+    local size = label(settings, "GameFontHighlightSmall", 72)
+    size:SetPoint("LEFT", smaller, "RIGHT", 6, 0)
+    size:SetJustifyH("CENTER")
     settings.refresh = function()
         heading:SetText(L("Трекер заданий"))
         overlayText:SetText(L("Карточка маршрута на карте"))
@@ -1627,6 +1641,10 @@ function planning.createSettings(header, anchor)
         routeOverlay:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute))
         gameMap:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap)
         minimapBox:SetChecked(not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.originalMinimap))
+        local currentSize = addon.MinimapSize()
+        size:SetText(L("Мини %d%%"):format(currentSize))
+        smaller:SetEnabled(minimapBox:GetChecked() and currentSize > 80)
+        larger:SetEnabled(minimapBox:GetChecked() and currentSize < 160)
         local tracker = planning.trackerMode()
         for i, option in ipairs(spec) do
             choices[i].label:SetText(L(option[2]))
@@ -1826,16 +1844,15 @@ local function createPanel()
     local bindLabel = label(panel, "GameFontHighlightSmall")
     bindLabel:SetPoint("LEFT", bind, "RIGHT", 2, 0)
     local key = GetBindingKey("TOGGLEQUESTLOG")
-    bindLabel:SetText(key and L("Журнал на %s"):format(key) or L("Назначь клавишу журналу"))
+    bindLabel:SetText(key and L("Обзор на %s"):format(key) or L("Назначь клавишу журналу"))
     panel.updateTrackerBinding = function()
-        local enabled = planning.trackerMode() == "advisor"
-        bind:SetEnabled(key ~= nil and enabled)
-        bind:SetChecked(enabled and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey)
+        bind:SetEnabled(key ~= nil)
+        bind:SetChecked(not ForeverQuestAdvisorDB or ForeverQuestAdvisorDB.journalKey ~= false)
     end
     panel.updateTrackerBinding()
     bind:SetScript("OnClick", function(self)
         if InCombatLockdown() then
-            self:SetChecked(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.journalKey)
+            self:SetChecked(not ForeverQuestAdvisorDB or ForeverQuestAdvisorDB.journalKey ~= false)
             return
         end
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
@@ -1932,7 +1949,7 @@ local function createPanel()
     panel.updateLanguage = function()
         title:SetText(L("Куда дальше"))
         languageButton.label:SetText(addon.GetLanguage().badge)
-        bindLabel:SetText(key and L("Журнал на %s"):format(key) or L("Назначь клавишу журналу"))
+        bindLabel:SetText(key and L("Обзор на %s"):format(key) or L("Назначь клавишу журналу"))
         for i, name in ipairs(modes) do panel.tabs[i].label:SetText(L(name)) end
         panel.settings.refresh()
         local preference = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.language or "auto"
@@ -2760,8 +2777,12 @@ local function createCompact()
 
     navigation = CreateFrame("Frame", "ForeverQuestAdvisorNavigation", UIParent)
     navigation:SetSize(198, 82)
-    navigation:SetPoint("TOP", 0, -26)
+    local arrowOffset = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.arrowOffset
+    navigation:SetPoint("CENTER", UIParent, "CENTER", arrowOffset and arrowOffset[1] or 0,
+        arrowOffset and arrowOffset[2] or math.floor(UIParent:GetHeight() * 0.16))
     navigation:SetFrameStrata("MEDIUM")
+    navigation:SetMovable(true)
+    navigation:SetClampedToScreen(true)
     navigation.arrow = navigation:CreateTexture(nil, "ARTWORK")
     navigation.arrow:SetSize(91, 91)
     navigation.arrow:SetPoint("CENTER", 0, 6)
@@ -2783,22 +2804,41 @@ local function createCompact()
     navigation.pin:SetTextColor(0.60, 0.91, 0.78)
     navigation.pin:SetShadowOffset(1, -1)
     local routeButton = CreateFrame("Button", nil, navigation)
-    routeButton:SetSize(112, 70)
+    routeButton:SetSize(62, 61)
     routeButton:SetPoint("CENTER")
     routeButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     routeButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:SetText(L("Маршрут"))
         GameTooltip:AddLine(L("ЛКМ — скрыть стрелку. ПКМ — закрепить на экране."), 0.83, 0.91, 0.93, true)
+        GameTooltip:AddLine(L("Shift + перетаскивание — переместить стрелку."), 0.85, 0.76, 0.59, true)
         GameTooltip:Show()
     end)
     routeButton:SetScript("OnLeave", GameTooltip_Hide)
+    routeButton:RegisterForDrag("LeftButton")
+    routeButton:SetScript("OnDragStart", function(self)
+        if IsShiftKeyDown() then
+            self.moving = true
+            navigation:StartMoving()
+        end
+    end)
+    routeButton:SetScript("OnDragStop", function(self)
+        if not self.moving then return end
+        self.moving = nil
+        navigation:StopMovingOrSizing()
+        local x, y = navigation:GetCenter()
+        local parentX, parentY = UIParent:GetCenter()
+        if x and y and parentX and parentY then
+            ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+            ForeverQuestAdvisorDB.arrowOffset = {x - parentX, y - parentY}
+        end
+    end)
     routeButton:SetScript("OnClick", function(_, button)
         if not destination then return end
-        if button == "LeftButton" then
+        if button == "LeftButton" and not IsShiftKeyDown() then
             GameTooltip_Hide()
             hideNavigation()
-        else
+        elseif button == "RightButton" then
             destination.pinned = not destination.pinned
             destination.expires = GetTime() + ROUTE_TIMEOUT
             navigation.pin:SetShown(destination.pinned)
@@ -2855,9 +2895,8 @@ updateLocale = function()
     render()
 end
 
-local function toggleCompact(fromJournal)
+local function toggleCompact()
     createCompact()
-    if fromJournal and panel and panel:IsShown() then panel:Hide() end
     if not replaceTracker() then
         expandReview()
         return
@@ -2895,13 +2934,15 @@ SlashCmdList.FOREVERQUESTADVISOR = function(command)
     elseif command == "обзор" or command == "review" then
         expandReview()
     else
-        toggleCompact(false)
+        toggleCompact()
     end
 end
 
 journalBinding = CreateFrame("Button", "ForeverQuestAdvisorJournalBinding", UIParent)
 journalBinding:RegisterForClicks("AnyUp")
-journalBinding:SetScript("OnClick", function() toggleCompact(true) end)
+journalBinding:SetScript("OnClick", function()
+    if panel and panel:IsShown() then panel:Hide() else expandReview() end
+end)
 mapBinding = CreateFrame("Button", "ForeverQuestAdvisorMapBinding", UIParent)
 mapBinding:RegisterForClicks("AnyUp")
 mapBinding:SetScript("OnClick", addon.OpenCurrentMap)
