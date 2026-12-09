@@ -68,6 +68,23 @@ local page, selectedID, displayed = 1, nil, {}
 local characterView, characterProfile = "gear", nil
 local questie, areaMaps, parentAreas, xpDB, provider
 local scanGeneration = 0
+local planning = {
+    scope = {1, 1, 1},
+    tabs = {
+        {"Рядом", "По миру"},
+        {"В журнале", "Можно взять", "Фарм"},
+        {"В журнале", "Можно взять", "Позже"},
+    },
+}
+local questRewards = addon.questRewards
+planning.previous = {}
+for id, record in pairs(questRewards) do
+    local nextID = record[4]
+    if nextID > 0 then
+        if planning.previous[nextID] == nil then planning.previous[nextID] = id
+        else planning.previous[nextID] = false end
+    end
+end
 local classRole = {MAGE = "fire", WARLOCK = "caster", PRIEST = "caster", DRUID = "caster",
     SHAMAN = "caster", PALADIN = "melee", WARRIOR = "melee", ROGUE = "agility", HUNTER = "ranged"}
 local armorLimit = {WARRIOR = 4, PALADIN = 4, SHAMAN = 3, HUNTER = 3, ROGUE = 2,
@@ -167,7 +184,8 @@ local function mapPoint(map, x, y, context)
         north, east = wx - px, py - wy
         yards = math.sqrt(north^2 + east^2)
     end
-    return {map = map, x = x, y = y, yards = yards, measured = not not measured, north = north, east = east}
+    return {map = map, x = x, y = y, yards = yards, measured = not not measured, north = north, east = east,
+        continent = c, world = world}
 end
 
 local function closest(spawns, context, best)
@@ -306,19 +324,24 @@ local function gearPoint(link, weights, equip)
     return score, metrics
 end
 
-local function gearUpgrade(item, level)
-    local name, link, quality, minimum, equip, icon, class, subclass = readItem(item)
+local function canUseGear(equip, class, subclass, playerClass, level)
     local classArmor, classWeapon = Enum.ItemClass.Armor, Enum.ItemClass.Weapon
-    if not name or not slots[equip] or not minimum or minimum > level + 4 then return end
-    local role, profile = playerRole()
-    local playerClass, weights = profile.class, roleWeights[role] or roleWeights.caster
+    if not slots[equip] or not class or not subclass then return false end
     local maxArmor = armorLimit[playerClass] or 1
     if level < 40 and maxArmor >= 3 then maxArmor = maxArmor - 1 end
-    if class == classArmor and subclass >= 1 and subclass <= 4 and subclass > maxArmor then return end
-    if equip == "INVTYPE_SHIELD" and not shieldClasses[playerClass] then return end
-    if class == classWeapon and not (weaponSkills[playerClass] and weaponSkills[playerClass][subclass]) then return end
-    if playerClass == "MAGE" and class == classWeapon and subclass ~= 10 and subclass ~= 19 then return end
-    if equip == "INVTYPE_WEAPONOFFHAND" and not (CanDualWield and CanDualWield()) then return end
+    if class == classArmor and subclass >= 1 and subclass <= 4 and subclass > maxArmor then return false end
+    if equip == "INVTYPE_SHIELD" and not shieldClasses[playerClass] then return false end
+    if class == classWeapon and not (weaponSkills[playerClass] and weaponSkills[playerClass][subclass]) then return false end
+    if playerClass == "MAGE" and class == classWeapon and subclass ~= 10 and subclass ~= 19 then return false end
+    return equip ~= "INVTYPE_WEAPONOFFHAND" or (CanDualWield and CanDualWield())
+end
+
+local function gearUpgrade(item, level)
+    local name, link, quality, minimum, equip, icon, class, subclass = readItem(item)
+    if not name or not minimum or minimum > level + 4 then return end
+    local role, profile = playerRole()
+    if not canUseGear(equip, class, subclass, profile.class, level) then return end
+    local weights = roleWeights[role] or roleWeights.caster
     local value, metrics = gearPoint(link, weights, equip)
     if value <= 0 then return end
     local equipped = math.huge
@@ -372,13 +395,29 @@ local function questItemReward(id, level)
     return best
 end
 
+function planning.rewardUpgrade(id, level)
+    local record = questRewards[id]
+    local _, profile = playerRole()
+    local best
+    for _, item in ipairs(record and record[5] or {}) do
+        local _, _, _, equip, _, class, subclass = C_Item.GetItemInfoInstant(item)
+        if canUseGear(equip, class, subclass, profile.class, level) then
+            local gear = gearUpgrade(item, level)
+            if gear and gear.level <= level + 4 and (not best or gear.gain > best.gain) then best = gear end
+        end
+    end
+    return best
+end
+
 local function rewards(id, active, level)
     local xp = active and noSecret(GetQuestLogRewardXP(id)) or nil
     local estimate = xpDB and xpDB[id]
     if xp == nil and estimate and estimate[1] > 0 then
         xp = math.floor(estimate[2] * math.max(0.1, math.min(1, (estimate[1] - level + 10) / 5)))
     end
+    local record = questRewards[id]
     local gold = active and noSecret(GetQuestLogRewardMoney(id)) or nil
+    if gold == nil and record then gold = record[3] end
     return xp or 0, gold
 end
 
@@ -404,12 +443,13 @@ local function riverPoint(id, record, active, ready, context)
     return spot
 end
 
-local function makeQuest(id, info, context)
+local function makeQuest(id, info, context, allowNoSpot)
     local db = provider and provider.Quest
     local river = riverQuests[id]
     local active = info ~= nil
+    local rewardRecord = questRewards[id]
     local level = (info and (info.difficultyLevel or info.level)) or (river and river[1])
-        or (db and db.questLevel(id)) or context.level
+        or (db and db.questLevel(id)) or (rewardRecord and rewardRecord[1] > 0 and rewardRecord[1]) or context.level
     local ready = active and C_QuestLog.ReadyForTurnIn(id) == true
     local left, total, lines, pending = 0, 0, {}, {}
     if active then left, total, lines, pending = collectProgress(id) end
@@ -424,7 +464,7 @@ local function makeQuest(id, info, context)
         else spot = entityPoint(db.startedBy(id), context) end
     end
     if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
-    if not active and not spot then return end
+    if not active and not spot and not allowNoSpot then return end
     local title = info and info.title or C_QuestLog.GetTitleForQuestID(id)
     if not title or title == "" then title = (river and L(river[2])) or (db and db.GetRaw(id, "name")) end
     if not title or title == "" then title = "#" .. id end
@@ -450,7 +490,8 @@ local function makeQuest(id, info, context)
         id = id, title = title, level = level, active = active, ready = ready, left = left, total = total,
         lines = lines, pending = pending, spot = spot, xp = xp, gold = gold, group = group, minutes = minutes,
         cellarGuide = cellarGuide and L(cellarGuide), cellarRoute = cellarGuide and cellar or nil,
-        upgrade = active and context.includeGear and questItemReward(id, context.level) or nil,
+        handIn = handIn, upgrade = active and context.includeGear and (questItemReward(id, context.level)
+            or planning.rewardUpgrade(id, context.level)) or nil,
     }
 end
 
@@ -486,17 +527,22 @@ local function loadProviders()
     end
 end
 
+function planning.matchesCharacter(id, context)
+    local q = provider.Quest
+    local races, classes = q.requiredRaces(id) or 0, q.requiredClasses(id) or 0
+    return (races == 0 or bit.band(races, context.raceMask) ~= 0)
+        and (classes == 0 or bit.band(classes, context.classMask) ~= 0)
+end
+
 local function available(id, active, done, context)
     if done[id] or active[id] then return false end
     local q = provider.Quest
+    if not q.Exists(id) then return false end
     local minimum, maximum = q.requiredLevel(id) or 0, q.requiredMaxLevel(id)
-    if minimum > context.level or (maximum and maximum > 0 and maximum < context.level) then return false end
+    if minimum > context.level or (maximum and maximum > 0 and maximum < context.level)
+        or not planning.matchesCharacter(id, context) then return false end
     if questie then return questie.IsDoable(id) end
-
-    local races, classes = q.requiredRaces(id) or 0, q.requiredClasses(id) or 0
-    if races > 0 and bit.band(races, context.raceMask) == 0 then return false end
-    if classes > 0 and bit.band(classes, context.classMask) == 0 then return false end
-    if bit.band(q.specialFlags(id) or 0, 2) ~= 0 or q.requiredSkill(id) or q.requiredRanks(id)
+    if bit.band(q.specialFlags(id) or 0, 2) ~= 0 or q.requiredSkill(id) or q.requiredRanks(id) or q.requiredSpecialization(id)
         or q.requiredMinRep(id) or q.requiredMaxRep(id) then return false end
     local parent, blocked = q.parentQuest(id), q.disabledByQuest(id)
     local ending, enabling = q.availableUntilCompleted(id), q.availableStartingWith(id)
@@ -556,7 +602,7 @@ local function addGearRoutes(rows, active, context)
     rows[#rows + 1] = row
 end
 
-local function activeRows(context)
+local function activeRows(context, gearOnly)
     local rows, active = {}, {}
     local count, total = C_QuestLog.GetNumQuestLogEntries()
     local section
@@ -568,7 +614,7 @@ local function activeRows(context)
             active[info.questID] = info
             local row = makeQuest(info.questID, info, context)
             row.section = section
-            if not context.includeGear or row.upgrade then rows[#rows + 1] = row end
+            if not gearOnly or row.upgrade then rows[#rows + 1] = row end
         end
     end
     return rows, active, total
@@ -775,15 +821,16 @@ local function draw(rows, note)
             button.rewardBox:Show()
             button.rail:SetColorTexture(0.9, 0.70, 0.39, 1)
         elseif row then
-            rankQuest(row, UnitLevel("player"))
+            if not row.category then rankQuest(row, UnitLevel("player")) end
             local priority = priorities[row.priority]
             local map = row.spot and C_Map.GetMapInfo(row.spot.map)
             local where = mode == JOURNAL and row.section or (map and map.name) or L("Без метки")
             local reward = questRewardCaption(row, 10)
-            button.title:SetText(("[%d] %s"):format(row.level, row.title))
+            button.title:SetText(row.category == "zone" and row.title or ("[%d] %s"):format(row.level, row.title))
             button.detail:SetWidth(reward == "" and 315 or 207)
             button.detail:SetTextColor(unpack(priority.color))
-            button.detail:SetText(row.priorityShort .. "  •  |cff9aaebb" .. where .. "|r")
+            button.detail:SetText(row.category == "zone" and row.summary
+                or ((row.summary or row.priorityShort) .. "  •  |cff9aaebb" .. where .. "|r"))
             button.rewardBox.amount:SetText(reward)
             button.rewardBox:SetShown(reward ~= "")
             button.rail:SetColorTexture(priority.color[1], priority.color[2], priority.color[3], 1)
@@ -814,7 +861,7 @@ local function questContext(includeGear)
     }
 end
 
-local function scanNearby(context, active, isCurrent, finished)
+local function scanNearby(context, active, isCurrent, finished, scope)
     if not provider or not areaMaps then finished({}); return end
     local done, ids = completeSet(), provider.Quest.GetAllIds()
     local index, found, level = 1, {}, context.level
@@ -824,17 +871,21 @@ local function scanNearby(context, active, isCurrent, finished)
         for i = index, last do
             local id = ids[i]
             local base = xpDB and xpDB[id]
-            if base and base[2] > 0 and base[1] >= level - 5 and base[1] <= level + 3
-                and available(id, active, done, context) then
+            local record = questRewards[id]
+            local questLevel = (record and record[1] > 0 and record[1]) or (base and base[1])
+            local relevant = scope == "gold" and record and record[3] > 0
+                or scope ~= "gold" and ((base and base[2] > 0) or (scope == "world" and record))
+            if relevant and questLevel and questLevel >= level - (scope == "gold" and 8 or 5)
+                and questLevel <= level + 3 and available(id, active, done, context) then
                 local row = makeQuest(id, nil, context)
-                if row and row.spot.yards <= 5000 then found[#found + 1] = row end
+                if row and (scope or row.spot.yards <= 5000) then found[#found + 1] = row end
             end
         end
         index = last + 1
         if index <= #ids then
             C_Timer.After(0, scan)
         else
-            if context.level >= 36 and UnitFactionGroup("player") == "Horde" then
+            if scope == nil and context.level >= 36 and UnitFactionGroup("player") == "Horde" then
                 local nextID, stage = nextRingStage(active, done)
                 if nextID and not active[nextID] and not done[nextID] and (stage > 1 or done[94680]) then
                     local known = makeQuest(nextID, nil, context)
@@ -851,9 +902,192 @@ local function scanNearby(context, active, isCurrent, finished)
     scan()
 end
 
+function planning.zoneRoutes(rows, context)
+    local byMap, routes = {}, {}
+    for _, row in ipairs(rows) do
+        if row.spot and (row.ready or (not row.group and row.xp > 0 and row.level <= context.level + 3)) then
+            local map = C_Map.GetMapInfo(row.spot.map)
+            for _ = 1, 5 do
+                if not map or map.mapType == Enum.UIMapType.Zone or not map.parentMapID then break end
+                map = C_Map.GetMapInfo(map.parentMapID)
+            end
+            if map and map.mapType == Enum.UIMapType.Zone then
+                local list = byMap[map.mapID] or {}
+                byMap[map.mapID] = list
+                list[#list + 1] = row
+            end
+        end
+    end
+    for mapID, list in pairs(byMap) do
+        local ordered, used = {}, {}
+        local xp, gold, duration, ready, gearValue = 0, 0, 0, 0, 0
+        local upgrade
+        local last
+        for step = 1, math.min(6, #list) do
+            local best, bestCost, bestScore
+            for i, row in ipairs(list) do
+                if not used[i] then
+                    local spot = row.spot
+                    local travel = spot.yards / 540
+                    local previousTravel = travel
+                    if last then
+                        if last.world and spot.world and last.continent == spot.continent then
+                            local north, west = last.world:GetXY()
+                            local nextNorth, nextWest = spot.world:GetXY()
+                            travel = math.sqrt((north - nextNorth)^2 + (west - nextWest)^2) / 540
+                        elseif last.map == spot.map then
+                            travel = math.sqrt((last.x - spot.x)^2 + (last.y - spot.y)^2) / 10
+                        else
+                            travel = 8
+                        end
+                    end
+                    local cost = math.max(0.35, row.minutes - previousTravel) + travel
+                    local score = (row.xp + (row.gold or 0) * 0.06 + (row.ready and 800 or 0)
+                        + (row.upgrade and math.min(row.upgrade.gain * 120, 4500) or 0)) / cost
+                    if not best or score > bestScore or (score == bestScore and row.id < list[best].id) then
+                        best, bestCost, bestScore = i, cost, score
+                    end
+                end
+            end
+            local row = list[best]
+            used[best], last = true, row.handIn or row.spot
+            xp, gold, duration = xp + row.xp, gold + (row.gold or 0), duration + bestCost
+            if row.upgrade and (not upgrade or row.upgrade.gain > upgrade.gain) then upgrade = row.upgrade end
+            if row.upgrade then gearValue = gearValue + math.min(row.upgrade.gain * 120, 4500) end
+            if row.ready then ready = ready + 1 end
+            local action = row.ready and "Сдать" or (row.active and "В работе" or "Взять")
+            ordered[step] = ("%d. %s — %s"):format(step, L(action), row.title)
+            if step == 1 then ordered.first = row end
+        end
+        local zone = C_Map.GetMapInfo(mapID)
+        local first = ordered.first
+        routes[#routes + 1] = {
+            id = -mapID, category = "zone", title = zone.name, level = context.level, spot = first.spot,
+            xp = xp, gold = gold, minutes = duration, routeQuest = first, lines = ordered, priority = 1,
+            upgrade = upgrade, score = (xp + gold * 0.06 + gearValue) / duration,
+            summary = L("До %d шагов  •  %d к сдаче"):format(#ordered, ready),
+            note = L("Метка ведёт к первому шагу. Маршрут обновится после выполнения заданий."),
+        }
+    end
+    table.sort(routes, function(a, b)
+        if a.score == b.score then return a.id > b.id end
+        return a.score > b.score
+    end)
+    return routes
+end
+
+function planning.farms(context)
+    local rows = {}
+    local role = playerRole()
+    for i, farm in ipairs(addon.farmSpots) do
+        local map, x, y, minimum, maximum, title, material, warning = unpack(farm)
+        if context.level >= minimum - 2 and context.level <= maximum + 5 then
+            local spot = mapPoint(map, x, y, context)
+            local zone = C_Map.GetMapInfo(map)
+            local loot = C_Item.GetItemNameByID and C_Item.GetItemNameByID(material)
+            if not loot then loot = readItem(material) end
+            rows[#rows + 1] = {
+                id = -100000 - i, category = "farm", title = L(title), level = minimum, spot = spot,
+                xp = 0, gold = 0, priority = role == "fire" and warning == "Цели невосприимчивы к огню." and 3 or 2,
+                summary = L("Мобы %d–%d"):format(minimum, maximum),
+                lines = {
+                    ("%s  %.1f, %.1f"):format(zone and zone.name or "", x, y),
+                    loot and L("Лут: %s"):format(loot) or L("Цена добычи зависит от аукциона."),
+                },
+                note = warning and L(warning) or L("Цена добычи зависит от аукциона."),
+                score = math.abs(context.level - maximum) * 2 + spot.yards / 1800,
+            }
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.priority ~= b.priority then return a.priority < b.priority end
+        if a.score ~= b.score then return a.score < b.score end
+        return a.id > b.id
+    end)
+    return rows
+end
+
+function planning.nextPrerequisite(id, active, done, context, depth, seen)
+    if depth > 12 or done[id] or seen[id] then return end
+    seen[id] = true
+    if active[id] or available(id, active, done, context) then return id end
+    local q = provider.Quest
+    if not q.Exists(id) or not planning.matchesCharacter(id, context) then return end
+    local all = q.preQuestGroup(id) or {}
+    local any = q.preQuestSingle(id) or {}
+    for _, prior in ipairs(all) do
+        if prior > 0 and not done[prior] then
+            local step = planning.nextPrerequisite(prior, active, done, context, depth + 1, seen)
+            if step then return step end
+        end
+    end
+    for _, prior in ipairs(any) do
+        if (prior > 0 and done[prior]) or (prior < 0 and active[-prior]) then return end
+    end
+    for _, prior in ipairs(any) do
+        if prior > 0 then
+            local step = planning.nextPrerequisite(prior, active, done, context, depth + 1, seen)
+            if step then return step end
+        end
+    end
+    local previous = planning.previous[id]
+    if #all == 0 and #any == 0 and previous and q.Exists(previous) then
+        return planning.nextPrerequisite(previous, active, done, context, depth + 1, seen)
+    end
+end
+
+function planning.gearQuests(context, active, scope, isCurrent, finished)
+    local done, rows, goal = completeSet(), {}, nil
+    local questDB = provider and provider.Quest
+    local ringStep, stage
+    if context.level >= 36 and UnitFactionGroup("player") == "Horde" then
+        ringStep, stage = nextRingStage(active, done)
+    end
+    local function scan()
+        if not isCurrent() or InCombatLockdown() then return end
+        for _ = 1, 140 do
+            local record
+            goal, record = next(questRewards, goal)
+            if not goal then finished(rows); return end
+            local nearLevel = record[1] >= context.level - 7 and record[1] <= context.level + 6
+            if record[5] and nearLevel and not done[goal] and not active[goal]
+                and ((questDB and questDB.Exists(goal) and planning.matchesCharacter(goal, context))
+                    or (goal == 95063 and ringStep)) then
+                local step
+                if goal == 95063 and ringStep then
+                    if stage > 1 or done[94680] then step = ringStep end
+                else
+                    step = planning.nextPrerequisite(goal, active, done, context, 1, {})
+                end
+                local gear = (scope == 2 and step and not active[step] or scope == 3 and (not step or active[step]))
+                    and planning.rewardUpgrade(goal, context.level)
+                if gear then
+                    local entry = makeQuest(goal, nil, context, true)
+                    local action = step and makeQuest(step, active[step], context, true)
+                    local note = action and step ~= goal and L("Следующий шаг: %s"):format(action.title)
+                        or (not step and (record[2] > context.level and L("Доступно с %d уровня"):format(record[2])
+                            or L("Условия начала пока не подтверждены.")))
+                    if scope == 3 or (action and action.spot) then
+                        entry.category, entry.upgrade, entry.routeQuest = "gear", gear, action
+                        entry.spot, entry.note = action and action.spot, note
+                        entry.priority = scope == 2 and 1 or 2
+                        entry.summary = scope == 2 and L("Можно взять") or L("Позже")
+                        entry.minutes = (action and action.minutes or entry.minutes) + (step ~= goal and 8 or 0)
+                        rows[#rows + 1] = entry
+                    end
+                end
+            end
+        end
+        C_Timer.After(0, scan)
+    end
+    scan()
+end
+
 render = function()
     if not panel or not panel:IsShown() then return end
     scanGeneration = scanGeneration + 1
+    planning.gearScan = nil
+    panel.updateScopes()
     if InCombatLockdown() then draw({}, L("Обновление после боя")); return end
     loadProviders()
     local level = UnitLevel("player")
@@ -872,8 +1106,9 @@ render = function()
         draw(auctionRows(level), L("Цены из просмотренных лотов. Выбери вещь и запусти поиск у аукциониста."))
         return
     end
-    local context = questContext(mode == 3)
-    local rows, active, total = activeRows(context)
+    local worldRoute = mode == 1 and planning.scope[1] == 2
+    local context = questContext(mode == 3 or worldRoute)
+    local rows, active, total = activeRows(context, mode == 3)
     if mode == JOURNAL then
         table.sort(rows, function(a, b)
             if a.ready ~= b.ready then return a.ready end
@@ -886,14 +1121,71 @@ render = function()
         return
     end
     if mode == 3 then
-        addGearRoutes(rows, active, context)
-        sortQuests(rows, #rows > 0 and L("Улучшения из журнала и известных цепочек.") or L("Доступных улучшений пока не найдено."))
+        local scope = planning.scope[3]
+        if scope == 1 then
+            addGearRoutes(rows, active, context)
+            for i = #rows, 1, -1 do if not rows[i].active then table.remove(rows, i) end end
+            sortQuests(rows, #rows > 0 and L("Улучшения из журнала и известных цепочек.") or L("Доступных улучшений пока не найдено."))
+            return
+        end
+        if not provider or not areaMaps then
+            draw({}, L("Для точек и новых квестов включи QuestieDB."))
+            return
+        end
+        local generation = scanGeneration
+        local isCurrent = function() return generation == scanGeneration and panel:IsShown() end
+        draw({}, L("Проверяю награды и условия…"))
+        planning.gearScan = true
+        planning.gearQuests(context, active, scope, isCurrent, function(found)
+            planning.gearScan = nil
+            sortQuests(found, #found > 0 and L("Награды сравнены с твоей экипировкой.") or L("Доступных улучшений пока не найдено."))
+            if planning.itemsDirty then
+                planning.itemsDirty = nil
+                C_Timer.After(0, function() if isCurrent() then render() end end)
+            end
+        end)
         return
     end
     if mode == 2 then
+        local scope = planning.scope[2]
+        if scope == 3 then
+            draw(planning.farms(context), L("Подборка по уровню и расстоянию. Доход зависит от лута и цен."))
+            return
+        elseif scope == 2 then
+            if not provider or not areaMaps then
+                draw({}, L("Для точек и новых квестов включи QuestieDB."))
+                return
+            end
+            draw({}, L("Проверяю доступные задания…"))
+            local generation = scanGeneration
+            scanNearby(context, active, function() return generation == scanGeneration and panel:IsShown() end, function(found)
+                sortQuests(found, #found > 0 and L("Денежные награды за доступные задания.")
+                    or L("Новых заданий с известной денежной наградой пока нет."))
+            end, "gold")
+            return
+        end
         local paying = {}
         for _, row in ipairs(rows) do if (row.gold or 0) > 0 then paying[#paying + 1] = row end end
-        sortQuests(paying, L("Золото за сдачу активных квестов с учётом дороги."))
+        table.sort(paying, function(a, b)
+            if a.ready ~= b.ready then return a.ready end
+            if questScore(a) ~= questScore(b) then return questScore(a) > questScore(b) end
+            return a.id < b.id
+        end)
+        draw(paying, L("Золото за сдачу активных квестов с учётом дороги."))
+        return
+    end
+    if worldRoute then
+        local generation = scanGeneration
+        local note = L("Маршруты по зонам с учётом уровня и дороги.")
+        if not provider or not areaMaps then
+            draw(planning.zoneRoutes(rows, context), L("Для точек и новых квестов включи QuestieDB."))
+            return
+        end
+        draw(planning.zoneRoutes(rows, context), L("Проверяю доступные задания…"))
+        scanNearby(context, active, function() return generation == scanGeneration and panel:IsShown() end, function(found)
+            for _, row in ipairs(found) do rows[#rows + 1] = row end
+            draw(planning.zoneRoutes(rows, context), note)
+        end, "world")
         return
     end
     sortQuests(rows, areaMaps and L("Проверяю доступные квесты поблизости…") or L("Для точек и новых квестов включи QuestieDB."))
@@ -1046,6 +1338,10 @@ drawDetails = function(row)
     card.accent:SetColorTexture(0.35, 0.58, 0.56, 1)
     if mode == CHARACTER and characterView == "spells" then
         showCardPreview(card, nil, false)
+    elseif mode == 3 and row and row.upgrade then
+        showCardPreview(card, row.upgrade, true)
+    elseif row and (row.category == "zone" or row.category == "farm") then
+        showCardPreview(card, nil, false)
     else
         showCardPreview(card, row, mode == CHARACTER or mode == 4)
     end
@@ -1112,6 +1408,25 @@ drawDetails = function(row)
         card.note:SetText(L("Актуальные лоты увидишь через поиск у аукциониста."))
         card.primary.label:SetText(L("Поиск на аукционе"))
         card.primary:SetEnabled(true)
+        return
+    end
+    if row.category then
+        local color = priorities[row.priority].color
+        local category = row.category == "zone" and "Маршрут зоны" or (row.category == "farm" and "Фарм" or "Награда за задание")
+        card.accent:SetColorTexture(color[1], color[2], color[3], 0.85)
+        card.kicker:SetTextColor(unpack(color))
+        card.kicker:SetText(L(category))
+        card.heading:SetText(row.title)
+        card.summary:SetText(row.summary)
+        local reward = questRewardCaption(row, 13)
+        if row.upgrade then reward = row.upgrade.name .. (reward ~= "" and "\n" .. reward or "") end
+        card.reward:SetText(reward)
+        card.objectives:SetText(table.concat(row.lines, "\n"))
+        card.note:SetText(row.note or "")
+        local destination = row.routeQuest or row
+        card.primary.label:SetText(row.category == "zone" and L("Метка первого шага") or L("Поставить метку"))
+        card.primary:SetEnabled((row.routeQuest ~= nil or row.category ~= "gear") and destination.spot ~= nil)
+        card.track:Hide()
         return
     end
     local status = statusFor(row)
@@ -1256,6 +1571,35 @@ local function createPanel()
     panel.status = label(panel, "GameFontHighlightSmall", 684)
     panel.status:SetPoint("TOPLEFT", 15, -86)
     panel.status:SetTextColor(0.68, 0.77, 0.83)
+    panel.status:SetWordWrap(false)
+    local scopes = {}
+    for i = 1, 3 do
+        local button = control(panel, "", 75, function()
+            if not planning.tabs[mode] then return end
+            planning.scope[mode] = i
+            page, selectedID = 1, nil
+            render()
+        end)
+        button:SetSize(75, 20)
+        button:SetPoint("TOPLEFT", 14 + (i - 1) * 79, -82)
+        button.edge = buttonEdge(button, 0.48, 0.86, 0.74)
+        scopes[i] = button
+    end
+    panel.updateScopes = function()
+        local captions = planning.tabs[mode]
+        for i, button in ipairs(scopes) do
+            local caption = captions and captions[i]
+            local selected = planning.scope[mode] == i
+            button:SetShown(caption ~= nil)
+            button.edge:SetShown(selected)
+            button.label:SetText(caption and L(caption) or "")
+            button.fill:SetColorTexture(selected and 0.11 or 0.073,
+                selected and 0.23 or 0.12, selected and 0.22 or 0.15, 1)
+        end
+        local left = captions and 18 + #captions * 79 or 15
+        panel.status:SetPoint("TOPLEFT", left, -86)
+        panel.status:SetWidth(698 - left)
+    end
 
     panel.rows = {}
     for i = 1, ROW_COUNT do
@@ -1291,11 +1635,15 @@ local function createPanel()
         button:SetScript("OnClick", function(self, mouse)
             if not self.data then return end
             drawDetails(self.data)
-            if mouse == "RightButton" and mode ~= 4 and mode ~= CHARACTER then startNavigation(self.data, false) end
+            if mouse == "RightButton" and mode ~= 4 and mode ~= CHARACTER then
+                local row = self.data
+                if row.category ~= "gear" or row.routeQuest then startNavigation(row.routeQuest or row, false) end
+            end
         end)
         button:SetScript("OnEnter", function(self)
-            local item = self.data
-            if not (item and item.link and (mode == 4 or mode == CHARACTER)) then return end
+            local row = self.data
+            local item = row and (mode == 3 and row.upgrade or row)
+            if not (item and item.link and (mode == 4 or mode == CHARACTER or mode == 3)) then return end
             compareItem(self, item)
         end)
         button:SetScript("OnLeave", GameTooltip_Hide)
@@ -1393,7 +1741,7 @@ local function createPanel()
         elseif mode == 4 or mode == CHARACTER then
             auctionSearch(panel.selected)
         else
-            startNavigation(panel.selected, false)
+            startNavigation(panel.selected.routeQuest or panel.selected, false)
         end
     end)
     card.primary.fill:SetColorTexture(0.12, 0.29, 0.24, 1)
@@ -1681,6 +2029,7 @@ end
 local ARRIVAL_HEIGHT = 53
 
 local function questInstructions(row)
+    if row.category == "farm" then return row.lines end
     if row.ready then return {L("Сдай задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
     if not row.active then return {L("Возьми задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
     if row.pending and #row.pending > 0 then return row.pending end
@@ -2274,6 +2623,10 @@ events:SetScript("OnEvent", function(_, event, item)
         syncTrackers()
     end
     if event == "GET_ITEM_INFO_RECEIVED" and not reloadingItems[item] then return end
+    if event == "GET_ITEM_INFO_RECEIVED" and planning.gearScan and panel and panel:IsShown() then
+        planning.itemsDirty = true
+        return
+    end
     if (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and arrival and arrival.id == item then
         arrival = nil
     end
