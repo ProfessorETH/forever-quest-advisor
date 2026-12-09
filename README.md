@@ -14,6 +14,8 @@
 
 ## Установка
 
+**Через CurseForge.** [Страница проекта](https://www.curseforge.com/wow/addons/forever-quest-advisor). Первая бета отправлена на модерацию. После публикации выбери WoW Forever и разреши бета-файлы для аддона.
+
 **С автообновлением через WowUp.** Выбери клиент WoW Forever. Открой **Get Addons → Install from URL** и вставь URL GitHub-репозитория проекта. Для бета-версии выбери канал **Beta**. Затем в **My Addons** нажми ПКМ по аддону и включи **Auto Update**.
 
 **Вручную.** Скачай `-forever.zip` из GitHub Releases.
@@ -39,10 +41,19 @@
 ## Обратная связь и идеи
 
 - **В игре** — напиши в личку **Очкобус-Парк**. Отзывы, идеи и просто «спасибо» приветствуются.
+- **Telegram** — [@ProfesssorETH](https://t.me/ProfesssorETH) для сотрудничества и идей.
 - **На GitHub** — открой [Issue](https://github.com/ProfessorETH/forever-quest-advisor/issues/new) для ошибки или предложения. Исправления и дополнения можно обсудить там же или прислать через Pull Request.
+
+## Поддержать проект
+
+Если помощник пригодился и хочется угостить автора кофе, можно отправить донат в сети **Ethereum Mainnet** (ETH или токены ERC-20):
+
+`0x991A769c1FB5d51181Ec82274e509724256C7021`
+
+Перед переводом проверь выбранную сеть.
 
 ## Выпуск обновлений
 
 Измени `## Version` в TOC и обнови `release/CHANGELOG.md`. Отправь в GitHub тег `v<версия>` на коммите с этими изменениями. GitHub Actions проверит версию, соберёт архив с суффиксом `-forever.zip` и опубликует его с контрольной суммой. Теги с суффиксом вроде `-beta.1` создают предварительный релиз. Локальная сборка запускается через `./release/Build-Release.ps1`.
 
-Для публикации того же архива в CurseForge настрой переменную GitHub Actions `CURSEFORGE_PROJECT_ID` и секрет `CF_API_TOKEN`. После публикации GitHub-релиза сборка проверит архив и отправит его в CurseForge на проверку. Порядок и правила загрузки описаны в [документации CurseForge](https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api).
+Проект CurseForge использует ID `1863747`, заданный в переменной GitHub Actions `CURSEFORGE_PROJECT_ID`. Для автоматической отправки новых версий нужен секрет `CF_API_TOKEN`. После публикации GitHub-релиза сборка проверит архив и отправит его в CurseForge на проверку. Порядок и правила загрузки описаны в [документации CurseForge](https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api).
