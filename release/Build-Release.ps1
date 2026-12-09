@@ -16,7 +16,8 @@ if (-not (Select-String -LiteralPath $toc -Pattern '^## Interface:\s+16001\s*$' 
 
 $files = @("$addonName.toc", 'Localization.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'QuestRewards.lua', 'Farms.lua', 'Advisor.lua', 'Targets.lua',
     'Experience.tga', 'XPBadge.tga', 'RouteArrow.tga', 'AtlasParchment.tga', 'AtlasBadge.tga', 'AtlasPlayer.tga',
-    'README.md', 'LICENSE')
+    'README.md', 'LICENSE', 'tools/hd/generate.py', 'tools/hd/casc.py',
+    'tools/hd/forever-map-files.txt', 'tools/hd/OpenMap-LICENSE.txt')
 foreach ($name in $files) {
     if (-not (Test-Path -LiteralPath (Join-Path $addonDirectory $name) -PathType Leaf)) {
         throw "Missing release file: $name"

@@ -1,7 +1,7 @@
 Обновлённый атлас для World of Warcraft: Forever.
 
-- На карте появились новые метки заданий и стрелка персонажа. Описание, цели и награды читаются на пергаменте с игровыми шрифтами.
-- ЛКМ по области на карте или в списке справа открывает её. ПКМ по свободному месту или стрелка в заголовке возвращают на уровень выше. ПКМ по метке задания по-прежнему включает маршрут.
-- В зонах без вложенных карт справа сразу показаны задания.
+- Наведение на область показывает её игровые границы и название. Панель заданий получила круглые метки и обновлённое оформление.
+- Атлас заранее подгружает родительскую карту и показывает штатные тайлы во время загрузки локальных HD-тайлов.
+- В архив включён генератор HD-текстур из файлов установленного WoW Forever.
 
-The atlas has new quest pins, a player arrow and a parchment quest reader with in-game fonts. Click a region to open it. Right-click the map or use the back button to go up a level.
+Hover to highlight regions and show their names. The atlas preloads the parent map and falls back to native tiles while HD art loads. The ZIP includes a tool to generate HD tiles from the local WoW Forever installation.
