@@ -17,7 +17,7 @@ if (-not (Select-String -LiteralPath $toc -Pattern '^## Interface:\s+16001\s*$' 
 $files = @("$addonName.toc", 'Localization.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'QuestRewards.lua', 'Farms.lua', 'Advisor.lua', 'Targets.lua',
     'XPBadge.tga', 'RouteArrow.tga', 'AtlasParchment.tga', 'AtlasPlayer.tga',
     'AtlasQuestTurnIn.tga', 'AtlasQuestAvailable.tga', 'AtlasQuestActive.tga', 'AtlasPlayerPulse.tga', 'AtlasRouteRing.tga',
-    'AtlasObjectiveDot.tga',
+    'AtlasSearchArea.tga', 'AtlasQuestBadge.tga', 'AtlasQuestBadgeSelected.tga',
     'README.md', 'LICENSE', 'tools/hd/generate.py', 'tools/hd/casc.py',
     'tools/hd/forever-map-files.txt', 'tools/hd/OpenMap-LICENSE.txt')
 foreach ($name in $files) {

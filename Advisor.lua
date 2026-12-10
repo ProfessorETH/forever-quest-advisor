@@ -29,6 +29,7 @@ local riverQuests = {
     [95420] = {41, "Land of Giants", tranGul, clugfist, clugfist},
     [95424] = {41, "Might Makes Right", clugfist, clugfist, {75.5, 27.3, "Сектанты у восточной пещеры"}},
     [95425] = {42, "Unworthy Champion", clugfist, clugfist, {76.0, 26.0, "Вход в пещеру Кланка"}},
+    [95183] = {41, "Шаг первый: камень", {69.6, 25.9, "Пузожор", 259988}, {67.2, 21.8, "Хамур", 263440}},
     [94668] = {41, "Bloodmaster’s Ring — к Джезапу", clugfist, jezap, jezap},
     [94669] = {41, "Pay to Play", jezap, jezap, jezap},
     [94670] = {41, "Bloodmaster’s Ring — бой 1", jezap, jezap, jezap, true},
@@ -82,6 +83,10 @@ planning.questGuides = {
     [94556] = {
         start = "Джом-Джом внутри пещеры на 73.4, 24.8. Сопроводи его к Клагфисту.",
         active = "Сопроводи Джом-Джома из пещеры к Клагфисту в Болдер’оке.",
+    },
+    [95183] = {
+        start = "Возьми задание у Пузожора (69.6, 25.9). Камни сдавать Хамуру.",
+        requires = {95420, 95424, 95425},
     },
     [95992] = {
         active = "Призрачная Пасть патрулирует реку. Проверь отмеченные участки вдоль воды. Элитная цель.",
@@ -648,7 +653,7 @@ local function makeQuest(id, info, context, allowNoSpot)
         lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots,
         xp = xp, gold = gold, group = group, minutes = minutes,
         cellarGuide = cellarGuide and not ready and L(cellarGuide), cellarRoute = cellarGuide and not ready and cellar or nil,
-        fieldGuide = guide and not ready and (active and L(guide.active) or (guide.start and L(guide.start))),
+        fieldGuide = guide and not ready and L(active and guide.active or (not active and guide.start) or nil),
         observedStart = not active and observed and #observed[6] > 0,
         handIn = handIn, upgrade = active and context.includeGear and (questItemReward(id, context.level)
             or planning.rewardUpgrade(id, context.level)) or nil,
@@ -699,6 +704,10 @@ end
 
 local function available(id, active, done, context)
     if done[id] or active[id] then return false end
+    local guide = planning.questGuides[id]
+    for _, step in ipairs(guide and guide.requires or {}) do
+        if not done[step] then return false end
+    end
     local q = provider and provider.Quest
     if not q or not q.Exists(id) then
         local row, previous = planning.questDB.quests[id], planning.previous[id]
@@ -1233,7 +1242,8 @@ function planning.nextPrerequisite(id, active, done, context, depth, seen)
     if not planning.matchesCharacter(id, context) then return end
     local q = provider and provider.Quest
     local known = q and q.Exists(id)
-    local all = known and q.preQuestGroup(id) or {}
+    local guide = planning.questGuides[id]
+    local all = guide and guide.requires or (known and q.preQuestGroup(id)) or {}
     local any = known and q.preQuestSingle(id) or {}
     for _, prior in ipairs(all) do
         if prior > 0 and not done[prior] then
@@ -2539,6 +2549,7 @@ function planning.atlasQuests(mapID, requested)
     local active = combat and (planning.atlasActiveSnapshot or {}) or activeRows(context)
     if not combat then planning.atlasActiveSnapshot = active end
     local rows, seen, pins, offers = {}, {}, {}, {}
+    local completed = not combat and completeSet()
     local function readPin(id, x, y, isOffer)
         if type(id) ~= "number" or id <= 0 or type(x) ~= "number" or type(y) ~= "number"
             or x <= 0 or x > 1 or y <= 0 or y > 1 then return end
@@ -2560,6 +2571,10 @@ function planning.atlasQuests(mapID, requested)
     end
     local function add(row)
         if not row or seen[row.id] then return end
+        local guide = planning.questGuides[row.id]
+        if not row.active and guide and guide.requires and completed then
+            for _, step in ipairs(guide.requires) do if not completed[step] then return end end
+        end
         if not row.active and offers[row.id] then
             local copy = {}
             for key, value in pairs(row) do copy[key] = value end
@@ -2592,9 +2607,8 @@ function planning.atlasQuests(mapID, requested)
     if not (requested and requested.active) or combat then add(requested) end
     for _, row in ipairs(active) do add(row) end
     if not combat then
-        local done = completeSet()
         for id, spot in pairs(offers) do
-            if not seen[id] and not done[id] then
+            if not seen[id] and not completed[id] then
                 local row = makeQuest(id, nil, context, true)
                 row.spot = spot
                 add(row)

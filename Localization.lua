@@ -1,6 +1,11 @@
 local _, addon = ...
 
 local translations = {
+    ["Пузожор"] = {"Gorgegut", "Gorgegut"},
+    ["Хамур"] = {"Hamur", "Hamur"},
+    ["Шаг первый: камень"] = {"Step One: Rock", "Schritt eins: Stein"},
+    ["Возьми задание у Пузожора (69.6, 25.9). Камни сдавать Хамуру."] = {"Pick up the quest from Gorgegut (69.6, 25.9). Bring the rocks to Hamur.", "Nimm die Quest bei Gorgegut an (69.6, 25.9). Bring die Steine zu Hamur."},
+    ["Примерная область поиска"] = {"Approximate search area", "Ungefähres Suchgebiet"},
     ["Координаты по наблюдениям"] = {"Observed coordinates", "Beobachtete Koordinaten"},
     ["Здесь видели выдачу. Доступность для тебя не подтверждена."] = {"Quest pickup observed here. Availability for your character is unconfirmed.", "Die Quest wurde hier angenommen. Für deinen Charakter ist sie noch nicht bestätigt."},
     ["Джом-Джом внутри пещеры на 73.4, 24.8. Сопроводи его к Клагфисту."] = {"Jom-jom is inside the cave at 73.4, 24.8. Escort him to Clugfist.", "Jom-Jom ist in der Höhle bei 73.4, 24.8. Begleite ihn zu Klugfaust."},
