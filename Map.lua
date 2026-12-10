@@ -147,10 +147,10 @@ local function button(parent, width, action, onPaper)
     return control
 end
 
-local function questGlyph(row)
-    if row.ready then return assets .. "AtlasQuestTurnIn.tga" end
-    if row.active then return assets .. "AtlasQuestActive.tga" end
-    return assets .. "AtlasQuestAvailable.tga"
+local function numberColor(row)
+    if row.ready then return 1, 0.81, 0.50 end
+    if not row.active then return 1, 0.91, 0.74 end
+    return 0.78, 0.94, 0.86
 end
 
 local function playMapSound(open)
@@ -481,7 +481,10 @@ local function updatePinFocus()
     for _, pin in ipairs(atlas.pins) do
         local selected = pin.row and atlas.selected and pin.row.id == atlas.selected.id
         if selected and pin:IsShown() then marker = pin end
-        pin:SetAlpha(selected and 1 or 0.96)
+        if pin.row then
+            pin.badge:SetSize(selected and 28 or 23, selected and 28 or 23)
+            pin:SetAlpha(selected and 1 or 0.94)
+        end
     end
     atlas.selectedMarker = marker
     if marker then
@@ -516,9 +519,14 @@ local function drawList()
         control.row = row
         control:SetShown(row ~= nil)
         if row then
+            local number = not atlas.showZones and atlas.questNumbers[row.id]
             control.mark:SetShown(atlas.showZones)
-            control.icon:SetShown(not atlas.showZones)
-            if not atlas.showZones then control.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR") end
+            control.badge:SetShown(not not number)
+            control.number:SetShown(not not number)
+            if number then
+                control.number:SetText(number)
+                control.number:SetTextColor(numberColor(row))
+            end
             control.text:SetText(atlas.showZones and row.name or row.title)
             local mapID = row.spot and row.spot.map or row.mapID
             local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
@@ -564,12 +572,14 @@ end
 
 local function createQuestPin()
     local pin = CreateFrame("Button", nil, atlas.art)
-    pin.outline = pin:CreateTexture(nil, "BACKGROUND")
-    pin.outline:SetPoint("CENTER", 0, -1)
-    pin.outline:SetVertexColor(0.10, 0.055, 0.025, 0.95)
+    pin:SetSize(27, 27)
     pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    pin.icon = pin:CreateTexture(nil, "ARTWORK")
-    pin.icon:SetPoint("CENTER")
+    pin.badge = pin:CreateTexture(nil, "ARTWORK")
+    pin.badge:SetPoint("CENTER")
+    pin.badge:SetTexture(assets .. "AtlasQuestNumber.tga", nil, nil, "LINEAR")
+    pin.number = caption(pin, "GameFontHighlight", 24)
+    pin.number:SetPoint("CENTER", 0, 0.5)
+    pin.number:SetJustifyH("CENTER")
     pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
     pin:SetScript("OnEnter", function(self)
         self:SetAlpha(1)
@@ -579,7 +589,7 @@ local function createQuestPin()
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", function(self)
-        self:SetAlpha(atlas.selected == self.row and 1 or 0.96)
+        self:SetAlpha(atlas.selected == self.row and 1 or 0.94)
         GameTooltip_Hide()
     end)
     return pin
@@ -587,19 +597,15 @@ end
 
 local function drawPins()
     local count = 0
+    atlas.questNumbers = {}
     for _, row in ipairs(atlas.quests) do
         if row.spot then
             count = count + 1
             local pin = atlas.pins[count] or createQuestPin()
             atlas.pins[count], pin.row = pin, row
-            local inProgress = row.active and not row.ready
-            local size = inProgress and 25 or 36
-            local glyph = questGlyph(row)
-            pin.outline:SetTexture(glyph, nil, nil, "LINEAR")
-            pin.outline:SetSize(size + 6, size + 6)
-            pin.icon:SetTexture(glyph, nil, nil, "LINEAR")
-            pin.icon:SetSize(size, size)
-            pin:SetSize(size + 4, size + 4)
+            atlas.questNumbers[row.id] = count
+            pin.number:SetText(count)
+            pin.number:SetTextColor(numberColor(row))
             pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
         end
     end
@@ -656,9 +662,9 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
             if row.id == requested.id then atlas.selected = row; break end
         end
     end
+    drawPins()
     drawList()
     sizeAtlas()
-    drawPins()
     drawGeometry()
     updatePlayer()
     updatePositionText()
@@ -762,7 +768,7 @@ local function createAtlas()
     window.gameMap:SetPoint("RIGHT", close, "LEFT", -7, 0)
     window.here = button(header, 99, function()
         local current = known(C_Map.GetBestMapForUnit("player"))
-        if current then setMap(current) end
+        if current and setMap(current) then window.pulseElapsed = 0 end
     end)
     window.here:SetPoint("RIGHT", window.gameMap, "LEFT", -7, 0)
     window.up = button(header, 28, function()
@@ -814,7 +820,11 @@ local function createAtlas()
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
     window.player:SetSize(44, 44)
-    window.player.outline = window.player:CreateTexture(nil, "BACKGROUND")
+    window.player.pulse = window.player:CreateTexture(nil, "BACKGROUND")
+    window.player.pulse:SetPoint("CENTER")
+    window.player.pulse:SetTexture(assets .. "AtlasPlayerPulse.tga")
+    window.player.pulse:Hide()
+    window.player.outline = window.player:CreateTexture(nil, "BORDER")
     window.player.outline:SetSize(51, 51)
     window.player.outline:SetPoint("CENTER")
     window.player.outline:SetTexture(assets .. "AtlasPlayer.tga")
@@ -934,9 +944,13 @@ local function createAtlas()
         control.mark:SetPoint("LEFT", 7, 0)
         control.mark:SetText("›")
         control.mark:SetTextColor(0.39, 0.25, 0.12)
-        control.icon = control:CreateTexture(nil, "ARTWORK")
-        control.icon:SetPoint("LEFT", 5, 0)
-        control.icon:SetSize(17, 17)
+        control.badge = control:CreateTexture(nil, "ARTWORK")
+        control.badge:SetPoint("LEFT", 4, 0)
+        control.badge:SetSize(18, 18)
+        control.badge:SetTexture(assets .. "AtlasQuestNumber.tga", nil, nil, "LINEAR")
+        control.number = caption(control, "GameFontHighlightSmall", 18)
+        control.number:SetPoint("CENTER", control.badge, "CENTER", 0, 0.5)
+        control.number:SetJustifyH("CENTER")
         control.summary = caption(control, "GameFontHighlightSmall", 194)
         control.summary:SetPoint("BOTTOMLEFT", 24, 4)
         control.summary:SetWordWrap(false)
@@ -996,6 +1010,19 @@ local function createAtlas()
             if self.coverElapsed >= 0.7 or atlasArtReady() then self.cover:Hide() end
         end
         updatePlayer(delta)
+        if self.pulseElapsed and not self.cover:IsShown() then
+            if self.player:IsShown() and self.pulseElapsed < 1.44 then
+                local phase = (self.pulseElapsed % 0.72) / 0.72
+                local size = 41 + 24 * (1 - (1 - phase) ^ 2)
+                self.player.pulse:SetSize(size, size)
+                self.player.pulse:SetAlpha(0.55 * math.sin(math.pi * math.sqrt(phase)))
+                self.player.pulse:Show()
+                self.pulseElapsed = self.pulseElapsed + delta
+            else
+                self.player.pulse:Hide()
+                self.pulseElapsed = nil
+            end
+        end
         if self.dragX then
             local x, y = GetCursorPosition()
             local scale = canvas:GetEffectiveScale()
@@ -1011,7 +1038,10 @@ local function createAtlas()
         hoverElapsed = hoverElapsed + delta
         if hoverElapsed >= 0.035 then hoverElapsed = 0; updateHighlight() end
     end)
-    window:SetScript("OnShow", function() playMapSound(true) end)
+    window:SetScript("OnShow", function(self)
+        self.pulseElapsed = 0
+        playMapSound(true)
+    end)
     window:SetScript("OnHide", function(self)
         self.dragX, self.pressX = nil, nil
         if self.opened then playMapSound(false) end
@@ -1029,8 +1059,8 @@ local function createAtlas()
         elseif event == "PLAYER_REGEN_ENABLED" then
             if self.showJournal and self.actions.journal then self.journal = self.actions.journal() end
             self.quests = self.actions.quests(self.mapID, self.selected)
-            drawList()
             drawPins()
+            drawList()
             drawGeometry()
         else
             self.route:Disable()

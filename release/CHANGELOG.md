@@ -1,7 +1,6 @@
 Обновлённый атлас для World of Warcraft: Forever.
 
-- Настройки закрываются по клику снаружи, кнопки выровнены. В мини-трекере используется тот же синий значок XP, что и в обзоре.
-- Карта заранее загружает текущую зону. При холодной загрузке тайлы прикрыты пергаментом до готовности.
-- Увеличены метки квестов и стрелка персонажа. Выбранная цель подписана, точку маршрута выделяют золотые скобки.
+- Метки заданий пронумерованы, те же номера видны в списке справа.
+- Стрелку персонажа подсвечивает короткий импульс при открытии карты и по кнопке «Моя зона».
 
-Settings dismiss on outside clicks. The tracker uses the same XP badge as the overview. The atlas preloads the current map and makes quests, the player arrow and waypoints easier to see.
+Numbered quest markers match the list. A brief pulse highlights the player arrow when the atlas opens or the My Zone button is pressed.
