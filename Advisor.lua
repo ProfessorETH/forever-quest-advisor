@@ -2549,7 +2549,7 @@ local function showQuestTooltip(owner, quest)
     if quest.xpRate then
         GameTooltip:AddLine((L("Примерно %d опыта/мин с дорогой")):format(quest.xpRate), 0.71, 0.81, 0.86)
     end
-    GameTooltip:AddLine(L("ЛКМ — область и цели. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
+    GameTooltip:AddLine(L("ЛКМ — раскрыть задание. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
     GameTooltip:Show()
 end
 
@@ -2579,6 +2579,12 @@ drawCompact = function(rows, emptyMessage)
         if arrival.cellarGuide then instructions[#instructions + 1] = arrival.cellarGuide end
         for i = 1, math.min(3 - #instructions, #goals) do instructions[#instructions + 1] = goals[i] end
         card.goal:SetText(table.concat(instructions, "\n"))
+        local showStory = compact.detailStoryID == arrival.id
+        card.goal:SetShown(not showStory)
+        card.story:SetShown(showStory)
+        if showStory then card.story:SetStory(planning.questStory(arrival)) end
+        card.storyButton.label:SetText(L(showStory and "Цели" or "Описание"))
+        card.mapButton.label:SetText(L("На карте"))
         local detailKind = compact.detailKind
         card.status:SetText(detailKind == "arrived" and L("У цели") or
             (detailKind == "unmapped" and L("Точная точка неизвестна") or ""))
@@ -2839,7 +2845,10 @@ local function createCompact()
     arrivalCard.goal:SetMaxLines(3)
     arrivalCard.goal:SetTextColor(0.20, 0.10, 0.04)
     arrivalCard.goal:SetShadowOffset(0, 0)
-    arrivalCard.status = label(arrivalCard, "GameFontHighlightSmall", 218)
+    arrivalCard.story = addon.CreateQuestReader(arrivalCard, 290, 42)
+    arrivalCard.story:SetPoint("TOPLEFT", 9, -21)
+    arrivalCard.story:Hide()
+    arrivalCard.status = label(arrivalCard, "GameFontHighlightSmall", 142)
     arrivalCard.status:SetPoint("BOTTOMLEFT", 9, 7)
     arrivalCard.status:SetTextColor(0.24, 0.13, 0.06)
     arrivalCard.status:SetShadowOffset(0, 0)
@@ -2852,10 +2861,20 @@ local function createCompact()
     end)
     closeArrival:SetSize(22, 19)
     closeArrival:SetPoint("TOPRIGHT", -4, -3)
-    local questMap = iconControl(arrivalCard, "INV_Misc_Map_01", "Карта", 22, function()
+    local questMap = control(arrivalCard, "", 78, function()
         if arrival then planning.openQuestMap(arrival) end
     end)
+    questMap:SetHeight(22)
     questMap:SetPoint("BOTTOMRIGHT", -6, 5)
+    arrivalCard.mapButton = questMap
+    arrivalCard.storyButton = control(arrivalCard, "", 84, function()
+        if not arrival then return end
+        if compact.detailStoryID == arrival.id then compact.detailStoryID = nil
+        else compact.detailStoryID = arrival.id end
+        drawCompact(visibleRows)
+    end)
+    arrivalCard.storyButton:SetHeight(22)
+    arrivalCard.storyButton:SetPoint("RIGHT", questMap, "LEFT", -5, 0)
     arrivalCard:Hide()
     compact.arrival = arrivalCard
     for i = 1, MINI_ROWS do
@@ -2915,11 +2934,10 @@ local function createCompact()
             if button == "RightButton" then
                 startNavigation(quest)
             else
-                local reopening = arrival and arrival.id == quest.id
-                if reopening then arrival = nil else arrival = quest end
+                if arrival and arrival.id == quest.id then arrival = nil else arrival = quest end
+                compact.detailStoryID = nil
                 compact.detailKind = "selected"
                 drawCompact(visibleRows)
-                if not reopening then planning.openQuestMap(quest) end
             end
         end
         item:SetScript("OnClick", function(_, button) clickQuest(button) end)

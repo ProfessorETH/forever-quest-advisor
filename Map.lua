@@ -147,10 +147,10 @@ local function button(parent, width, action, onPaper)
     return control
 end
 
-local function numberColor(row)
-    if row.ready then return 1, 0.81, 0.50 end
-    if not row.active then return 1, 0.91, 0.74 end
-    return 0.78, 0.94, 0.86
+local function questGlyph(row)
+    if row.ready then return assets .. "AtlasQuestTurnIn.tga" end
+    if not row.active then return assets .. "AtlasQuestAvailable.tga" end
+    return assets .. "AtlasQuestActive.tga"
 end
 
 local function playMapSound(open)
@@ -482,8 +482,7 @@ local function updatePinFocus()
         local selected = pin.row and atlas.selected and pin.row.id == atlas.selected.id
         if selected and pin:IsShown() then marker = pin end
         if pin.row then
-            pin.badge:SetSize(selected and 28 or 23, selected and 28 or 23)
-            pin:SetAlpha(selected and 1 or 0.94)
+            pin:SetAlpha(selected and 1 or 0.92)
         end
     end
     atlas.selectedMarker = marker
@@ -519,14 +518,9 @@ local function drawList()
         control.row = row
         control:SetShown(row ~= nil)
         if row then
-            local number = not atlas.showZones and atlas.questNumbers[row.id]
             control.mark:SetShown(atlas.showZones)
-            control.badge:SetShown(not not number)
-            control.number:SetShown(not not number)
-            if number then
-                control.number:SetText(number)
-                control.number:SetTextColor(numberColor(row))
-            end
+            control.icon:SetShown(not atlas.showZones)
+            if not atlas.showZones then control.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR") end
             control.text:SetText(atlas.showZones and row.name or row.title)
             local mapID = row.spot and row.spot.map or row.mapID
             local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
@@ -572,14 +566,10 @@ end
 
 local function createQuestPin()
     local pin = CreateFrame("Button", nil, atlas.art)
-    pin:SetSize(27, 27)
+    pin:SetSize(28, 28)
     pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    pin.badge = pin:CreateTexture(nil, "ARTWORK")
-    pin.badge:SetPoint("CENTER")
-    pin.badge:SetTexture(assets .. "AtlasQuestNumber.tga", nil, nil, "LINEAR")
-    pin.number = caption(pin, "GameFontHighlight", 24)
-    pin.number:SetPoint("CENTER", 0, 0.5)
-    pin.number:SetJustifyH("CENTER")
+    pin.icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.icon:SetPoint("CENTER")
     pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
     pin:SetScript("OnEnter", function(self)
         self:SetAlpha(1)
@@ -589,7 +579,7 @@ local function createQuestPin()
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", function(self)
-        self:SetAlpha(atlas.selected == self.row and 1 or 0.94)
+        self:SetAlpha(atlas.selected == self.row and 1 or 0.92)
         GameTooltip_Hide()
     end)
     return pin
@@ -597,15 +587,14 @@ end
 
 local function drawPins()
     local count = 0
-    atlas.questNumbers = {}
     for _, row in ipairs(atlas.quests) do
         if row.spot then
             count = count + 1
             local pin = atlas.pins[count] or createQuestPin()
             atlas.pins[count], pin.row = pin, row
-            atlas.questNumbers[row.id] = count
-            pin.number:SetText(count)
-            pin.number:SetTextColor(numberColor(row))
+            local size = row.active and not row.ready and 21 or 27
+            pin.icon:SetSize(size, size)
+            pin.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR")
             pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
         end
     end
@@ -944,13 +933,9 @@ local function createAtlas()
         control.mark:SetPoint("LEFT", 7, 0)
         control.mark:SetText("›")
         control.mark:SetTextColor(0.39, 0.25, 0.12)
-        control.badge = control:CreateTexture(nil, "ARTWORK")
-        control.badge:SetPoint("LEFT", 4, 0)
-        control.badge:SetSize(18, 18)
-        control.badge:SetTexture(assets .. "AtlasQuestNumber.tga", nil, nil, "LINEAR")
-        control.number = caption(control, "GameFontHighlightSmall", 18)
-        control.number:SetPoint("CENTER", control.badge, "CENTER", 0, 0.5)
-        control.number:SetJustifyH("CENTER")
+        control.icon = control:CreateTexture(nil, "ARTWORK")
+        control.icon:SetPoint("LEFT", 5, 0)
+        control.icon:SetSize(17, 17)
         control.summary = caption(control, "GameFontHighlightSmall", 194)
         control.summary:SetPoint("BOTTOMLEFT", 24, 4)
         control.summary:SetWordWrap(false)

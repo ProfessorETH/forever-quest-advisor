@@ -1,6 +1,6 @@
 Обновлённый атлас для World of Warcraft: Forever.
 
-- Метки заданий пронумерованы, те же номера видны в списке справа.
-- Стрелку персонажа подсвечивает короткий импульс при открытии карты и по кнопке «Моя зона».
+- ЛКМ в трекере раскрывает цели. В карточке есть отдельные кнопки «Описание» и «На карте».
+- На карте сдача обозначается небольшим знаком вопроса, активная цель — кружком с точками.
 
-Numbered quest markers match the list. A brief pulse highlights the player arrow when the atlas opens or the My Zone button is pressed.
+Left-click expands objectives in the tracker, with separate Description and On map buttons. Small quest turn-in and objective markers replace map numbers.
