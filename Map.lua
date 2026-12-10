@@ -199,6 +199,11 @@ local function mapLayers(mapID)
     return layers
 end
 
+local function revealOverlays(mapID)
+    local artID = C_Map.GetMapArtID and C_Map.GetMapArtID(mapID)
+    return addon.mapOverlays and addon.mapOverlays[artID]
+end
+
 local function prefetch(frame, files)
     for i, file in ipairs(files) do
         local tile = frame.tiles[i]
@@ -244,6 +249,9 @@ function addon.PrimeAtlas(mapID)
             if not area.isShownByMouseOver then addFiles(area.fileDataIDs) end
         end
     end
+    if not ForeverQuestAdvisorDB.hideAtlasReveal then
+        for _, area in ipairs(revealOverlays(mapID) or {}) do addFiles(area[5]) end
+    end
     prefetch(prime, files)
 end
 
@@ -281,29 +289,50 @@ local function paddedSize(size)
 end
 
 local function loadExploration()
-    local pieces = {}
+    local pieces, exploredAreas = {}, {}
     local layer = atlas.layer
+    local overlays = layer and revealOverlays(atlas.mapID)
+    local reveal = not ForeverQuestAdvisorDB.hideAtlasReveal
+    atlas.reveal:SetShown(overlays ~= nil)
+    atlas.reveal.text:SetAlpha(reveal and 1 or 0.58)
+    local function append(areaWidth, areaHeight, offsetX, offsetY, files, sublevel, tint)
+        local columns = math.ceil(areaWidth / layer.tileWidth)
+        for i, file in ipairs(files) do
+            local x = ((i - 1) % columns) * layer.tileWidth
+            local y = math.floor((i - 1) / columns) * layer.tileHeight
+            local width = math.min(layer.tileWidth, areaWidth - x)
+            local height = math.min(layer.tileHeight, areaHeight - y)
+            if width > 0 and height > 0 then
+                local texture = tileTexture(atlas.explored, #pieces + 1, "ARTWORK", sublevel)
+                -- Exploration masks depend on the exact native alpha at their edges.
+                setMapTile(texture, file, true)
+                texture:SetVertexColor(tint, tint, tint)
+                texture:Show()
+                pieces[#pieces + 1] = {
+                    x = offsetX + x, y = offsetY + y, width = width, height = height,
+                    fileWidth = paddedSize(width), fileHeight = paddedSize(height),
+                }
+            end
+        end
+    end
+    local function areaKey(width, height, x, y)
+        return width .. ":" .. height .. ":" .. x .. ":" .. y
+    end
     local getExplored = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
     if layer and getExplored then
         for _, area in ipairs(getExplored(atlas.mapID) or {}) do
             if not area.isShownByMouseOver and area.fileDataIDs and area.textureWidth > 0 and area.textureHeight > 0 then
-                local columns = math.ceil(area.textureWidth / layer.tileWidth)
-                for i, file in ipairs(area.fileDataIDs) do
-                    local x = ((i - 1) % columns) * layer.tileWidth
-                    local y = math.floor((i - 1) / columns) * layer.tileHeight
-                    local width = math.min(layer.tileWidth, area.textureWidth - x)
-                    local height = math.min(layer.tileHeight, area.textureHeight - y)
-                    if width > 0 and height > 0 then
-                        local texture = tileTexture(atlas.explored, #pieces + 1, "ARTWORK", area.isDrawOnTopLayer and 1 or 0)
-                        -- Exploration masks depend on the exact native alpha at their edges.
-                        setMapTile(texture, file, true)
-                        texture:Show()
-                        pieces[#pieces + 1] = {
-                            x = area.offsetX + x, y = area.offsetY + y, width = width, height = height,
-                            fileWidth = paddedSize(width), fileHeight = paddedSize(height),
-                        }
-                    end
-                end
+                exploredAreas[areaKey(area.textureWidth, area.textureHeight, area.offsetX, area.offsetY)] = true
+                append(area.textureWidth, area.textureHeight, area.offsetX, area.offsetY,
+                    area.fileDataIDs, area.isDrawOnTopLayer and 1 or 0, 1)
+            end
+        end
+    end
+    if reveal and overlays then
+        for _, area in ipairs(overlays) do
+            local width, height, x, y, files = unpack(area)
+            if not exploredAreas[areaKey(width, height, x, y)] then
+                append(width, height, x, y, files, -1, 0.73)
             end
         end
     end
@@ -567,10 +596,12 @@ local function refreshLandmarks()
     end
     for _, record in ipairs(addon.worldLandmarks or {}) do
         local origin, x, y, kind, link, side, title = unpack(record, 1, 7)
-        if (not side or side == faction) and (origin == map or (mapType <= 2 and (link or mapType == 2))) then
+        if (not side or side == faction)
+            and (origin == map or (kind ~= "Переход" and mapType <= 2 and (link or mapType == 2))) then
             local destination = link and C_Map.GetMapInfo(link)
             local name = (title and L(title)) or (destination and (L(kind) .. " — " .. destination.name))
-            add({position = {x = x / 100, y = y / 100}}, kind, nil, name, link, nil, origin, true)
+            local icon = kind == "Переход" and "poi-door-arrow-up" or nil
+            add({position = {x = x / 100, y = y / 100}}, kind, icon, name, link, nil, origin, true)
         end
     end
     for i = count + 1, #atlas.landmarks do
@@ -1123,6 +1154,14 @@ local function createAtlas()
     window.art:SetFrameLevel(window.warmer:GetFrameLevel() + 1)
     window.art:SetPoint("CENTER")
     window.tiles, window.originalTiles, window.pins, window.explored, window.searchAreas = {}, {}, {}, {}, {}
+    window.reveal = button(canvas, 100, function()
+        ForeverQuestAdvisorDB.hideAtlasReveal = not ForeverQuestAdvisorDB.hideAtlasReveal
+        loadExploration()
+        drawGeometry()
+    end)
+    window.reveal:SetPoint("BOTTOMLEFT", 8, 8)
+    window.reveal:SetFrameLevel(window.art:GetFrameLevel() + 16)
+    window.reveal:Hide()
     window.landmarks = {}
     window.searchLayer = CreateFrame("Frame", nil, window.art)
     window.searchLayer:SetAllPoints()
@@ -1482,6 +1521,7 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.hd:SetShown(ForeverQuestAdvisorHD ~= nil)
     atlas.hd.text:SetText(hdEnabled() and "HD +" or "HD")
     atlas.landmarkToggle.text:SetText(L("Ориентиры"))
+    atlas.reveal.text:SetText(L("Весь рельеф"))
     atlas.world.text:SetText(L("Мир"))
     atlas.landmarkToggle.text:SetAlpha(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideAtlasLandmarks and 0.58 or 1)
     atlas.gameMap.text:SetText(L("Игровая карта"))

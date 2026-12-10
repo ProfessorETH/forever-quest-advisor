@@ -16,6 +16,8 @@
 
 HD-установщик читает локальное хранилище клиента с помощью [OpenMap](https://github.com/openmap-world/openmap/blob/main/tools/casc/casc.py) по лицензии MIT. Исходная география и рисунки карты принадлежат Blizzard.
 
+Слой «Весь рельеф» читает текстуры из клиента по идентификаторам и координатам из таблиц `WorldMapOverlay`, `WorldMapOverlayTile` и `UiMapXMapArt`. Для обновления индекса используется `node release/Import-MapOverlays.mjs`. [Таблицы сборки 1.60.1.71346](https://wago.tools/db2/WorldMapOverlay?build=1.60.1.71346) · [Полётка Укрытия Маршалла](https://foreverquestlog.com/flight-paths/79/) · [Выходы из Ун’Горо](https://warcraft.wiki.gg/wiki/Un%27Goro_Crater_%28Forever%29)
+
 ## Лицензия
 
 Собственный код Forever Quest Advisor распространяется по [лицензии MIT](../LICENSE). Импортированные данные заданий из Efficient Games распространяются по CC BY 4.0 с атрибуцией выше. Графика и название проекта находятся вне области действия MIT.
