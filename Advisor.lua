@@ -123,8 +123,25 @@ local function playerRole()
                 if type(spent) == "number" and spent > points then talent, points, tree = noSecret(name), spent, index end
             end
         end
+        local loadout
+        if not talent and C_ClassTalents and C_ClassTalents.GetActiveConfigID
+            and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeCurrencyInfo then
+            local configID = noSecret(C_ClassTalents.GetActiveConfigID())
+            local config = configID and configID > 0 and C_Traits.GetConfigInfo(configID)
+            if config then
+                loadout = noSecret(config.name)
+                local seen = {}
+                for _, treeID in ipairs(config.treeIDs or {}) do
+                    for _, currency in ipairs(C_Traits.GetTreeCurrencyInfo(configID, treeID, true) or {}) do
+                        local id, spent = noSecret(currency.traitCurrencyID), noSecret(currency.spent)
+                        if id and type(spent) == "number" then seen[id] = math.max(seen[id] or 0, spent) end
+                    end
+                end
+                for _, spent in pairs(seen) do points = points + spent end
+            end
+        end
         local detected = tree and treeRoles[class] and treeRoles[class][tree]
-        characterProfile = {className = className, class = class, talent = talent, points = points,
+        characterProfile = {className = className, class = class, talent = talent, loadout = loadout, points = points,
             role = detected or classRole[class] or "caster"}
     end
     local manual = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.gearRole
@@ -161,7 +178,7 @@ local function xpCaption(row, size, onPaper)
     else
         color = fraction >= 0.04 and "9cf4bd" or (fraction >= 0.02 and "f6d990" or "dae6f4")
     end
-    return ("%s |cff%s%s%d|r"):format(badge, color, row.active and "" or "≈", row.xp)
+    return ("%s |cff%s%s%d|r"):format(badge, color, row.active and "" or "~", row.xp)
 end
 
 local function questRewardCaption(row, size, onPaper)
@@ -444,8 +461,10 @@ local function gearUpgrade(item, level)
             end
         end
         table.sort(deltas, function(a, b) return a.impact > b.impact end)
+        local fireDelta = role == "fire" and ((metrics.power or 0) + (metrics.fire or 0)
+            - (oldMetrics.power or 0) - (oldMetrics.fire or 0)) or nil
         return {id = item, name = name, link = link, icon = icon, equip = equip, gain = value - equipped, level = minimum,
-            quality = quality, worn = worn, deltas = deltas}
+            quality = quality, worn = worn, deltas = deltas, fireDelta = fireDelta}
     end
 end
 
@@ -888,18 +907,34 @@ end
 function planning.priorityEvidence(row)
     if not row.spot or not row.spot.measured then return nil end
     local minutes = math.max(1, math.floor(row.minutes + 0.5))
-    if row.xpRate then return L("≈%d мин. · %d опыта/мин."):format(minutes, row.xpRate) end
-    return L("≈%d мин."):format(minutes)
+    if row.xpRate then return L("~%d мин.  •  %d опыта/мин."):format(minutes, row.xpRate) end
+    return L("~%d мин."):format(minutes)
 end
 
 local function sortPriority(rows)
     table.sort(rows, function(a, b)
         if a.priority ~= b.priority then return a.priority < b.priority end
         if a.gearRoute ~= b.gearRoute then return a.gearRoute == true end
+        if (a.ready == true) ~= (b.ready == true) then return a.ready == true end
         if a.priorityScore ~= b.priorityScore then return a.priorityScore > b.priorityScore end
         if a.minutes ~= b.minutes then return a.minutes < b.minutes end
         return a.id < b.id
     end)
+end
+
+function planning.localQuests(rows, context)
+    local localRows = {}
+    local grouped = IsInGroup and IsInGroup()
+    for _, row in ipairs(rows) do
+        local spot = row.spot
+        local nearby = spot and (spot.map == context.map or (spot.measured and spot.yards <= 5000))
+        if nearby and (row.ready or (row.level <= context.level + 3 and (not row.group or grouped))) then
+            rankQuest(row, context.level)
+            if row.priority < 3 then localRows[#localRows + 1] = row end
+        end
+    end
+    sortPriority(localRows)
+    return localRows
 end
 
 local function draw(rows, note)
@@ -1100,7 +1135,7 @@ function planning.zoneRoutes(rows, context)
             id = -mapID, category = "zone", title = zone.name, level = context.level, spot = first.spot,
             xp = xp, gold = gold, minutes = duration, routeQuest = first, lines = ordered, priority = 1,
             upgrade = upgrade, score = (xp + gold * 0.06 + gearValue) / duration,
-            summary = L("До %d шагов  •  %d к сдаче"):format(#ordered, ready),
+            summary = L("Шагов %d  •  К сдаче %d"):format(#ordered, ready),
             note = L("Метка ведёт к первому шагу. Маршрут обновится после выполнения заданий."),
         }
     end
@@ -1325,11 +1360,13 @@ render = function()
         end, "world")
         return
     end
-    sortQuests(rows, L("Проверяю доступные квесты поблизости…"))
+    draw(planning.localQuests(rows, context), L("Проверяю доступные квесты поблизости…"))
     local generation = scanGeneration
     scanNearby(context, active, function() return generation == scanGeneration and panel:IsShown() end, function(found)
         for _, row in ipairs(found) do rows[#rows + 1] = row end
-        sortQuests(rows, L("Опыт с учётом дороги и оставшихся целей."))
+        local nearby = planning.localQuests(rows, context)
+        draw(nearby, #nearby > 0 and L("Опыт с учётом дороги и оставшихся целей.")
+            or L("Подходящих заданий рядом нет. Открой «По миру»."))
     end)
 end
 
@@ -1432,6 +1469,11 @@ function planning.gearComparison(gear)
     if gear.level > UnitLevel("player") then
         lines[#lines + 1] = L("Надеть с %d уровня"):format(gear.level)
     end
+    if gear.fireDelta and gear.fireDelta ~= 0 then
+        local value = ("%+.1f"):format(gear.fireDelta):gsub("%.0$", "")
+        local color = gear.fireDelta > 0 and "|cff9ce7c7" or "|cffffa27b"
+        lines[#lines + 1] = L("Итого к огню %s"):format(color .. value .. "|r")
+    end
     for index, delta in ipairs(gear.deltas) do
         if index > 4 then break end
         local value = ("%+.1f"):format(delta.change):gsub("%.0$", "")
@@ -1510,7 +1552,9 @@ drawDetails = function(row)
     card.reward:SetShown(row and (mode == 4 or (row.upgrade or row.xp or row.price) ~= nil) or false)
     if mode == CHARACTER then
         local role, profile = playerRole()
-        local build = profile.talent and (L("%s · %d очк.")):format(profile.talent, profile.points) or L("Ветка пока не определена")
+        local build = profile.talent and (L("%s · %d очк.")):format(profile.talent, profile.points)
+            or (profile.loadout and L("Раскладка «%s», %d очк."):format(profile.loadout, profile.points))
+            or L("Ветка пока не определена")
         card.heading:SetText(row and row.name or L("Текущий персонаж"))
         local slot = row and row.equip and _G[row.equip]
         card.kicker:SetText(profile.className .. "  •  " .. L("Уровень %d"):format(UnitLevel("player"))
@@ -1531,7 +1575,8 @@ drawDetails = function(row)
         elseif row then
             card.reward:SetText(priceCaption(row) .. "\n" .. L("+%.1f к оценке"):format(row.gain))
             card.objectives:SetText(planning.gearComparison(row))
-            card.note:SetText(row.price and row.price > GetMoney() and L("До покупки не хватает %s"):format(rewardCoins(row.price - GetMoney()))
+            card.note:SetText(row.price and not row.priceFresh and L("Цена из старого снимка. Проверь лоты у аукциониста.")
+                or (row.priceFresh and row.price > GetMoney() and L("До покупки не хватает %s"):format(rewardCoins(row.price - GetMoney())))
                 or L("Оценка по статам роли. Цену лота проверь перед покупкой."))
             card.primary.label:SetText(L("Поиск на аукционе"))
         else
@@ -1543,11 +1588,18 @@ drawDetails = function(row)
     end
     if not row then
         card.kicker:SetText("")
-        card.heading:SetText(L("Выбрать задание"))
-        card.summary:SetText(L("Когда появятся подходящие записи, они будут в списке слева."))
+        local emptyNearby = mode == 1 and planning.scope[1] == 1 and not InCombatLockdown()
+        card.heading:SetText(L(emptyNearby and "Задания рядом" or "Выбрать задание"))
+        card.summary:SetText(L(emptyNearby and "Посмотри, куда стоит поехать дальше."
+            or "Когда появятся подходящие записи, они будут в списке слева."))
         card.reward:SetText("")
         card.objectives:SetText("")
         card.note:SetText("")
+        if emptyNearby then
+            card.primary.label:SetText(L("Маршрут по миру"))
+            card.primary:SetEnabled(true)
+            card.primary:Show()
+        end
         return
     end
     if mode == 4 then
@@ -2115,7 +2167,14 @@ local function createPanel()
     end
     card.preview:Hide()
     card.primary = control(card, L("Поставить метку"), 148, function()
-        if not panel.selected or InCombatLockdown() then return end
+        if InCombatLockdown() then return end
+        if not panel.selected then
+            if mode == 1 and planning.scope[1] == 1 then
+                planning.scope[1], page, selectedID = 2, 1, nil
+                render()
+            end
+            return
+        end
         if mode == CHARACTER and characterView == "spells" then
             GameTooltip:SetOwner(card.primary, "ANCHOR_TOP")
             GameTooltip:SetSpellByID(panel.selected.id)
@@ -2714,9 +2773,13 @@ drawCompact = function(rows, emptyMessage)
             (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
     end
     compact.arrival:SetShown(arrival ~= nil)
-    compact:SetHeight(baseHeight + limit * 36 + extra)
+    local shownRows = math.min(limit, #rows)
+    compact:SetHeight(baseHeight + math.max(shownRows, arrival and 0 or 1) * 36 + extra)
     compact.message:SetText(#rows == 0 and not arrival and (emptyMessage or L("В этом списке пока пусто.")) or "")
-    compact.range:SetText(#rows == 0 and "" or ("%d–%d / %d"):format(offset + 1, math.min(offset + limit, #rows), #rows))
+    local pages = #rows > limit
+    compact.range:SetText(pages and ("%d–%d / %d"):format(offset + 1, math.min(offset + limit, #rows), #rows) or "")
+    compact.previous:SetShown(pages)
+    compact.next:SetShown(pages)
     compact.previous:SetEnabled(offset > 0)
     compact.next:SetEnabled(offset + limit < #rows)
     for name, button in pairs(compact.tabs) do
@@ -2788,9 +2851,8 @@ local function refreshCompact()
     if tab == "new" or tab == "now" then
         local generation = miniGeneration
         local recommended = tab == "now"
-        if recommended and #visibleRows == 0 then
-            sortPriority(rows)
-            drawCompact(rows, L("Ищу подходящие задания…"))
+        if recommended then
+            drawCompact(planning.localQuests(rows, context), L("Ищу подходящие задания…"))
         else
             drawCompact(visibleRows, L("Ищу подходящие задания…"))
         end
@@ -2800,11 +2862,13 @@ local function refreshCompact()
             for _, row in ipairs(found) do prepare(row) end
             if recommended then
                 for _, row in ipairs(found) do rows[#rows + 1] = row end
+                rows = planning.localQuests(rows, context)
             else
                 rows = found
+                sortPriority(rows)
             end
-            sortPriority(rows)
-            drawCompact(rows, recommended and L("Подходящих заданий пока нет.") or L("Новых заданий поблизости нет."))
+            drawCompact(rows, recommended and L("Заданий рядом нет. Маршрут — в обзоре на L.")
+                or L("Новых заданий поблизости нет."))
         end)
         return
     end
@@ -3275,7 +3339,8 @@ events:SetScript("OnUpdate", function(_, delta)
 end)
 for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
-    "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED", "ADDON_LOADED"}) do events:RegisterEvent(event) end
+    "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
+    "GROUP_ROSTER_UPDATE", "ADDON_LOADED"}) do events:RegisterEvent(event) end
 local refreshQueued, auctionListener
 local auctionOpen
 local function captureAuctionPage(event, itemKey)

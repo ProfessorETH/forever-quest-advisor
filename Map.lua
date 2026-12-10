@@ -374,6 +374,32 @@ local function placePinCaption()
     else atlas.pinCaption:SetPoint("TOP", marker, "BOTTOM", dx, -1) end
 end
 
+local function layoutObjectives()
+    local width, height = atlas.art:GetWidth(), atlas.art:GetHeight()
+    local halfWidth, halfHeight = atlas.canvas:GetWidth() / 2, atlas.canvas:GetHeight() / 2
+    local visible = {}
+    for _, pin in ipairs(atlas.objectivePins) do
+        local spot = pin.spot
+        local inView = false
+        if spot then
+            local x = width * (spot.x / 100 - 0.5) + atlas.panX
+            local y = height * (0.5 - spot.y / 100) + atlas.panY
+            inView = math.abs(x) < halfWidth - 5 and math.abs(y) < halfHeight - 5
+            if inView then
+                for _, other in ipairs(visible) do
+                    if (x - other[1])^2 + (y - other[2])^2 < 15^2 then inView = false; break end
+                end
+            end
+            if inView then
+                visible[#visible + 1] = {x, y}
+                place(pin, spot.x / 100, spot.y / 100)
+            end
+        end
+        pin:SetShown(inView)
+    end
+    atlas.objectiveLegend:SetShown(#visible > 0)
+end
+
 local function drawGeometry()
     if not atlas.layer then return end
     local canvasWidth, canvasHeight = atlas.canvas:GetWidth(), atlas.canvas:GetHeight()
@@ -403,9 +429,7 @@ local function drawGeometry()
     for _, pin in ipairs(atlas.pins) do
         if pin.row then place(pin, pin.row.spot.x / 100, pin.row.spot.y / 100) end
     end
-    for _, pin in ipairs(atlas.objectivePins) do
-        if pin.spot then place(pin, pin.spot.x / 100, pin.spot.y / 100) end
-    end
+    layoutObjectives()
     if atlas.player.x then place(atlas.player, atlas.player.x, atlas.player.y) end
     if atlas.waypoint.x then place(atlas.waypoint, atlas.waypoint.x, atlas.waypoint.y) end
     placePinCaption()
@@ -552,15 +576,13 @@ local function drawObjectives(row)
             count = count + 1
             local pin = atlas.objectivePins[count] or createObjectivePin()
             atlas.objectivePins[count], pin.spot = pin, spot
-            place(pin, spot.x / 100, spot.y / 100)
-            pin:Show()
             if count == MAX_OBJECTIVE_PINS then break end
         end
     end
     for i = count + 1, #atlas.objectivePins do
         atlas.objectivePins[i].spot = nil
-        atlas.objectivePins[i]:Hide()
     end
+    layoutObjectives()
 end
 
 local function drawList()
@@ -577,10 +599,14 @@ local function drawList()
     updatePinFocus()
     local pages = math.max(1, math.ceil(#rows / PAGE_SIZE))
     atlas.page = math.max(1, math.min(atlas.page, pages))
-    atlas.range:SetText(("%d / %d"):format(atlas.page, pages))
+    atlas.range:SetText(pages > 1 and ("%d / %d"):format(atlas.page, pages) or "")
+    atlas.previous:SetShown(pages > 1)
+    atlas.next:SetShown(pages > 1)
     atlas.previous:SetEnabled(atlas.page > 1)
     atlas.next:SetEnabled(atlas.page < pages)
-    atlas.empty:SetText(#rows == 0 and L("На этой карте пока нет целей.") or "")
+    atlas.empty:SetText(#rows == 0 and (not atlas.showJournal and not atlas.showZones
+        and L("На этой карте пока нет целей. Открой «Журнал», чтобы найти задание в другой зоне.")
+        or L("На этой карте пока нет целей.")) or "")
     for i, control in ipairs(atlas.rows) do
         local row = rows[(atlas.page - 1) * PAGE_SIZE + i]
         control.row = row
@@ -601,7 +627,7 @@ local function drawList()
     local row = not atlas.showZones and atlas.selected
     drawObjectives(row)
     local showDetail = not not row
-    atlas.route:SetEnabled(not InCombatLockdown())
+    atlas.route:SetEnabled(not InCombatLockdown() and not not (row and (row.spot or row.active)))
     if atlas.detail:IsShown() ~= showDetail then
         atlas.detail:SetShown(showDetail)
         sizeAtlas()
@@ -615,6 +641,7 @@ local function drawList()
         atlas.detail.goal:SetText(atlas.actions.describe(row))
         atlas.detail.story:SetStory(atlas.actions.story and atlas.actions.story(row) or "")
         atlas.detail.reward:SetText(atlas.actions.rewards(row))
+        atlas.route.text:SetText(L(row.spot and "Поставить метку" or "Отслеживать"))
     end
 end
 
@@ -947,6 +974,10 @@ local function createAtlas()
     end)
     window.coords = caption(window, "GameFontHighlight", 155)
     window.coords:SetPoint("BOTTOMLEFT", 14, 9)
+    window.objectiveLegend = caption(window, "GameFontHighlightSmall", 235)
+    window.objectiveLegend:SetPoint("BOTTOMRIGHT", -14, 9)
+    window.objectiveLegend:SetJustifyH("RIGHT")
+    window.objectiveLegend:Hide()
 
     local side = CreateFrame("Frame", nil, window)
     side:SetWidth(235)
@@ -1048,7 +1079,7 @@ local function createAtlas()
     for _, text in ipairs({window.detail.title, window.detail.goal, window.detail.reward}) do
         darkText(text)
     end
-    window.route = button(window.detail, 157, function() selectQuest(window.selected, true) end, true)
+    window.route = button(window.detail, 157, function() selectQuest(window.selected, true) end)
     window.route:SetPoint("BOTTOMRIGHT", -18, 11)
     local elapsed, hoverElapsed = 0, 0
     window:SetScript("OnUpdate", function(self, delta)
@@ -1145,6 +1176,7 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.zoneTab.text:SetText(L("Области"))
     atlas.route.text:SetText(L("Поставить метку"))
     atlas.noArt:SetText(L("Карта этой области недоступна."))
+    atlas.objectiveLegend:SetText("|T" .. assets .. "AtlasObjectiveDot.tga:16:16:0:-1|t " .. L("Места выполнения"))
     atlas.cover.text:SetText(L("Карта загружается…"))
     if not setMap(mapID, row) then return false end
     atlas.opened = true
