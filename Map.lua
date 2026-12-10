@@ -883,7 +883,7 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
 end
 
 local function mapCursor()
-    if not atlas.showZones or not atlas.layer then return end
+    if not atlas.layer then return end
     local left, top = atlas.art:GetLeft(), atlas.art:GetTop()
     if not left or not top then return end
     local x, y = GetCursorPosition()
@@ -898,8 +898,11 @@ local function regionAt(x, y)
     if not x or not C_Map.GetMapInfoAtPosition then return end
     local candidate = C_Map.GetMapInfoAtPosition(atlas.mapID, x, y)
     for _ = 1, 8 do
-        if not candidate or candidate.mapID == atlas.mapID then return end
+        if not candidate or candidate.mapID == atlas.mapID or candidate.mapID == atlas.parent then return end
         if atlas.zoneByID[candidate.mapID] then return atlas.zoneByID[candidate.mapID] end
+        if atlas.parent and atlas.parent > 0 and candidate.parentMapID == atlas.parent then
+            return C_Map.GetMapInfo(candidate.mapID)
+        end
         if not candidate.parentMapID or candidate.parentMapID <= 0 then return end
         candidate = C_Map.GetMapInfo(candidate.parentMapID)
     end
@@ -913,8 +916,9 @@ local function updateHighlight()
     if x == atlas.hoverX and y == atlas.hoverY and not resized then return end
     atlas.hoverX, atlas.hoverY, atlas.hoverWidth, atlas.hoverHeight = x, y, width, height
     local region = regionAt(x, y)
-    if region == atlas.hoverRegion and not resized then return end
-    atlas.hoverRegion = region
+    local regionID = region and region.mapID
+    if regionID == atlas.hoverRegion and not resized then return end
+    atlas.hoverRegion = regionID
     atlas.hoverLabel:SetShown(region ~= nil)
     if region then atlas.hoverLabel.text:SetText(region.name) end
     local highlight = atlas.highlight
