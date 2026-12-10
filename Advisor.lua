@@ -194,7 +194,7 @@ local function xpCaption(row, size, onPaper)
     else
         color = fraction >= 0.04 and "9cf4bd" or (fraction >= 0.02 and "f6d990" or "dae6f4")
     end
-    return ("%s |cff%s%s%d|r"):format(badge, color, row.active and "" or "~", row.xp)
+    return ("%s |cff%s%s%d|r"):format(badge, color, (row.active or row.exactXP) and "" or "~", row.xp)
 end
 
 local function questRewardCaption(row, size, onPaper)
@@ -518,7 +518,8 @@ local function questItemReward(id, level)
         {GetNumQuestLogRewards, GetQuestLogRewardInfo, "reward"},
         {GetNumQuestLogChoices, GetQuestLogChoiceInfo, "choice"},
     }) do
-        for index = 1, source[1](id) or 0 do
+        local count = source[1] and source[2] and source[1](id) or 0
+        for index = 1, count do
             local _, icon, _, quality, _, item = source[2](index, id)
             if icon and item then
                 local candidate = gearUpgrade(item, level)
@@ -583,8 +584,9 @@ local function makeQuest(id, info, context, allowNoSpot)
     local river = riverQuests[id]
     local active = info ~= nil
     local observed = planning.questDB.quests[id]
+    local record = questRewards[id]
     local level = (info and (info.difficultyLevel or info.level)) or (river and river[1])
-        or (db and db.questLevel(id)) or (observed and observed[1]) or context.level
+        or (db and db.questLevel(id)) or (observed and observed[1]) or (record and record[1]) or context.level
     local ready = active and C_QuestLog.ReadyForTurnIn(id) == true
     local left, total, lines, pending = 0, 0, {}, {}
     if active then left, total, lines, pending = collectProgress(id) end
@@ -941,15 +943,22 @@ local function rankQuest(row, level)
         rank, short, reason = 2, L("Есть апгрейд"), L("Задание стоит сохранить ради награды: %s."):format(gear.name)
     elseif row.ready then
         rank, short, reason = 2, L("Сдать по пути"), L("Задание уже выполнено. Забери награду, когда будешь рядом.")
-    elseif distance and (rewardPace >= 550 or (row.xp >= 4500 and row.minutes <= 11)) then
+    elseif distance and not row.estimateLimited and (rewardPace >= 550 or (row.xp >= 4500 and row.minutes <= 11)) then
         if gold > 0 and rate < 550 and row.xp < 4500 then
             rank, short, reason = 1, L("Выгодно по деньгам"), L("Опыт и денежная награда вместе окупают время на выполнение.")
         else
             rank, short, reason = 1, L("Хороший опыт"), L("Награда опытом высокая для предполагаемого времени на дорогу и выполнение.")
         end
-    elseif row.xp > 0 and ((distance and rewardPace < 250 and row.xp < 2500)
+    elseif (row.xp > 0 or row.exactXP) and ((distance and not row.estimateLimited and rewardPace < 250 and (row.xp < 2500 or row.minutes >= 12))
         or (row.level <= level - 6 and row.xp <= 1600)) and gold < 5000 then
-        rank, short, reason = 3, L("Слабая награда"), L("Для прокачки слабая награда за время. Можно пропустить, если продолжение тебе не нужно.")
+        local record = questRewards[row.id]
+        if record and record[4] > 0 then
+            rank, short, reason = 2, L("Слабая награда"), L("За этот этап мало опыта для затраченного времени. Делай, если нужно продолжение.")
+        else
+            rank, short, reason = 3, L("Слабая награда"), L("Для прокачки слабая награда за время. Можно пропустить, если продолжение тебе не нужно.")
+        end
+    elseif row.estimateLimited then
+        rank, short, reason = 2, L("Проверить цель"), L("Награда известна, но пока мало данных о дороге и целях.")
     elseif not distance then
         rank, short, reason = 2, L("Проверить цель"), L("Расстояние до цели неизвестно, темп пока оценить нельзя.")
     elseif row.xp <= 0 then
@@ -962,10 +971,31 @@ local function rankQuest(row, level)
         rank, short, reason = 2, L("Есть опыт"), L("Задание принесёт опыт, но зелёные варианты сейчас выгоднее по времени или награде.")
     end
     row.priority, row.priorityShort, row.priorityReason = rank, short, reason
+    row.priorityLabel = L(priorities[rank].label)
+end
+
+function planning.rateQuest(row, context, offeredUpgrade)
+    row.itemUpgrade = offeredUpgrade or (row.active and questItemReward(row.id, context.level))
+        or planning.rewardUpgrade(row.id, context.level)
+    if row.itemUpgrade and row.itemUpgrade.level > context.level then row.itemUpgrade = nil end
+    if context.level >= 36 and context.side == 2 then
+        for stage, id in ipairs(ringSteps) do
+            if row.id == id then
+                local ring = gearUpgrade(275043, context.level)
+                if ring then
+                    row.chainReward = ring
+                    row.chainNote = L("Этап %d из %d. Награда в финале — %s. На бои арены нужна группа.")
+                        :format(stage, #ringSteps, ring.name)
+                end
+                break
+            end
+        end
+    end
+    rankQuest(row, context.level)
 end
 
 function planning.priorityEvidence(row)
-    if not row.spot or not row.spot.measured then return nil end
+    if not row.spot or not row.spot.measured or row.estimateLimited then return nil end
     local minutes = math.max(1, math.floor(row.minutes + 0.5))
     if row.xpRate then return L("~%d мин.  •  %d опыта/мин."):format(minutes, row.xpRate) end
     return L("~%d мин."):format(minutes)
@@ -1067,13 +1097,13 @@ local function sortQuests(rows, note)
 end
 
 local function questContext(includeGear)
-    local map, continent, world = playerLocation()
+    local map, continent, world, point = playerLocation()
     local _, _, classID = UnitClass("player")
     local _, _, raceID = UnitRace("player")
     local raceMasks = provider and provider.Enum.raceMaskById
     local faction = UnitFactionGroup("player")
     return {
-        map = map, continent = continent, world = world, level = UnitLevel("player"), includeGear = includeGear,
+        map = map, continent = continent, world = world, point = point, level = UnitLevel("player"), includeGear = includeGear,
         raceMask = raceMasks and raceMasks[raceID] or (raceID and 2 ^ (raceID - 1) or 0),
         side = faction == "Alliance" and 1 or (faction == "Horde" and 2 or 0),
         classMask = classID and 2 ^ (classID - 1) or 0,
@@ -1485,6 +1515,84 @@ local function label(parent, template, width)
     if width then text:SetWidth(width) end
     text:SetJustifyH("LEFT")
     return text
+end
+
+function planning.showQuestOffer(id)
+    if planning.questOfferID ~= id or not QuestFrame or not QuestFrameDetailPanel
+        or not QuestFrameDetailPanel:IsVisible() or noSecret(GetQuestID()) ~= id then return end
+    loadProviders()
+    local context = questContext(false)
+    local row = makeQuest(id, nil, context, true)
+    local level = C_QuestLog.GetQuestDifficultyLevel and noSecret(C_QuestLog.GetQuestDifficultyLevel(id))
+    if level and level > 0 then
+        row.minutes = row.minutes + (math.max(0, level - context.level - 2)
+            - math.max(0, row.level - context.level - 2)) * 1.6
+        row.level = level
+    end
+    local xp = GetRewardXP and noSecret(GetRewardXP())
+    row.xp, row.exactXP = xp or row.xp, xp ~= nil
+    row.gold = GetRewardMoney and noSecret(GetRewardMoney()) or row.gold
+    if context.map and context.point then
+        local x, y = context.point:GetXY()
+        if x and y then
+            local here = mapPoint(context.map, x * 100, y * 100, context)
+            local previous = row.spot
+            row.minutes = row.minutes - (previous and previous.yards / 540 or 10)
+                - planning.questTravel(id, previous, row.handIn, context, false)
+                + here.yards / 540 + planning.questTravel(id, here, row.handIn, context, false)
+            row.spot = here
+        end
+    end
+    local objectives = planning.questDB.objectives and planning.questDB.objectives[id]
+    row.estimateLimited = not row.handIn and not (objectives and #objectives > 0)
+    local best
+    planning.questOfferItems = {}
+    if GetQuestItemInfo then
+        for kind, count in pairs({reward = GetNumQuestRewards and GetNumQuestRewards() or 0,
+            choice = GetNumQuestChoices and GetNumQuestChoices() or 0}) do
+            for i = 1, count do
+                local item = noSecret(select(6, GetQuestItemInfo(kind, i)))
+                if item then
+                    planning.questOfferItems[item] = true
+                    local gear = gearUpgrade(item, context.level)
+                    if gear and gear.level <= context.level and (not best or gear.gain > best.gain) then best = gear end
+                end
+            end
+        end
+    end
+    planning.rateQuest(row, context, best)
+    local card = planning.questOfferCard
+    if not card then
+        card = CreateFrame("Frame", nil, QuestFrameDetailPanel)
+        card:SetPoint("TOPLEFT", QuestFrame, "TOPRIGHT", 6, -32)
+        card:SetWidth(270)
+        card:SetFrameStrata("DIALOG")
+        surface(card, {0.09, 0.065, 0.047, 0.98})
+        card.rail = card:CreateTexture(nil, "ARTWORK")
+        card.rail:SetPoint("TOPLEFT")
+        card.rail:SetPoint("BOTTOMLEFT")
+        card.rail:SetWidth(3)
+        card.verdict = label(card, "GameFontNormal", 246)
+        card.verdict:SetPoint("TOPLEFT", 12, -10)
+        card.reason = label(card, "GameFontHighlight", 246)
+        card.reason:SetPoint("TOPLEFT", card.verdict, "BOTTOMLEFT", 0, -6)
+        card.reward = label(card, "GameFontHighlightSmall", 246)
+        card.reward:SetPoint("TOPLEFT", card.reason, "BOTTOMLEFT", 0, -7)
+        planning.questOfferCard = card
+    end
+    local color = priorities[row.priority].color
+    card.rail:SetColorTexture(color[1], color[2], color[3], 1)
+    card.verdict:SetTextColor(unpack(color))
+    card.verdict:SetText(row.priorityLabel .. " · " .. row.priorityShort)
+    card.reason:SetText(row.priorityReason)
+    local reward, estimate = questRewardCaption(row, 13), planning.priorityEvidence(row)
+    if estimate then reward = reward ~= "" and (reward .. "\n" .. estimate) or estimate end
+    card.reward:SetText(reward)
+    local verdictHeight = card.verdict:GetStringHeight()
+    local reasonHeight = card.reason:GetStringHeight()
+    local rewardHeight = card.reward:GetStringHeight()
+    card:SetHeight(33 + verdictHeight + reasonHeight + rewardHeight)
+    card:Show()
 end
 
 local function control(parent, caption, width, callback)
@@ -2632,6 +2740,7 @@ function planning.atlasQuests(mapID, requested)
             row = copy
         end
         seen[row.id], rows[#rows + 1] = true, row
+        if context then planning.rateQuest(row, context) end
     end
     for _, row in ipairs(active) do
         if requested and row.id == requested.id then add(row); break end
@@ -2642,13 +2751,17 @@ function planning.atlasQuests(mapID, requested)
         for id in pairs(offers) do add({id = id}) end
     end
     for _, row in ipairs(visibleRows) do if not row.active then add(row) end end
+    if context then sortPriority(rows) end
     return rows
 end
 
 function planning.atlasJournal()
     if InCombatLockdown() then return planning.atlasActiveSnapshot or {} end
     loadProviders()
-    planning.atlasActiveSnapshot = activeRows(questContext(false))
+    local context = questContext(false)
+    planning.atlasActiveSnapshot = activeRows(context)
+    for _, row in ipairs(planning.atlasActiveSnapshot) do planning.rateQuest(row, context) end
+    sortPriority(planning.atlasActiveSnapshot)
     return planning.atlasActiveSnapshot
 end
 
@@ -2665,8 +2778,9 @@ end
 function planning.openQuestMap(row)
     if not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.useGameMap) then
         local found = row.id and planning.atlasLocate(row)
-        local map = found and (found.mapID or (found.spot and found.spot.map)) or noSecret(C_Map.GetBestMapForUnit("player"))
-        if addon.OpenAtlas(map, found, planning.atlasActions) then return end
+        local playerMap = noSecret(C_Map.GetBestMapForUnit("player"))
+        local map = found and (found.mapID or (found.spot and found.spot.map)) or playerMap
+        if addon.OpenAtlas(map, found, planning.atlasActions, playerMap) then return end
     end
     planning.openGameMap(row)
 end
@@ -3480,6 +3594,7 @@ events:SetScript("OnUpdate", function(_, delta)
     end
 end)
 for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+    "QUEST_DETAIL", "QUEST_FINISHED", "QUEST_GREETING", "QUEST_PROGRESS", "QUEST_COMPLETE",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
     "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
     "GROUP_ROSTER_UPDATE", "ADDON_LOADED"}) do events:RegisterEvent(event) end
@@ -3534,6 +3649,21 @@ local function trackAuctionUpdates()
     auctionListener = true
 end
 events:SetScript("OnEvent", function(_, event, item)
+    if event == "QUEST_DETAIL" then
+        local id = GetQuestID and noSecret(GetQuestID())
+        planning.questOfferID = id
+        if planning.questOfferCard then planning.questOfferCard:Hide() end
+        if id and id > 0 then C_Timer.After(0, function() planning.showQuestOffer(id) end) end
+        return
+    end
+    if event == "QUEST_ACCEPTED" or event == "QUEST_FINISHED" or event == "QUEST_GREETING"
+        or event == "QUEST_PROGRESS" or event == "QUEST_COMPLETE" then
+        planning.questOfferID, planning.questOfferItems = nil, nil
+        if planning.questOfferCard then planning.questOfferCard:Hide() end
+        if event ~= "QUEST_ACCEPTED" then return end
+    elseif event == "GET_ITEM_INFO_RECEIVED" and planning.questOfferItems and planning.questOfferItems[item] then
+        planning.showQuestOffer(planning.questOfferID)
+    end
     if event == "ADDON_LOADED" then
         if item == "Blizzard_WorldMap" then
             planning.applyMapBinding()

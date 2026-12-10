@@ -803,8 +803,36 @@ local function drawObjectives(row)
     layoutSearchAreas()
 end
 
+local function displayedRows()
+    return atlas.showZones and atlas.zones or (atlas.showJournal and atlas.journal or atlas.quests)
+end
+
+local function selectedQuest(id, includeJournal)
+    if not id then return end
+    for _, row in ipairs(atlas.quests) do
+        if row.id == id then return row end
+    end
+    if includeJournal and atlas.showJournal then
+        for _, row in ipairs(atlas.journal) do
+            if row.id == id then return atlas.actions.locate and atlas.actions.locate(row) or row end
+        end
+    end
+end
+
+local function showSelectedPage()
+    if atlas.showZones or not atlas.selected then return end
+    for i, row in ipairs(displayedRows()) do
+        if row.id == atlas.selected.id then
+            atlas.page = math.ceil(i / PAGE_SIZE)
+            return
+        end
+    end
+end
+
+local priorityInk = {{0.10, 0.35, 0.22}, {0.50, 0.28, 0.07}, {0.31, 0.30, 0.29}}
+
 local function drawList()
-    local rows = atlas.showZones and atlas.zones or (atlas.showJournal and atlas.journal or atlas.quests)
+    local rows = displayedRows()
     atlas.questTab.text:SetAlpha((atlas.showZones or atlas.showJournal) and 0.72 or 1)
     atlas.zoneTab.text:SetAlpha(atlas.showZones and 1 or 0.72)
     atlas.journalTab.text:SetAlpha(atlas.showJournal and 1 or 0.72)
@@ -836,7 +864,14 @@ local function drawList()
             control.text:SetText(atlas.showZones and row.name or row.title)
             local mapID = row.spot and row.spot.map or row.mapID
             local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
-            control.summary:SetText(atlas.showZones and "" or (map and map.name or atlas.actions.describe(row):match("^[^\n]+")))
+            local summary = not atlas.showZones and (map and map.name or row.priorityShort
+                or atlas.actions.describe(row):match("^[^\n]+"))
+            control.summary:SetText(atlas.showZones and "" or (row.priorityLabel and (row.priorityLabel .. " · " .. summary) or summary))
+            if row.priority and priorityInk[row.priority] and not atlas.showZones then
+                control.summary:SetTextColor(unpack(priorityInk[row.priority]))
+            else
+                darkText(control.summary)
+            end
             local selected = not atlas.showZones and atlas.selected and atlas.selected.id == row.id
             control.active:SetShown(not not selected)
             control.rail:SetShown(not not selected)
@@ -879,11 +914,7 @@ local function selectQuest(row, navigate, fromList)
     elseif atlas.actions.focus then
         atlas.actions.focus(row)
     end
-    if not atlas.showJournal then
-        for i, candidate in ipairs(atlas.quests) do
-            if candidate.id == row.id then atlas.page = math.ceil(i / PAGE_SIZE); break end
-        end
-    end
+    showSelectedPage()
     drawList()
 end
 
@@ -940,13 +971,13 @@ local function drawPins()
     updatePinFocus()
 end
 
-setMap = function(mapID, requested, preferAreas, keepJournal)
+setMap = function(mapID, requested, preferAreas, keepJournal, keepView)
     if not mapID or mapID <= 0 then return false end
     local info = C_Map.GetMapInfo(mapID)
     if not info then return false end
     local changed = atlas.mapID ~= mapID
     atlas.mapID, atlas.parent = mapID, info.parentMapID
-    if not keepJournal then atlas.showJournal, atlas.page = false, 1 end
+    if not keepJournal and not keepView then atlas.showJournal, atlas.page = false, 1 end
     if changed then
         atlas.zoom, atlas.panX, atlas.panY = 1, 0, 0
         atlas.player.x, atlas.player.y, atlas.player.facing = nil, nil, nil
@@ -985,19 +1016,18 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
     atlas.noArt:SetShown(not atlas.layer)
     atlas.quests = atlas.actions.quests(mapID, requested)
     local hasZones = #atlas.zones > 0
-    atlas.showZones = hasZones and not requested and (preferAreas or (info.mapType or 3) <= 2) or false
+    if not keepView then
+        atlas.showZones = hasZones and not requested and (preferAreas or (info.mapType or 3) <= 2) or false
+    end
+    if keepView and atlas.showJournal and atlas.actions.journal then atlas.journal = atlas.actions.journal() end
     atlas.zoneTab:SetShown(hasZones)
     local tabWidth = hasZones and 72 or 110
     for _, tab in ipairs({atlas.questTab, atlas.journalTab, atlas.zoneTab}) do
         tab:SetWidth(tabWidth)
         tab.text:SetWidth(tabWidth - 8)
     end
-    atlas.selected = requested or atlas.quests[1]
-    if requested then
-        for _, row in ipairs(atlas.quests) do
-            if row.id == requested.id then atlas.selected = row; break end
-        end
-    end
+    atlas.selected = (requested and selectedQuest(requested.id, keepView)) or (not keepView and requested) or atlas.quests[1]
+    if requested then showSelectedPage() end
     drawPins()
     drawList()
     refreshLandmarks()
@@ -1363,6 +1393,15 @@ local function createAtlas()
         control.summary:SetPoint("BOTTOMLEFT", 24, 4)
         control.summary:SetWordWrap(false)
         darkText(control.summary)
+        control:SetScript("OnEnter", function(self)
+            local row = self.row
+            if window.showZones or not row or not row.priorityReason then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(row.priorityLabel .. " · " .. row.title)
+            GameTooltip:AddLine(row.priorityReason, 0.92, 0.92, 0.92, true)
+            GameTooltip:Show()
+        end)
+        control:SetScript("OnLeave", function() GameTooltip:Hide() end)
         control.active = fill(control, "BORDER", {0.20, 0.46, 0.31, 0.20})
         control.rail = control:CreateTexture(nil, "ARTWORK")
         control.rail:SetPoint("TOPLEFT", 0, -4)
@@ -1495,11 +1534,7 @@ function addon.RefreshAtlasQuests()
         local selected = atlas.selected
         atlas.quests = atlas.actions.quests(atlas.mapID, selected)
         if atlas.showJournal and atlas.actions.journal then atlas.journal = atlas.actions.journal() end
-        atlas.selected = nil
-        for _, row in ipairs(atlas.quests) do
-            if selected and row.id == selected.id then atlas.selected = row; break end
-        end
-        atlas.selected = atlas.selected or atlas.quests[1]
+        atlas.selected = (selected and selectedQuest(selected.id, true)) or atlas.quests[1]
         drawPins()
         drawList()
         drawGeometry()
@@ -1512,11 +1547,12 @@ function addon.RequestAtlasQuestOffers(currentMap)
     end
 end
 
-function addon.OpenAtlas(mapID, row, actions)
+function addon.OpenAtlas(mapID, row, actions, playerMap)
     if not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
         and C_Map.GetMapChildrenInfo) then return false end
     if not atlas then createAtlas() end
-    atlas.actions, atlas.showZones, atlas.page = actions, false, 1
+    local resume = not row and playerMap and atlas.playerMap == playerMap and atlas.opened
+    atlas.actions = actions
     atlas.here.text:SetText(L("Моя зона"))
     atlas.hd:SetShown(ForeverQuestAdvisorHD ~= nil)
     atlas.hd.text:SetText(hdEnabled() and "HD +" or "HD")
@@ -1532,7 +1568,8 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.noArt:SetText(L("Карта этой области недоступна."))
     atlas.objectiveLegend:SetText(L("Примерная область поиска"))
     atlas.cover.text:SetText(L("Карта загружается…"))
-    if not setMap(mapID, row) then return false end
+    if not setMap(resume and atlas.mapID or mapID, resume and atlas.selected or row, false, false, resume) then return false end
+    atlas.playerMap = playerMap
     atlas.opened = true
     atlas:Show()
     return true
