@@ -2754,6 +2754,9 @@ planning.atlasActions = {
     story = planning.questStory,
     rewards = function(row) return questRewardCaption(row, 13, true) end,
     navigate = startNavigation,
+    mark = function(map, x, y)
+        if C_Map.CanSetUserWaypointOnMap(map) then showPoint({map = map, x = x * 100, y = y * 100}) end
+    end,
     gameMap = planning.openGameMap,
 }
 

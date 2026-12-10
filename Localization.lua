@@ -1,6 +1,14 @@
 local _, addon = ...
 
 local translations = {
+    ["Ориентиры"] = {"Landmarks", "Orientierungspunkte"},
+    ["Ориентир"] = {"Landmark", "Orientierungspunkt"},
+    ["Полётка"] = {"Flight point", "Flugpunkt"},
+    ["Полётка не открыта"] = {"Flight point undiscovered", "Flugpunkt unentdeckt"},
+    ["Вход в подземелье"] = {"Dungeon entrance", "Instanzeingang"},
+    ["Переход"] = {"Travel connection", "Kartenverbindung"},
+    ["ЛКМ — открыть карту назначения"] = {"Left-click to open the destination map", "Linksklick öffnet die Zielkarte"},
+    ["ПКМ — поставить метку"] = {"Right-click to place a waypoint", "Rechtsklick setzt einen Wegpunkt"},
     ["Пузожор"] = {"Gorgegut", "Gorgegut"},
     ["Хамур"] = {"Hamur", "Hamur"},
     ["Шаг первый: камень"] = {"Step One: Rock", "Schritt eins: Stein"},

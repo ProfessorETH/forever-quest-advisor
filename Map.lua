@@ -393,6 +393,122 @@ local function layoutSearchAreas()
     end
 end
 
+local function landmarkVisible()
+    return atlas.layer and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideAtlasLandmarks)
+end
+
+local function createLandmarkPin()
+    local pin = CreateFrame("Button", nil, atlas.art)
+    pin:SetFrameLevel(atlas.art:GetFrameLevel() + 2)
+    pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    pin.icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.icon:SetAllPoints()
+    pin:SetScript("OnEnter", function(self)
+        local mark = self.mark
+        if not mark then return end
+        self:SetAlpha(1)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(mark.name)
+        GameTooltip:AddLine(L(mark.kind), 0.94, 0.76, 0.48)
+        if mark.undiscovered then GameTooltip:AddLine(L("Полётка не открыта"), 1, 0.74, 0.36) end
+        if mark.description and mark.description ~= "" then
+            GameTooltip:AddLine(mark.description, 0.89, 0.87, 0.81, true)
+        end
+        if mark.link then GameTooltip:AddLine(L("ЛКМ — открыть карту назначения"), 0.87, 0.76, 0.57) end
+        GameTooltip:AddLine(L("ПКМ — поставить метку"), 0.87, 0.76, 0.57)
+        GameTooltip:Show()
+    end)
+    pin:SetScript("OnLeave", function(self)
+        self:SetAlpha(self.mark and self.mark.undiscovered and 0.63 or 0.9)
+        GameTooltip_Hide()
+    end)
+    pin:SetScript("OnClick", function(self, mouse)
+        local mark = self.mark
+        if not mark then return end
+        if mouse == "LeftButton" and mark.link then
+            GameTooltip_Hide()
+            setMap(mark.link)
+        elseif mouse == "RightButton" and not InCombatLockdown() and atlas.actions.mark then
+            atlas.actions.mark(atlas.mapID, mark.x, mark.y)
+        end
+    end)
+    return pin
+end
+
+local function refreshLandmarks()
+    if not landmarkVisible() or (InCombatLockdown() and atlas.landmarkMap ~= atlas.mapID) then
+        for _, pin in ipairs(atlas.landmarks) do pin:Hide() end
+        return
+    end
+    if InCombatLockdown() then return end
+    atlas.landmarkMap = atlas.mapID
+    local map, count, seen = atlas.mapID, 0, {}
+    local function add(info, kind, fallbackAtlas, name, link, undiscovered)
+        if not info then return end
+        local x, y = coordinates(known(info.position))
+        if type(x) ~= "number" or type(y) ~= "number" or x < 0 or y < 0 or x > 1 or y > 1 then return end
+        local title = known(info.name) or name or L(kind)
+        local key = ("%s:%d:%d"):format(title, math.floor(x * 1000), math.floor(y * 1000))
+        if seen[key] then return end
+        seen[key] = true
+        count = count + 1
+        local pin = atlas.landmarks[count] or createLandmarkPin()
+        atlas.landmarks[count] = pin
+        pin.mark = {x = x, y = y, name = title, kind = kind, link = link, undiscovered = undiscovered,
+            description = known(info.description)}
+        local glyph = known(info.atlasName) or fallbackAtlas
+        if not (glyph and useAtlas(pin.icon, glyph)) and not (fallbackAtlas and useAtlas(pin.icon, fallbackAtlas)) then
+            local index = known(info.textureIndex)
+            if index and POIButtonUtil and POIButtonUtil.GetPOITextureCoords then
+                pin.icon:SetTexture("Interface\\Minimap\\POIIcons")
+                pin.icon:SetTexCoord(POIButtonUtil.GetPOITextureCoords(index))
+            else
+                pin.icon:SetTexture(assets .. "AtlasQuestBadge.tga")
+                pin.icon:SetTexCoord(0, 1, 0, 1)
+            end
+        end
+        local size = kind == "Полётка" and 24 or 21
+        pin:SetSize(size, size)
+        pin:SetAlpha(undiscovered and 0.63 or 0.9)
+        pin:Show()
+        place(pin, x, y)
+    end
+    if C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap then
+        local faction = UnitFactionGroup("player")
+        local factions = Enum and Enum.FlightPathFaction
+        for _, node in ipairs(C_TaxiMap.GetTaxiNodesForMap(map) or {}) do
+            local side = known(node.faction)
+            if not factions or not side or (side ~= factions.Horde and side ~= factions.Alliance)
+                or (side == factions.Horde and faction == "Horde")
+                or (side == factions.Alliance and faction == "Alliance") then
+                add(node, "Полётка", "FlightMaster", nil, nil, known(node.isUndiscovered))
+            end
+        end
+    end
+    if C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap then
+        for _, entrance in ipairs(C_EncounterJournal.GetDungeonEntrancesForMap(map) or {}) do
+            local name = EJ_GetInstanceInfo and EJ_GetInstanceInfo(entrance.journalInstanceID)
+            add(entrance, "Вход в подземелье", "Dungeon", known(name))
+        end
+    end
+    if C_Map.GetMapLinksForMap then
+        for _, link in ipairs(C_Map.GetMapLinksForMap(map) or {}) do
+            local destination = known(link.linkedUiMapID)
+            local info = destination and C_Map.GetMapInfo(destination)
+            add(link, "Переход", "poi-door-arrow-up", info and info.name, destination)
+        end
+    end
+    if C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIForMap and C_AreaPoiInfo.GetAreaPOIInfo then
+        for _, id in ipairs(C_AreaPoiInfo.GetAreaPOIForMap(map) or {}) do
+            add(C_AreaPoiInfo.GetAreaPOIInfo(map, id), "Ориентир")
+        end
+    end
+    for i = count + 1, #atlas.landmarks do
+        atlas.landmarks[i].mark = nil
+        atlas.landmarks[i]:Hide()
+    end
+end
+
 local function drawGeometry()
     if not atlas.layer then return end
     local canvasWidth, canvasHeight = atlas.canvas:GetWidth(), atlas.canvas:GetHeight()
@@ -421,6 +537,9 @@ local function drawGeometry()
     end
     for _, pin in ipairs(atlas.pins) do
         if pin.row then place(pin, pin.row.spot.x / 100, pin.row.spot.y / 100) end
+    end
+    for _, pin in ipairs(atlas.landmarks) do
+        if pin:IsShown() and pin.mark then place(pin, pin.mark.x, pin.mark.y) end
     end
     layoutSearchAreas()
     if atlas.player.x then place(atlas.player, atlas.player.x, atlas.player.y) end
@@ -753,6 +872,7 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
     end
     drawPins()
     drawList()
+    refreshLandmarks()
     sizeAtlas()
     drawGeometry()
     updatePlayer()
@@ -868,12 +988,19 @@ local function createAtlas()
         drawGeometry()
     end)
     window.hd:SetPoint("RIGHT", window.here, "LEFT", -7, 0)
+    window.landmarkToggle = button(header, 113, function(self)
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.hideAtlasLandmarks = not ForeverQuestAdvisorDB.hideAtlasLandmarks
+        self.text:SetAlpha(ForeverQuestAdvisorDB.hideAtlasLandmarks and 0.58 or 1)
+        refreshLandmarks()
+    end)
+    window.landmarkToggle:SetPoint("RIGHT", window.hd, "LEFT", -7, 0)
     window.up = button(header, 28, function()
         setMap(window.parent, nil, true)
     end)
     window.up.text:SetText("‹")
     window.up:SetPoint("LEFT")
-    window.zone = caption(header, "GameFontNormalLarge", 540)
+    window.zone = caption(header, "GameFontNormalLarge", 392)
     window.zone:SetPoint("LEFT", window.up, "RIGHT", 10, 0)
     window.zone:SetWordWrap(false)
 
@@ -892,6 +1019,7 @@ local function createAtlas()
     window.art:SetFrameLevel(window.warmer:GetFrameLevel() + 1)
     window.art:SetPoint("CENTER")
     window.tiles, window.originalTiles, window.pins, window.explored, window.searchAreas = {}, {}, {}, {}, {}
+    window.landmarks = {}
     window.searchLayer = CreateFrame("Frame", nil, window.art)
     window.searchLayer:SetAllPoints()
     window.searchLayer:SetFrameLevel(window.art:GetFrameLevel() + 1)
@@ -1159,6 +1287,8 @@ local function createAtlas()
     window:RegisterEvent("PLAYER_REGEN_DISABLED")
     window:RegisterEvent("PLAYER_REGEN_ENABLED")
     window:RegisterEvent("QUEST_POI_UPDATE")
+    if C_TaxiMap then window:RegisterEvent("TAXI_NODE_STATUS_CHANGED") end
+    if C_AreaPoiInfo then window:RegisterEvent("AREA_POIS_UPDATED") end
     if window.fog then window:RegisterEvent("FOG_OF_WAR_UPDATED") end
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
         window:RegisterEvent("MAP_EXPLORATION_UPDATED")
@@ -1170,7 +1300,10 @@ local function createAtlas()
             drawGeometry()
         elseif event == "FOG_OF_WAR_UPDATED" then
             updateFog()
+        elseif event == "TAXI_NODE_STATUS_CHANGED" or event == "AREA_POIS_UPDATED" then
+            refreshLandmarks()
         elseif event == "PLAYER_REGEN_ENABLED" or event == "QUEST_POI_UPDATE" then
+            if event == "PLAYER_REGEN_ENABLED" then refreshLandmarks() end
             addon.RefreshAtlasQuests()
         else
             self.route:Disable()
@@ -1208,6 +1341,8 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.here.text:SetText(L("Моя зона"))
     atlas.hd:SetShown(ForeverQuestAdvisorHD ~= nil)
     atlas.hd.text:SetText(hdEnabled() and "HD +" or "HD")
+    atlas.landmarkToggle.text:SetText(L("Ориентиры"))
+    atlas.landmarkToggle.text:SetAlpha(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideAtlasLandmarks and 0.58 or 1)
     atlas.gameMap.text:SetText(L("Игровая карта"))
     atlas.questTab.text:SetText(L("Задания"))
     atlas.journalTab.text:SetText(L("Журнал"))
