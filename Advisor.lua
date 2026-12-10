@@ -78,6 +78,17 @@ local planning = {
 }
 local questRewards = addon.questRewards
 planning.questDB = addon.questDB
+planning.questGuides = {
+    [94556] = {
+        start = "Джом-Джом внутри пещеры на 73.4, 24.8. Сопроводи его к Клагфисту.",
+        active = "Сопроводи Джом-Джома из пещеры к Клагфисту в Болдер’оке.",
+    },
+    [95992] = {
+        active = "Призрачная Пасть патрулирует реку. Проверь отмеченные участки вдоль воды. Элитная цель.",
+        patrol = {{43.2, 63.9}, {47.4, 56.6}, {51.0, 52.7}, {55.9, 46.5}, {59.5, 42.7}, {64.1, 35.8}},
+        npc = 263380,
+    },
+}
 planning.previous = {}
 for id, record in pairs(questRewards) do
     local nextID = record[4]
@@ -595,6 +606,18 @@ local function makeQuest(id, info, context, allowNoSpot)
         end
     end
     if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
+    local guide = planning.questGuides[id]
+    if active and not ready and guide and guide.patrol then
+        objectiveSpots = {}
+        for _, coordinates in ipairs(guide.patrol) do
+            local point = mapPoint(RIVERGLADES, coordinates[1], coordinates[2], context)
+            point.approximate, point.npcID = true, guide.npc
+            point.objective = L("Участок патруля")
+            objectiveSpots[#objectiveSpots + 1] = point
+        end
+        table.sort(objectiveSpots, function(a, b) return a.yards < b.yards end)
+        spot = objectiveSpots[1]
+    end
     local cellarGuide = (active or id ~= 94727) and cellarInstructions[id]
     if cellarGuide and active and not ready then
         spot = mapPoint(RIVERGLADES, cellar[1], cellar[2], context)
@@ -625,6 +648,7 @@ local function makeQuest(id, info, context, allowNoSpot)
         lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots,
         xp = xp, gold = gold, group = group, minutes = minutes,
         cellarGuide = cellarGuide and not ready and L(cellarGuide), cellarRoute = cellarGuide and not ready and cellar or nil,
+        fieldGuide = guide and not ready and (active and L(guide.active) or (guide.start and L(guide.start))),
         observedStart = not active and observed and #observed[6] > 0,
         handIn = handIn, upgrade = active and context.includeGear and (questItemReward(id, context.level)
             or planning.rewardUpgrade(id, context.level)) or nil,
@@ -2514,18 +2538,34 @@ function planning.atlasQuests(mapID, requested)
     if not combat then loadProviders(); context = questContext(false) end
     local active = combat and (planning.atlasActiveSnapshot or {}) or activeRows(context)
     if not combat then planning.atlasActiveSnapshot = active end
-    local rows, seen, pins = {}, {}, {}
+    local rows, seen, pins, offers = {}, {}, {}, {}
+    local function readPin(id, x, y, isOffer)
+        if type(id) ~= "number" or id <= 0 or type(x) ~= "number" or type(y) ~= "number"
+            or x <= 0 or x > 1 or y <= 0 or y > 1 then return end
+        local point = mapPoint(mapID, x * 100, y * 100, context)
+        point.approximate = not isOffer
+        if isOffer then offers[id] = point else pins[id] = point end
+    end
     if not combat and C_QuestLog.GetQuestsOnMap then
         for _, pin in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or {}) do
-            local id, x, y = noSecret(pin.questID), noSecret(pin.x), noSecret(pin.y)
-            if id and x and y and x > 0 and x <= 1 and y > 0 and y <= 1 and not noSecret(pin.isQuestStart) then
-                pins[id] = mapPoint(mapID, x * 100, y * 100, context)
-                pins[id].approximate = true
+            readPin(noSecret(pin.questID), noSecret(pin.x), noSecret(pin.y), noSecret(pin.isQuestStart) == true)
+        end
+    end
+    if not combat and C_QuestLine and C_QuestLine.GetAvailableQuestLines then
+        for _, offer in ipairs(C_QuestLine.GetAvailableQuestLines(mapID) or {}) do
+            if not noSecret(offer.isHidden) then
+                readPin(noSecret(offer.questID), noSecret(offer.x), noSecret(offer.y), true)
             end
         end
     end
     local function add(row)
         if not row or seen[row.id] then return end
+        if not row.active and offers[row.id] then
+            local copy = {}
+            for key, value in pairs(row) do copy[key] = value end
+            copy.spot, copy.liveOffer = offers[row.id], true
+            row = copy
+        end
         local spot = row.spot
         if not spot or spot.map ~= mapID then
             spot = nil
@@ -2551,6 +2591,16 @@ function planning.atlasQuests(mapID, requested)
     end
     if not (requested and requested.active) or combat then add(requested) end
     for _, row in ipairs(active) do add(row) end
+    if not combat then
+        local done = completeSet()
+        for id, spot in pairs(offers) do
+            if not seen[id] and not done[id] then
+                local row = makeQuest(id, nil, context, true)
+                row.spot = spot
+                add(row)
+            end
+        end
+    end
     for _, row in ipairs(visibleRows) do if not row.active then add(row) end end
     return rows
 end
@@ -2654,6 +2704,10 @@ local ARRIVAL_HEIGHT = 91
 local function questInstructions(row)
     if row.category == "farm" then return row.lines end
     if row.ready then return {L("Сдай задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
+    if row.fieldGuide then return {row.fieldGuide} end
+    if not row.active and row.observedStart and not row.liveOffer then
+        return {L("Здесь видели выдачу. Доступность для тебя не подтверждена.")}
+    end
     if not row.active then return {L("Возьми задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
     if row.pending and #row.pending > 0 then return row.pending end
     return {L("Открой описание задания на карте.")}
@@ -2677,6 +2731,11 @@ planning.atlasActions = {
     quests = planning.atlasQuests,
     journal = planning.atlasJournal,
     locate = planning.atlasLocate,
+    focus = function(row)
+        if row.active and not InCombatLockdown() and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
+            C_SuperTrack.SetSuperTrackedQuestID(row.id)
+        end
+    end,
     describe = function(row) return row.cellarGuide or table.concat(questInstructions(row), "\n") end,
     story = planning.questStory,
     rewards = function(row) return questRewardCaption(row, 13, true) end,
@@ -2831,7 +2890,7 @@ drawCompact = function(rows, emptyMessage)
             local priority = priorities[row.priority or 2]
             local r, g, b = unpack(priority.color)
             button.rail:SetColorTexture(r, g, b, 0.95)
-            button.symbol:SetText(row.ready and "?" or (row.active and "-" or "!"))
+            button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
             button.title:SetText(("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(r, g, b)

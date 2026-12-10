@@ -150,8 +150,15 @@ end
 
 local function questGlyph(row)
     if row.ready then return assets .. "AtlasQuestTurnIn.tga" end
-    if not row.active then return assets .. "AtlasQuestAvailable.tga" end
+    if not row.active and row.liveOffer then return assets .. "AtlasQuestAvailable.tga" end
     return assets .. "AtlasQuestActive.tga"
+end
+
+local function useAtlas(texture, name)
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) then
+        texture:SetAtlas(name)
+        return true
+    end
 end
 
 local function playMapSound(open)
@@ -166,8 +173,13 @@ local function place(marker, x, y)
     marker:SetPoint("CENTER", atlas.art, "TOPLEFT", atlas.art:GetWidth() * x, -atlas.art:GetHeight() * y)
 end
 
-local function setMapTile(texture, file)
-    if ForeverQuestAdvisorHD and ForeverQuestAdvisorHD[file] then
+local function hdEnabled()
+    return ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasHD and ForeverQuestAdvisorHD
+end
+
+local function setMapTile(texture, file, native)
+    local hd = not native and hdEnabled()
+    if hd and hd[file] then
         texture:SetTexture(localMapTextures .. file .. ".png", nil, nil, "LINEAR")
     else
         texture:SetTexture(file, nil, nil, "TRILINEAR")
@@ -282,7 +294,8 @@ local function loadExploration()
                     local height = math.min(layer.tileHeight, area.textureHeight - y)
                     if width > 0 and height > 0 then
                         local texture = tileTexture(atlas.explored, #pieces + 1, "ARTWORK", area.isDrawOnTopLayer and 1 or 0)
-                        setMapTile(texture, file)
+                        -- Exploration masks depend on the exact native alpha at their edges.
+                        setMapTile(texture, file, true)
                         texture:Show()
                         pieces[#pieces + 1] = {
                             x = area.offsetX + x, y = area.offsetY + y, width = width, height = height,
@@ -297,6 +310,19 @@ local function loadExploration()
     atlas.exploredPieces = pieces
 end
 
+local function updateFog()
+    if not atlas.fog then return end
+    local id = atlas.layer and C_FogOfWar.GetFogOfWarForMap(atlas.mapID)
+    local info = id and C_FogOfWar.GetFogOfWarInfo(id)
+    if info then
+        atlas.fog:SetUiMapID(atlas.mapID)
+        atlas.fog:SetFogOfWarBackgroundAtlas(info.backgroundAtlas)
+        atlas.fog:SetFogOfWarMaskAtlas(info.maskAtlas)
+        atlas.fog:SetMaskScalar(info.maskScalar)
+    end
+    atlas.fog:SetShown(info ~= nil)
+end
+
 local function updateMapArt()
     local selected = atlas.layers[1]
     local nativeWidth = MAP_WIDTH * atlas.canvas:GetEffectiveScale() * atlas.zoom
@@ -307,8 +333,9 @@ local function updateMapArt()
         if atlas.zoom >= (candidate.layer.minScale or math.huge) or higherDetail then selected = candidate end
     end
     local layer = selected and selected.layer
-    if layer == atlas.layer and atlas.hdTiles == ForeverQuestAdvisorHD then return false end
-    atlas.hdTiles = ForeverQuestAdvisorHD
+    local hd = hdEnabled()
+    if layer == atlas.layer and atlas.hdTiles == hd then return false end
+    atlas.hdTiles = hd
     atlas.layer, atlas.tileCount = layer, 0
     if layer then
         local total = math.ceil(layer.layerWidth / layer.tileWidth) * math.ceil(layer.layerHeight / layer.tileHeight)
@@ -317,7 +344,7 @@ local function updateMapArt()
             local file = selected.tiles[i]
             local tile = tileTexture(atlas.tiles, i, "BACKGROUND", 1)
             local original = atlas.originalTiles[i]
-            if ForeverQuestAdvisorHD and ForeverQuestAdvisorHD[file] then
+            if hd and hd[file] then
                 original = tileTexture(atlas.originalTiles, i, "BACKGROUND", 0)
                 original:SetTexture(file, nil, nil, "TRILINEAR")
                 original:Show()
@@ -527,6 +554,10 @@ local function updatePinFocus()
         if selected and pin:IsShown() then marker = pin end
         if pin.row then
             pin:SetAlpha(pinAlpha(pin))
+            if pin.glyph then
+                pin:SetFrameLevel(atlas.art:GetFrameLevel() + (selected and 5 or 2))
+                pin.glow:SetShown(not not selected)
+            end
         end
     end
     atlas.selectedMarker = marker
@@ -567,7 +598,17 @@ local function createObjectivePin()
     return pin
 end
 
+local function drawQuestArea(row)
+    if not atlas.questArea then return end
+    atlas.questArea:DrawNone()
+    if row and row.active and not row.ready and atlas.layer and not InCombatLockdown() then
+        atlas.questArea:SetMapID(atlas.mapID)
+        atlas.questArea:DrawBlob(row.id, true)
+    end
+end
+
 local function drawObjectives(row)
+    drawQuestArea(row)
     local count = 0
     local primary = row and row.spot
     for _, spot in ipairs(row and not row.ready and atlas.layer and row.objectiveSpots or {}) do
@@ -655,8 +696,16 @@ local function selectQuest(row, navigate, fromList)
     if fromList and atlas.showJournal then
         local located = atlas.actions.locate and atlas.actions.locate(row) or row
         local map = located.mapID or (located.spot and located.spot.map)
+        if atlas.actions.focus then atlas.actions.focus(located) end
         if map and setMap(map, located, false, true) then return end
         atlas.selected = located
+    elseif atlas.actions.focus then
+        atlas.actions.focus(row)
+    end
+    if not atlas.showJournal then
+        for i, candidate in ipairs(atlas.quests) do
+            if candidate.id == row.id then atlas.page = math.ceil(i / PAGE_SIZE); break end
+        end
     end
     drawList()
 end
@@ -668,11 +717,25 @@ local function createQuestPin()
     pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     pin.icon = pin:CreateTexture(nil, "ARTWORK")
     pin.icon:SetPoint("CENTER")
+    pin.bubble = useAtlas(pin.icon, "UI-QuestPoi-QuestNumber")
+    pin.glyph = pin:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    pin.glyph:SetPoint("CENTER", 0, 0)
+    pin.status = pin:CreateTexture(nil, "OVERLAY")
+    pin.status:SetPoint("CENTER")
+    pin.status:SetSize(16, 16)
+    pin.glow = pin:CreateTexture(nil, "BACKGROUND")
+    pin.glow:SetSize(37, 37)
+    pin.glow:SetPoint("CENTER")
+    pin.glow:SetTexture(assets .. "AtlasRouteRing.tga")
+    pin.glow:Hide()
     pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
     pin:SetScript("OnEnter", function(self)
         self:SetAlpha(1)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(self.row.title)
+        if self.row.spot.approximate or (not self.row.active and not self.row.liveOffer) then
+            GameTooltip:AddLine(L("Координаты по наблюдениям"), 0.94, 0.77, 0.5)
+        end
         GameTooltip:AddLine(L("ПКМ — маршрут"), 0.87, 0.76, 0.57)
         GameTooltip:Show()
     end)
@@ -690,9 +753,17 @@ local function drawPins()
             count = count + 1
             local pin = atlas.pins[count] or createQuestPin()
             atlas.pins[count], pin.row = pin, row
-            local size = row.active and not row.ready and 21 or 27
+            local actionable = row.ready or row.liveOffer
+            local size = pin.bubble and 28 or (actionable and 25 or 21)
             pin.icon:SetSize(size, size)
-            pin.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR")
+            if pin.bubble then
+                pin.glyph:SetText(actionable and "" or (row.active and "..." or "."))
+                pin.glyph:SetTextColor(1, 0.82, 0.45)
+                pin.status:SetShown(not not actionable)
+                if actionable then pin.status:SetTexture(questGlyph(row), nil, nil, "LINEAR") end
+            else
+                pin.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR")
+            end
             pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
         end
     end
@@ -722,13 +793,17 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
     atlas.zoneByID = {}
     for _, zone in ipairs(atlas.zones) do atlas.zoneByID[zone.mapID] = zone end
     if changed then
+        if not InCombatLockdown() and C_QuestLine and C_QuestLine.RequestQuestLinesForMap then
+            C_QuestLine.RequestQuestLinesForMap(mapID)
+        end
         local primed = prime and prime.mapID == mapID and prime.layers
         atlas.layers = atlas.warmMapID == mapID and atlas.warmLayers or primed or mapLayers(mapID)
         atlas.highlight:Hide()
         atlas.hoverLabel:Hide()
         atlas.hoverX, atlas.hoverY, atlas.hoverRegion, atlas.hoverWidth, atlas.hoverHeight = nil, nil, nil, nil, nil
     end
-    updateMapArt()
+    if not updateMapArt() then loadExploration() end
+    updateFog()
     if not atlas.layer then
         for _, tile in ipairs(atlas.tiles) do tile:Hide() end
         loadExploration()
@@ -858,6 +933,14 @@ local function createAtlas()
         if current and setMap(current) then window.pulseElapsed = 0 end
     end)
     window.here:SetPoint("RIGHT", window.gameMap, "LEFT", -7, 0)
+    window.hd = button(header, 64, function(self)
+        ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.atlasHD = not ForeverQuestAdvisorDB.atlasHD
+        self.text:SetText(hdEnabled() and "HD +" or "HD")
+        updateMapArt()
+        drawGeometry()
+    end)
+    window.hd:SetPoint("RIGHT", window.here, "LEFT", -7, 0)
     window.up = button(header, 28, function()
         setMap(window.parent, nil, true)
     end)
@@ -882,6 +965,31 @@ local function createAtlas()
     window.art:SetFrameLevel(window.warmer:GetFrameLevel() + 1)
     window.art:SetPoint("CENTER")
     window.tiles, window.originalTiles, window.pins, window.explored, window.objectivePins = {}, {}, {}, {}, {}
+    local ok, area = pcall(CreateFrame, "QuestPOIFrame", nil, window.art)
+    if ok and area.DrawBlob and area.SetMapID then
+        area:SetAllPoints()
+        area:SetFrameLevel(window.art:GetFrameLevel() + 1)
+        area:EnableMouse(false)
+        area:SetFillTexture("Interface\\WorldMap\\UI-QuestBlob-Inside")
+        area:SetBorderTexture("Interface\\WorldMap\\UI-QuestBlob-Outside")
+        area:SetFillAlpha(100)
+        area:SetBorderAlpha(185)
+        area:SetBorderScalar(1)
+        window.questArea = area
+        area:SetScript("OnSizeChanged", function()
+            drawQuestArea(not atlas.showZones and atlas.selected)
+        end)
+    end
+    if C_FogOfWar and C_FogOfWar.GetFogOfWarForMap and C_FogOfWar.GetFogOfWarInfo then
+        local ok, fog = pcall(CreateFrame, "FogOfWarFrame", nil, window.art)
+        if ok then
+            fog:SetAllPoints()
+            fog:SetFrameLevel(window.art:GetFrameLevel() + 1)
+            fog:EnableMouse(false)
+            fog:Hide()
+            window.fog = fog
+        end
+    end
     window.highlight = window.art:CreateTexture(nil, "OVERLAY")
     window.highlight:SetBlendMode("ADD")
     window.highlight:SetAlpha(0.8)
@@ -921,6 +1029,10 @@ local function createAtlas()
     window.player.arrow:SetSize(43, 43)
     window.player.arrow:SetPoint("CENTER")
     window.player.arrow:SetTexture(assets .. "AtlasPlayer.tga")
+    if useAtlas(window.player.arrow, "UI-WorldMapArrow") then
+        window.player.arrow:SetSize(30, 30)
+        window.player.outline:Hide()
+    end
     window.waypoint = CreateFrame("Frame", nil, window.art)
     window.waypoint:SetFrameLevel(window.art:GetFrameLevel() + 1)
     local routeRing = window.waypoint:CreateTexture(nil, "ARTWORK")
@@ -1126,6 +1238,8 @@ local function createAtlas()
     end)
     window:RegisterEvent("PLAYER_REGEN_DISABLED")
     window:RegisterEvent("PLAYER_REGEN_ENABLED")
+    window:RegisterEvent("QUEST_POI_UPDATE")
+    if window.fog then window:RegisterEvent("FOG_OF_WAR_UPDATED") end
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
         window:RegisterEvent("MAP_EXPLORATION_UPDATED")
     end
@@ -1134,7 +1248,9 @@ local function createAtlas()
         if event == "MAP_EXPLORATION_UPDATED" then
             loadExploration()
             drawGeometry()
-        elseif event == "PLAYER_REGEN_ENABLED" then
+        elseif event == "FOG_OF_WAR_UPDATED" then
+            updateFog()
+        elseif event == "PLAYER_REGEN_ENABLED" or event == "QUEST_POI_UPDATE" then
             addon.RefreshAtlasQuests()
         else
             self.route:Disable()
@@ -1170,6 +1286,8 @@ function addon.OpenAtlas(mapID, row, actions)
     if not atlas then createAtlas() end
     atlas.actions, atlas.showZones, atlas.page = actions, false, 1
     atlas.here.text:SetText(L("Моя зона"))
+    atlas.hd:SetShown(ForeverQuestAdvisorHD ~= nil)
+    atlas.hd.text:SetText(hdEnabled() and "HD +" or "HD")
     atlas.gameMap.text:SetText(L("Игровая карта"))
     atlas.questTab.text:SetText(L("Задания"))
     atlas.journalTab.text:SetText(L("Журнал"))

@@ -8,6 +8,8 @@
 
 `node release/Import-QuestDB.mjs --coverage` обновляет файл базы и печатает разбивку по картам и типам целей без координат. Точки цепочки в Танарисе сверены по [ForeverDB](https://www.foreverdb.app/en/forever/quests/1690/wastewander-justice) и [Icy Veins](https://db.icy-veins.com/wow-forever/quests/1690). Для ручной подборки фарма используются [The Forever Guides](https://theforeverguides.com/leveling/best-grinding-spots-30-60/), [The Salty Bobber](https://thesaltybobber.com/forever/hunter-pets/charge/), [ForeverGold](https://forevergold.dad/farm/level-40), [Umbral Market](https://umbralmarket.com/forever/gold/farming-spots) и [ForeverStacks](https://foreverstacks.com/farm/).
 
+Для Лесоречья в карточке Призрачной Пасти отмечены участки вдоль реки, на которых наблюдали моба. Карточка побега Джом-Джома уточняет, что выдача внутри пещеры, и куда вести Джом-Джома. [Наблюдения по Призрачной Пасти](https://kovarel.com/wow-forever/npcs/263380-ghostmaw) · [Побег Джом-Джома](https://www.foreverdb.app/en/forever/quests/94556/jom-jom-s-escape)
+
 HD-установщик читает локальное хранилище клиента с помощью [OpenMap](https://github.com/openmap-world/openmap/blob/main/tools/casc/casc.py) по лицензии MIT. Исходная география и рисунки карты принадлежат Blizzard.
 
 ## Лицензия

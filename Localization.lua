@@ -1,6 +1,12 @@
 local _, addon = ...
 
 local translations = {
+    ["Координаты по наблюдениям"] = {"Observed coordinates", "Beobachtete Koordinaten"},
+    ["Здесь видели выдачу. Доступность для тебя не подтверждена."] = {"Quest pickup observed here. Availability for your character is unconfirmed.", "Die Quest wurde hier angenommen. Für deinen Charakter ist sie noch nicht bestätigt."},
+    ["Джом-Джом внутри пещеры на 73.4, 24.8. Сопроводи его к Клагфисту."] = {"Jom-jom is inside the cave at 73.4, 24.8. Escort him to Clugfist.", "Jom-Jom ist in der Höhle bei 73.4, 24.8. Begleite ihn zu Klugfaust."},
+    ["Сопроводи Джом-Джома из пещеры к Клагфисту в Болдер’оке."] = {"Escort Jom-jom from the cave to Clugfist in Bolder'ok.", "Begleite Jom-Jom aus der Höhle zu Klugfaust in Bolder’ok."},
+    ["Призрачная Пасть патрулирует реку. Проверь отмеченные участки вдоль воды. Элитная цель."] = {"Ghostmaw patrols the river. Check the marked stretches along the water. Elite target.", "Geistermaul patrouilliert am Fluss. Suche die markierten Abschnitte am Wasser ab. Elitegegner."},
+    ["Участок патруля"] = {"Patrol area", "Patrouillengebiet"},
     ["Итого к огню %s"] = {"Net fire power %s", "Feuerzaubermacht gesamt %s"},
     ["Раскладка «%s», %d очк."] = {"Loadout %s, %d pts", "Vorlage „%s“, %d Pkt."},
     ["Задания рядом"] = {"Nearby quests", "Aufgaben in der Nähe"},
