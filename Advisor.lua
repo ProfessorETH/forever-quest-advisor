@@ -154,7 +154,7 @@ local function xpCaption(row, size, onPaper)
     if row.xp <= 0 then return "" end
     local badge = ("|TInterface\\AddOns\\%s\\XPBadge.tga:%d:%d:0:0|t")
         :format(ADDON, size, size * 2)
-    local fraction = row.xp / math.max(UnitXPMax("player") or 0, 1)
+    local fraction = row.xp / math.max(noSecret(UnitXPMax("player")) or 1, 1)
     local color
     if onPaper then
         color = fraction >= 0.04 and "225634" or (fraction >= 0.02 and "684208" or "344869")
@@ -1620,7 +1620,7 @@ function planning.createSettings(header, anchor)
             planning.setTrackerMode(option[1])
             settings.refresh()
         end)
-        button:SetPoint("TOPLEFT", 10 + (i - 1) * 97, -27)
+        button:SetPoint("TOPLEFT", 10 + (i - 1) * 96, -27)
         button.edge = buttonEdge(button, 0.86, 0.68, 0.39)
         choices[i] = button
     end
@@ -1655,32 +1655,32 @@ function planning.createSettings(header, anchor)
         addon.UpdateMinimap()
         settings.refresh()
     end)
-    local hdButton = control(settings, "", 108, planning.showHDInstaller)
+    local hdButton = control(settings, "", 92, planning.showHDInstaller)
     hdButton:SetPoint("TOPLEFT", 10, -148)
-    local hdStatus = label(settings, "GameFontHighlightSmall", 169)
-    hdStatus:SetPoint("LEFT", hdButton, "RIGHT", 8, 0)
+    local hdStatus = label(settings, "GameFontHighlightSmall", 184)
+    hdStatus:SetPoint("LEFT", hdButton, "RIGHT", 4, 0)
     hdStatus:SetMaxLines(2)
-    local mapButton = control(settings, "", 110, function()
+    local mapButton = control(settings, "", 92, function()
         settings:Hide()
         local current = panel.selected
         if not current or mode == CHARACTER or mode == 4 then current = {} end
         planning.openQuestMap(current.routeQuest or current)
     end)
-    mapButton:SetPoint("BOTTOMLEFT", 10, 39)
-    local align = control(settings, "", 212, function() planning.alignTracker() end)
-    align:SetPoint("BOTTOMLEFT", 10, 7)
-    local smaller = control(settings, "−", 25, function()
+    mapButton:SetPoint("TOPLEFT", 10, -178)
+    local align = control(settings, "", 284, function() planning.alignTracker() end)
+    align:SetPoint("TOPLEFT", 10, -208)
+    local smaller = control(settings, "-", 28, function()
         addon.ResizeMinimap(-10)
         settings.refresh()
     end)
-    smaller:SetPoint("BOTTOMLEFT", 159, 39)
-    local larger = control(settings, "+", 25, function()
+    smaller:SetPoint("TOPLEFT", 106, -178)
+    local larger = control(settings, "+", 28, function()
         addon.ResizeMinimap(10)
         settings.refresh()
     end)
-    larger:SetPoint("BOTTOMRIGHT", -10, 39)
-    local size = label(settings, "GameFontHighlightSmall", 72)
-    size:SetPoint("LEFT", smaller, "RIGHT", 6, 0)
+    larger:SetPoint("TOPRIGHT", -10, -178)
+    local size = label(settings, "GameFontHighlightSmall", 132)
+    size:SetPoint("LEFT", smaller, "RIGHT", 0, 0)
     size:SetJustifyH("CENTER")
     settings.refresh = function()
         heading:SetText(L("Трекер заданий"))
@@ -1708,7 +1708,14 @@ function planning.createSettings(header, anchor)
             choices[i].edge:SetShown(tracker == option[1])
         end
     end
-    settings:SetScript("OnShow", settings.refresh)
+    settings:SetScript("OnShow", function(self)
+        self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        self.refresh()
+    end)
+    settings:SetScript("OnHide", function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
+    settings:SetScript("OnEvent", function(self)
+        if not self:IsMouseOver() and not anchor:IsMouseOver() then self:Hide() end
+    end)
     settings:Hide()
     return settings
 end
@@ -2425,14 +2432,6 @@ startNavigation = function(row)
     updateCoordinates()
 end
 
-local function experienceReward(row, maximum)
-    if row.xp <= 0 then return "" end
-    local fraction = row.xp / maximum
-    local color = fraction >= 0.04 and "85f3a5" or (fraction >= 0.02 and "f2d579" or "a8b2bc")
-    return ("|TInterface\\AddOns\\%s\\Experience.tga:13:13:0:0|t |cff%s%s%d|r")
-        :format(ADDON, color, row.active and "" or "~", row.xp)
-end
-
 local ARRIVAL_HEIGHT = 91
 
 local function questInstructions(row)
@@ -2595,7 +2594,6 @@ drawCompact = function(rows, emptyMessage)
         button.fill:SetColorTexture(selected and 0.33 or 0.15, selected and 0.22 or 0.108,
             selected and 0.11 or 0.077, 1)
     end
-    local maximum = math.max(1, noSecret(UnitXPMax("player")) or 1)
     for i, button in ipairs(compact.rows) do
         button:SetPoint("TOPLEFT", 9, -43 - (i - 1) * 36 - (arrival and i > arrivalIndex and ARRIVAL_HEIGHT or 0))
         local row = i <= limit and rows[offset + i] or nil
@@ -2612,10 +2610,7 @@ drawCompact = function(rows, emptyMessage)
             button.detail:SetTextColor(r, g, b)
             local giver = not row.active and row.spot and row.spot.npc
             button.detail:SetText(giver and not row.chainReward and L("Взять у %s"):format(giver) or row.priorityShort)
-            local reward = experienceReward(row, maximum)
-            if row.gold and row.gold > 0 then
-                reward = reward .. (reward ~= "" and "   " or "") .. rewardCoins(row.gold)
-            end
+            local reward = questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
             button.rewards:SetPoint("TOPRIGHT", tile.reward and -37 or -8, -18)
@@ -3216,6 +3211,9 @@ events:SetScript("OnEvent", function(_, event, item)
     if event == "PLAYER_LOGIN" or event == "UPDATE_BINDINGS" or event == "PLAYER_REGEN_ENABLED" then
         applyJournalBinding()
         planning.applyMapBinding()
+    end
+    if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        C_Timer.After(0, function() addon.PrimeAtlas(noSecret(C_Map.GetBestMapForUnit("player"))) end)
     end
     if event == "PLAYER_ENTERING_WORLD" then
         C_Timer.After(0, planning.applyMapBinding)

@@ -1,6 +1,7 @@
 local addonName, addon = ...
 local L = addon.L
 local atlas
+local prime
 local setMap
 local assets = "Interface\\AddOns\\" .. addonName .. "\\"
 local localMapTextures = "Interface\\AddOns\\ForeverQuestAdvisorHD\\Textures\\"
@@ -184,25 +185,61 @@ local function mapLayers(mapID)
     return layers
 end
 
+local function prefetch(frame, files)
+    for i, file in ipairs(files) do
+        local tile = frame.tiles[i]
+        if not tile then
+            tile = frame:CreateTexture(nil, "BACKGROUND")
+            tile:SetSize(4, 4)
+            tile:SetPoint("TOPLEFT", ((i - 1) % 40) * 4, -math.floor((i - 1) / 40) * 4)
+            frame.tiles[i] = tile
+        end
+        setMapTile(tile, file)
+        tile:Show()
+    end
+    for i = #files + 1, #frame.tiles do frame.tiles[i]:Hide() end
+end
+
+function addon.PrimeAtlas(mapID)
+    if not mapID or mapID <= 0 or not C_Map.GetMapArtLayers or not C_Map.GetMapArtLayerTextures then return end
+    if prime and prime.mapID == mapID and prime.hd == ForeverQuestAdvisorHD then return end
+    local layers = mapLayers(mapID)
+    if not layers[1] then return end
+    if not prime then
+        prime = CreateFrame("Frame", nil, UIParent)
+        prime:SetPoint("BOTTOMLEFT")
+        prime:SetSize(160, 12)
+        prime:SetFrameStrata("BACKGROUND")
+        prime:SetAlpha(0.005)
+        prime.tiles = {}
+    end
+    prime.mapID, prime.hd, prime.layers = mapID, ForeverQuestAdvisorHD, layers
+    local files, seen = {}, {}
+    local function addFiles(ids)
+        for _, file in ipairs(ids or {}) do
+            if #files == 48 then return end
+            if not seen[file] then
+                files[#files + 1], seen[file] = file, true
+            end
+        end
+    end
+    addFiles(layers[1].tiles)
+    local getExplored = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
+    if getExplored then
+        for _, area in ipairs(getExplored(mapID) or {}) do
+            if not area.isShownByMouseOver then addFiles(area.fileDataIDs) end
+        end
+    end
+    prefetch(prime, files)
+end
+
 local function warmParent(mapID)
     if atlas.warmMapID == mapID and atlas.warmHD == ForeverQuestAdvisorHD then return end
     atlas.warmMapID = mapID
     atlas.warmHD = ForeverQuestAdvisorHD
     atlas.warmLayers = mapID and mapID > 0 and mapLayers(mapID) or {}
     local base = atlas.warmLayers[1]
-    local count = base and #base.tiles or 0
-    for i = 1, count do
-        local tile = atlas.warmTiles[i]
-        if not tile then
-            tile = atlas.warmer:CreateTexture(nil, "BACKGROUND")
-            tile:SetSize(4, 4)
-            tile:SetPoint("TOPLEFT", ((i - 1) % 40) * 4, -math.floor((i - 1) / 40) * 4)
-            atlas.warmTiles[i] = tile
-        end
-        setMapTile(tile, base.tiles[i])
-        tile:Show()
-    end
-    for i = count + 1, #atlas.warmTiles do atlas.warmTiles[i]:Hide() end
+    prefetch(atlas.warmer, base and base.tiles or {})
 end
 
 local function tileTexture(pool, index, layer, sublevel)
@@ -269,7 +306,7 @@ local function updateMapArt()
         if atlas.zoom >= (candidate.layer.minScale or math.huge) or higherDetail then selected = candidate end
     end
     local layer = selected and selected.layer
-    if layer == atlas.layer and atlas.hdTiles == ForeverQuestAdvisorHD then return end
+    if layer == atlas.layer and atlas.hdTiles == ForeverQuestAdvisorHD then return false end
     atlas.hdTiles = ForeverQuestAdvisorHD
     atlas.layer, atlas.tileCount = layer, 0
     if layer then
@@ -293,6 +330,47 @@ local function updateMapArt()
     for i = atlas.tileCount + 1, #atlas.tiles do atlas.tiles[i]:Hide() end
     for i, tile in pairs(atlas.originalTiles) do if i > atlas.tileCount then tile:Hide() end end
     loadExploration()
+    return true
+end
+
+local function textureReady(texture)
+    return not texture.IsObjectLoaded or texture:IsObjectLoaded()
+end
+
+local function atlasArtReady()
+    for i = 1, atlas.tileCount or 0 do
+        local original = atlas.originalTiles[i]
+        if not textureReady(atlas.tiles[i]) and not (original and original:IsShown() and textureReady(original)) then
+            return false
+        end
+    end
+    for i = 1, #atlas.exploredPieces do
+        if not textureReady(atlas.explored[i]) then return false end
+    end
+    return true
+end
+
+local function syncArtCover()
+    atlas.cover:SetShown(atlas.layer ~= nil and not atlasArtReady())
+    atlas.coverElapsed = 0
+end
+
+local function placePinCaption()
+    local marker = atlas.selectedMarker
+    if not marker then return end
+    local spot = marker.row.spot
+    local x = atlas.art:GetWidth() * (spot.x / 100 - 0.5) + atlas.panX
+    local y = atlas.art:GetHeight() * (0.5 - spot.y / 100) + atlas.panY
+    local halfWidth, halfHeight = atlas.canvas:GetWidth() / 2, atlas.canvas:GetHeight() / 2
+    local visible = math.abs(x) <= halfWidth and math.abs(y) <= halfHeight
+    atlas.pinCaption:SetShown(visible)
+    if not visible then return end
+    local maxLabelX = math.max(0, halfWidth - atlas.pinCaption:GetWidth() / 2 - 5)
+    local dx = math.max(-maxLabelX, math.min(maxLabelX, x)) - x
+    local above = y + atlas.pinCaption:GetHeight() + marker:GetHeight() / 2 + 5 <= halfHeight
+    atlas.pinCaption:ClearAllPoints()
+    if above then atlas.pinCaption:SetPoint("BOTTOM", marker, "TOP", dx, 1)
+    else atlas.pinCaption:SetPoint("TOP", marker, "BOTTOM", dx, -1) end
 end
 
 local function drawGeometry()
@@ -326,6 +404,7 @@ local function drawGeometry()
     end
     if atlas.player.x then place(atlas.player, atlas.player.x, atlas.player.y) end
     if atlas.waypoint.x then place(atlas.waypoint, atlas.waypoint.x, atlas.waypoint.y) end
+    placePinCaption()
 end
 
 local function updatePlayer(delta)
@@ -358,6 +437,7 @@ local function updatePlayer(delta)
         if facing ~= marker.facing then
             marker.facing = facing
             marker.arrow:SetRotation(facing)
+            marker.outline:SetRotation(facing)
         end
     end
 end
@@ -396,6 +476,23 @@ local function sizeAtlas()
         fullHeight / 2 + (offset and offset[2] / scale or 0))
 end
 
+local function updatePinFocus()
+    local marker
+    for _, pin in ipairs(atlas.pins) do
+        local selected = pin.row and atlas.selected and pin.row.id == atlas.selected.id
+        if selected and pin:IsShown() then marker = pin end
+        pin:SetAlpha(selected and 1 or 0.96)
+    end
+    atlas.selectedMarker = marker
+    if marker then
+        atlas.pinCaption.text:SetText(marker.row.title)
+        atlas.pinCaption:SetWidth(math.min(204, atlas.pinCaption.text:GetStringWidth() + 16))
+        placePinCaption()
+    else
+        atlas.pinCaption:Hide()
+    end
+end
+
 local function drawList()
     local rows = atlas.showZones and atlas.zones or (atlas.showJournal and atlas.journal or atlas.quests)
     atlas.questTab.text:SetAlpha((atlas.showZones or atlas.showJournal) and 0.72 or 1)
@@ -407,6 +504,7 @@ local function drawList()
     for _, pin in ipairs(atlas.pins) do
         pin:SetShown(not atlas.showZones and atlas.layer ~= nil and pin.row ~= nil)
     end
+    updatePinFocus()
     local pages = math.max(1, math.ceil(#rows / PAGE_SIZE))
     atlas.page = math.max(1, math.min(atlas.page, pages))
     atlas.range:SetText(("%d / %d"):format(atlas.page, pages))
@@ -462,14 +560,13 @@ local function selectQuest(row, navigate, fromList)
         atlas.selected = located
     end
     drawList()
-    for _, pin in ipairs(atlas.pins) do
-        if pin.row then pin:SetAlpha(pin.row.id == row.id and 1 or 0.88) end
-    end
 end
 
 local function createQuestPin()
     local pin = CreateFrame("Button", nil, atlas.art)
-    pin:SetSize(29, 29)
+    pin.outline = pin:CreateTexture(nil, "BACKGROUND")
+    pin.outline:SetPoint("CENTER", 0, -1)
+    pin.outline:SetVertexColor(0.10, 0.055, 0.025, 0.95)
     pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     pin.icon = pin:CreateTexture(nil, "ARTWORK")
     pin.icon:SetPoint("CENTER")
@@ -482,7 +579,7 @@ local function createQuestPin()
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", function(self)
-        self:SetAlpha(atlas.selected == self.row and 1 or 0.88)
+        self:SetAlpha(atlas.selected == self.row and 1 or 0.96)
         GameTooltip_Hide()
     end)
     return pin
@@ -496,10 +593,13 @@ local function drawPins()
             local pin = atlas.pins[count] or createQuestPin()
             atlas.pins[count], pin.row = pin, row
             local inProgress = row.active and not row.ready
-            local size = inProgress and 16 or 29
-            pin.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR")
+            local size = inProgress and 25 or 36
+            local glyph = questGlyph(row)
+            pin.outline:SetTexture(glyph, nil, nil, "LINEAR")
+            pin.outline:SetSize(size + 6, size + 6)
+            pin.icon:SetTexture(glyph, nil, nil, "LINEAR")
             pin.icon:SetSize(size, size)
-            pin:SetAlpha(atlas.selected == row and 1 or 0.88)
+            pin:SetSize(size + 4, size + 4)
             pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
         end
     end
@@ -507,6 +607,7 @@ local function drawPins()
         atlas.pins[unused].row = nil
         atlas.pins[unused]:Hide()
     end
+    updatePinFocus()
 end
 
 setMap = function(mapID, requested, preferAreas, keepJournal)
@@ -528,7 +629,8 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
     atlas.zoneByID = {}
     for _, zone in ipairs(atlas.zones) do atlas.zoneByID[zone.mapID] = zone end
     if changed then
-        atlas.layers = atlas.warmMapID == mapID and atlas.warmLayers or mapLayers(mapID)
+        local primed = prime and prime.mapID == mapID and prime.layers
+        atlas.layers = atlas.warmMapID == mapID and atlas.warmLayers or primed or mapLayers(mapID)
         atlas.highlight:Hide()
         atlas.hoverLabel:Hide()
         atlas.hoverX, atlas.hoverY, atlas.hoverRegion, atlas.hoverWidth, atlas.hoverHeight = nil, nil, nil, nil, nil
@@ -560,6 +662,7 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
     drawGeometry()
     updatePlayer()
     updatePositionText()
+    syncArtCover()
     warmParent(atlas.parent)
     return true
 end
@@ -681,7 +784,7 @@ local function createAtlas()
     window.warmer = CreateFrame("Frame", nil, canvas)
     window.warmer:SetAllPoints()
     window.warmer:SetAlpha(0.01)
-    window.warmTiles = {}
+    window.warmer.tiles = {}
     window.art = CreateFrame("Frame", nil, canvas)
     window.art:SetFrameLevel(window.warmer:GetFrameLevel() + 1)
     window.art:SetPoint("CENTER")
@@ -699,23 +802,54 @@ local function createAtlas()
     window.hoverLabel.text:SetPoint("CENTER")
     window.hoverLabel.text:SetJustifyH("CENTER")
     window.hoverLabel:Hide()
+    window.pinCaption = CreateFrame("Frame", nil, window.art)
+    window.pinCaption:SetFrameLevel(window.art:GetFrameLevel() + 9)
+    window.pinCaption:SetSize(204, 21)
+    fill(window.pinCaption, "BACKGROUND", {0.12, 0.074, 0.035, 0.94})
+    window.pinCaption.text = caption(window.pinCaption, "GameFontHighlightSmall", 188)
+    window.pinCaption.text:SetPoint("CENTER")
+    window.pinCaption.text:SetJustifyH("CENTER")
+    window.pinCaption.text:SetWordWrap(false)
+    window.pinCaption:Hide()
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
-    window.player:SetSize(29, 29)
+    window.player:SetSize(44, 44)
+    window.player.outline = window.player:CreateTexture(nil, "BACKGROUND")
+    window.player.outline:SetSize(51, 51)
+    window.player.outline:SetPoint("CENTER")
+    window.player.outline:SetTexture(assets .. "AtlasPlayer.tga")
+    window.player.outline:SetVertexColor(0.035, 0.095, 0.075, 1)
     window.player.arrow = window.player:CreateTexture(nil, "ARTWORK")
-    window.player.arrow:SetSize(29, 29)
+    window.player.arrow:SetSize(43, 43)
     window.player.arrow:SetPoint("CENTER")
     window.player.arrow:SetTexture(assets .. "AtlasPlayer.tga")
     window.waypoint = CreateFrame("Frame", nil, window.art)
     window.waypoint:SetFrameLevel(window.art:GetFrameLevel() + 5)
-    window.waypoint:SetSize(22, 22)
-    local waypointMark = caption(window.waypoint, "GameFontHighlight", 20)
+    window.waypoint:SetSize(45, 45)
+    for _, corner in ipairs({"TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT"}) do
+        for _, vertical in ipairs({false, true}) do
+            local stroke = window.waypoint:CreateTexture(nil, "ARTWORK")
+            stroke:SetPoint(corner)
+            stroke:SetSize(vertical and 3 or 11, vertical and 11 or 3)
+            stroke:SetColorTexture(1, 0.76, 0.36, 1)
+        end
+    end
+    local waypointMark = caption(window.waypoint, "GameFontNormalLarge", 25)
     waypointMark:SetPoint("CENTER")
     waypointMark:SetJustifyH("CENTER")
     waypointMark:SetText("+")
     window.noArt = caption(canvas, "GameFontNormal", 252)
     window.noArt:SetPoint("CENTER")
     window.noArt:SetJustifyH("CENTER")
+    window.cover = CreateFrame("Frame", nil, canvas)
+    window.cover:SetAllPoints()
+    window.cover:SetFrameLevel(window.art:GetFrameLevel() + 20)
+    addon.CreateParchment(window.cover)
+    window.cover.text = caption(window.cover, "GameFontNormal", 230)
+    window.cover.text:SetPoint("CENTER")
+    window.cover.text:SetJustifyH("CENTER")
+    darkText(window.cover.text)
+    window.cover:Hide()
     canvas:SetScript("OnMouseDown", function(_, key)
         if key == "LeftButton" then
             window.pressX, window.pressY = GetCursorPosition()
@@ -747,7 +881,7 @@ local function createAtlas()
         window.panX = x + (window.panX - x) * ratio
         window.panY = y + (window.panY - y) * ratio
         window.zoom = zoom
-        updateMapArt()
+        if updateMapArt() then syncArtCover() end
         drawGeometry()
     end)
     window.coords = caption(window, "GameFontHighlight", 155)
@@ -857,6 +991,10 @@ local function createAtlas()
     window.route:SetPoint("BOTTOMRIGHT", -18, 11)
     local elapsed, hoverElapsed = 0, 0
     window:SetScript("OnUpdate", function(self, delta)
+        if self.cover:IsShown() then
+            self.coverElapsed = self.coverElapsed + delta
+            if self.coverElapsed >= 0.7 or atlasArtReady() then self.cover:Hide() end
+        end
         updatePlayer(delta)
         if self.dragX then
             local x, y = GetCursorPosition()
@@ -914,6 +1052,7 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.zoneTab.text:SetText(L("Области"))
     atlas.route.text:SetText(L("Поставить метку"))
     atlas.noArt:SetText(L("Карта этой области недоступна."))
+    atlas.cover.text:SetText(L("Карта загружается…"))
     if not setMap(mapID, row) then return false end
     atlas.opened = true
     atlas:Show()

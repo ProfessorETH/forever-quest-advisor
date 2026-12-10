@@ -19,6 +19,7 @@ local translations = {
     ["Нет областей на этой карте."] = {"No regions on this map.", "Keine Gebiete auf dieser Karte."},
     ["На этой карте пока нет целей."] = {"No objectives on this map yet.", "Noch keine Ziele auf dieser Karte."},
     ["Карта этой области недоступна."] = {"Map artwork unavailable here.", "Für dieses Gebiet ist keine Karte verfügbar."},
+    ["Карта загружается…"] = {"Loading map…", "Karte wird geladen…"},
     ["ПКМ — маршрут"] = {"Right-click for directions", "Rechtsklick für Route"},
     ["Настройки"] = {"Settings", "Einstellungen"},
     ["HD-карта"] = {"HD map", "HD-Karte"},

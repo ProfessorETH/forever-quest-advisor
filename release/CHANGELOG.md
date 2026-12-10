@@ -1,5 +1,7 @@
 Обновлённый атлас для World of Warcraft: Forever.
 
-- Кнопка «HD-карта» в настройках показывает статус HD-модуля и даёт прямую ссылку на установщик для Windows x64.
+- Настройки закрываются по клику снаружи, кнопки выровнены. В мини-трекере используется тот же синий значок XP, что и в обзоре.
+- Карта заранее загружает текущую зону. При холодной загрузке тайлы прикрыты пергаментом до готовности.
+- Увеличены метки квестов и стрелка персонажа. Выбранная цель подписана, точку маршрута выделяют золотые скобки.
 
-The new HD map settings button shows whether the local pack is active and gives a direct link to the Windows installer.
+Settings dismiss on outside clicks. The tracker uses the same XP badge as the overview. The atlas preloads the current map and makes quests, the player arrow and waypoints easier to see.
