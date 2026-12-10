@@ -509,6 +509,24 @@ local function refreshLandmarks()
     end
 end
 
+local function refreshCorpse()
+    if not atlas.corpse then return end
+    local marker = atlas.corpse
+    local position
+    if atlas.layer and UnitIsDeadOrGhost("player") then
+        position = known(C_DeathInfo.GetCorpseMapPosition(atlas.mapID))
+    end
+    local x, y = coordinates(position)
+    if type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+        marker.x, marker.y = x, y
+        place(marker, x, y)
+        marker:Show()
+    else
+        marker.x, marker.y = nil, nil
+        marker:Hide()
+    end
+end
+
 local function drawGeometry()
     if not atlas.layer then return end
     local canvasWidth, canvasHeight = atlas.canvas:GetWidth(), atlas.canvas:GetHeight()
@@ -543,6 +561,7 @@ local function drawGeometry()
     end
     layoutSearchAreas()
     if atlas.player.x then place(atlas.player, atlas.player.x, atlas.player.y) end
+    if atlas.corpse and atlas.corpse.x then place(atlas.corpse, atlas.corpse.x, atlas.corpse.y) end
     if atlas.waypoint.x then place(atlas.waypoint, atlas.waypoint.x, atlas.waypoint.y) end
 end
 
@@ -873,6 +892,7 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
     drawPins()
     drawList()
     refreshLandmarks()
+    refreshCorpse()
     sizeAtlas()
     drawGeometry()
     updatePlayer()
@@ -1084,6 +1104,33 @@ local function createAtlas()
     if useAtlas(window.player.arrow, "UI-WorldMapArrow") then
         window.player.arrow:SetSize(30, 30)
         window.player.outline:Hide()
+    end
+    if C_DeathInfo and C_DeathInfo.GetCorpseMapPosition and UnitIsDeadOrGhost then
+        local corpse = CreateFrame("Button", nil, window.art)
+        corpse:SetSize(26, 26)
+        corpse:SetFrameLevel(window.art:GetFrameLevel() + 11)
+        corpse:RegisterForClicks("RightButtonUp")
+        local icon = corpse:CreateTexture(nil, "ARTWORK")
+        icon:SetAllPoints()
+        icon:SetTexture("Interface\\Minimap\\POIIcons")
+        icon:SetTexCoord(0.56640625, 0.6328125, 0.001953125, 0.03515625)
+        corpse:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(L("Место смерти"))
+            GameTooltip:AddLine(L("ПКМ — поставить метку"), 0.87, 0.76, 0.57)
+            GameTooltip:Show()
+        end)
+        corpse:SetScript("OnLeave", GameTooltip_Hide)
+        corpse:SetScript("OnClick", function(self, mouse)
+            if mouse == "RightButton" and self.x and not InCombatLockdown() and atlas.actions.mark then
+                atlas.actions.mark(atlas.mapID, self.x, self.y)
+            end
+        end)
+        corpse:Hide()
+        window.corpse = corpse
+        window:RegisterEvent("PLAYER_DEAD")
+        window:RegisterEvent("PLAYER_ALIVE")
+        window:RegisterEvent("PLAYER_UNGHOST")
     end
     window.waypoint = CreateFrame("Frame", nil, window.art)
     window.waypoint:SetFrameLevel(window.art:GetFrameLevel() + 1)
@@ -1306,6 +1353,9 @@ local function createAtlas()
             updateFog()
         elseif event == "TAXI_NODE_STATUS_CHANGED" or event == "AREA_POIS_UPDATED" then
             refreshLandmarks()
+        elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+            refreshCorpse()
+            C_Timer.After(0, function() if self:IsShown() then refreshCorpse() end end)
         elseif event == "PLAYER_REGEN_ENABLED" or event == "QUEST_POI_UPDATE" then
             if event == "PLAYER_REGEN_ENABLED" then refreshLandmarks() end
             addon.RefreshAtlasQuests()

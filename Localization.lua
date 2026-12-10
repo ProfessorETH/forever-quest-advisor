@@ -1,6 +1,7 @@
 local _, addon = ...
 
 local translations = {
+    ["Место смерти"] = {"Corpse location", "Leichenfundort"},
     ["Ориентиры"] = {"Landmarks", "Orientierungspunkte"},
     ["Ориентир"] = {"Landmark", "Orientierungspunkt"},
     ["Полётка"] = {"Flight point", "Flugpunkt"},
