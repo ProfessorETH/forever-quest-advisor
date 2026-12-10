@@ -9,6 +9,7 @@ local PAGE_SIZE = 6
 local MAX_SEARCH_AREAS = 40
 local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 638, 354, 465
 local TURN = 2 * math.pi
+local AZEROTH_MAP = 947
 local QUEST_DETAIL_HEIGHT = 148
 local questBodyFont = QuestFont and "QuestFont" or "GameFontHighlight"
 local questTitleFont = QuestTitleFont and "QuestTitleFont" or "GameFontNormalLarge"
@@ -397,6 +398,32 @@ local function landmarkVisible()
     return atlas.layer and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideAtlasLandmarks)
 end
 
+local landmarkIcons = {
+    ["Полётка"] = "Interface\\Icons\\Ability_Mount_Gryphon_01",
+    ["Дирижабль"] = "Interface\\Icons\\INV_Misc_EngGizmos_02",
+    ["Корабль"] = "Interface\\Icons\\INV_Misc_Map_01",
+    ["Подземный поезд"] = "Interface\\Icons\\INV_Misc_Gear_01",
+    ["Воздушный корабль"] = "Interface\\Icons\\INV_Misc_EngGizmos_02",
+    ["Портал"] = "Interface\\Icons\\Spell_Arcane_PortalStormWind",
+    ["Вход в подземелье"] = "Interface\\Icons\\INV_Misc_Key_03",
+}
+
+local function landmarkPosition(origin, map, x, y, depth)
+    if origin == map then return x, y end
+    if not C_Map.GetMapRectOnMap then return end
+    local left, right, top, bottom = C_Map.GetMapRectOnMap(origin, map)
+    left, right, top, bottom = known(left), known(right), known(top), known(bottom)
+    if left and right and top and bottom and right > left and bottom > top then
+        return left + (right - left) * x, top + (bottom - top) * y
+    end
+    local info = C_Map.GetMapInfo(origin)
+    local parent = info and info.parentMapID
+    if depth ~= 0 and parent and parent > 0 and parent ~= origin then
+        local px, py = landmarkPosition(origin, parent, x, y, 0)
+        if px then return landmarkPosition(parent, map, px, py, (depth or 3) - 1) end
+    end
+end
+
 local function createLandmarkPin()
     local pin = CreateFrame("Button", nil, atlas.art)
     pin:SetFrameLevel(atlas.art:GetFrameLevel() + 2)
@@ -411,6 +438,10 @@ local function createLandmarkPin()
         GameTooltip:SetText(mark.name)
         GameTooltip:AddLine(L(mark.kind), 0.94, 0.76, 0.48)
         if mark.undiscovered then GameTooltip:AddLine(L("Полётка не открыта"), 1, 0.74, 0.36) end
+        if mark.origin ~= atlas.mapID then
+            local origin = C_Map.GetMapInfo(mark.origin)
+            if origin then GameTooltip:AddLine(origin.name, 0.89, 0.87, 0.81) end
+        end
         if mark.description and mark.description ~= "" then
             GameTooltip:AddLine(mark.description, 0.89, 0.87, 0.81, true)
         end
@@ -429,7 +460,7 @@ local function createLandmarkPin()
             GameTooltip_Hide()
             setMap(mark.link)
         elseif mouse == "RightButton" and not InCombatLockdown() and atlas.actions.mark then
-            atlas.actions.mark(atlas.mapID, mark.x, mark.y)
+            atlas.actions.mark(mark.origin, mark.originX, mark.originY)
         end
     end)
     return pin
@@ -442,20 +473,30 @@ local function refreshLandmarks()
     end
     if InCombatLockdown() then return end
     atlas.landmarkMap = atlas.mapID
-    local map, count, seen = atlas.mapID, 0, {}
-    local function add(info, kind, fallbackAtlas, name, link, undiscovered)
+    local map, count, seen, main = atlas.mapID, 0, {}, {}
+    local function add(info, kind, fallbackAtlas, name, link, undiscovered, origin, isFallback)
         if not info then return end
-        local x, y = coordinates(known(info.position))
+        origin = origin or map
+        local originX, originY = coordinates(known(info.position))
+        if type(originX) ~= "number" or type(originY) ~= "number" then return end
+        local x, y = landmarkPosition(origin, map, originX, originY)
         if type(x) ~= "number" or type(y) ~= "number" or x < 0 or y < 0 or x > 1 or y > 1 then return end
         local title = known(info.name) or name or L(kind)
         local key = ("%s:%d:%d"):format(title, math.floor(x * 1000), math.floor(y * 1000))
         if seen[key] then return end
+        if isFallback then
+            for _, mark in ipairs(main) do
+                if math.abs(mark.x - x) < 0.016 and math.abs(mark.y - y) < 0.016
+                    and ((link and link == mark.link) or (not link and kind == mark.kind)) then return end
+            end
+        end
         seen[key] = true
         count = count + 1
         local pin = atlas.landmarks[count] or createLandmarkPin()
         atlas.landmarks[count] = pin
         pin.mark = {x = x, y = y, name = title, kind = kind, link = link, undiscovered = undiscovered,
-            description = known(info.description)}
+            origin = origin, originX = originX, originY = originY, description = known(info.description)}
+        if not isFallback then main[#main + 1] = pin.mark end
         local glyph = known(info.atlasName) or fallbackAtlas
         if not (glyph and useAtlas(pin.icon, glyph)) and not (fallbackAtlas and useAtlas(pin.icon, fallbackAtlas)) then
             local index = known(info.textureIndex)
@@ -463,7 +504,7 @@ local function refreshLandmarks()
                 pin.icon:SetTexture("Interface\\Minimap\\POIIcons")
                 pin.icon:SetTexCoord(POIButtonUtil.GetPOITextureCoords(index))
             else
-                pin.icon:SetTexture(assets .. "AtlasQuestBadge.tga")
+                pin.icon:SetTexture(landmarkIcons[kind] or (assets .. "AtlasQuestBadge.tga"))
                 pin.icon:SetTexCoord(0, 1, 0, 1)
             end
         end
@@ -473,34 +514,63 @@ local function refreshLandmarks()
         pin:Show()
         place(pin, x, y)
     end
-    if C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap then
-        local faction = UnitFactionGroup("player")
+    local faction = UnitFactionGroup("player")
+    local function flightPoints(origin)
+        if not (C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap) then return end
         local factions = Enum and Enum.FlightPathFaction
-        for _, node in ipairs(C_TaxiMap.GetTaxiNodesForMap(map) or {}) do
+        for _, node in ipairs(C_TaxiMap.GetTaxiNodesForMap(origin) or {}) do
             local side = known(node.faction)
             if not factions or not side or (side ~= factions.Horde and side ~= factions.Alliance)
                 or (side == factions.Horde and faction == "Horde")
                 or (side == factions.Alliance and faction == "Alliance") then
-                add(node, "Полётка", "FlightMaster", nil, nil, known(node.isUndiscovered))
+                add(node, "Полётка", "FlightMaster", nil, nil, known(node.isUndiscovered), origin)
             end
         end
     end
-    if C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap then
-        for _, entrance in ipairs(C_EncounterJournal.GetDungeonEntrancesForMap(map) or {}) do
+    local function dungeonEntrances(origin)
+        if not (C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap) then return end
+        for _, entrance in ipairs(C_EncounterJournal.GetDungeonEntrancesForMap(origin) or {}) do
             local name = EJ_GetInstanceInfo and EJ_GetInstanceInfo(entrance.journalInstanceID)
-            add(entrance, "Вход в подземелье", "Dungeon", known(name))
+            add(entrance, "Вход в подземелье", "Dungeon", known(name), nil, nil, origin)
+        end
+    end
+    local mapInfo = C_Map.GetMapInfo(map)
+    local mapType = mapInfo and mapInfo.mapType or 3
+    if mapType > 1 then
+        flightPoints(map)
+        local noFlights = count == 0
+        local beforeDungeons = count
+        dungeonEntrances(map)
+        local noDungeons = count == beforeDungeons
+        if mapType == 2 and C_Map.GetMapRectOnMap and (noFlights or noDungeons) then
+            for _, zone in ipairs(atlas.zones) do
+                if noFlights then flightPoints(zone.mapID) end
+                if noDungeons then dungeonEntrances(zone.mapID) end
+            end
         end
     end
     if C_Map.GetMapLinksForMap then
         for _, link in ipairs(C_Map.GetMapLinksForMap(map) or {}) do
             local destination = known(link.linkedUiMapID)
             local info = destination and C_Map.GetMapInfo(destination)
-            add(link, "Переход", "poi-door-arrow-up", info and info.name, destination)
+            local icon = (known(link.atlasName) or ""):lower()
+            local kind = icon:find("zeppelin", 1, true) and "Дирижабль"
+                or ((icon:find("ship", 1, true) or icon:find("boat", 1, true)) and "Корабль")
+                or "Переход"
+            add(link, kind, "poi-door-arrow-up", info and info.name, destination)
         end
     end
     if C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIForMap and C_AreaPoiInfo.GetAreaPOIInfo then
         for _, id in ipairs(C_AreaPoiInfo.GetAreaPOIForMap(map) or {}) do
             add(C_AreaPoiInfo.GetAreaPOIInfo(map, id), "Ориентир")
+        end
+    end
+    for _, record in ipairs(addon.worldLandmarks or {}) do
+        local origin, x, y, kind, link, side, title = unpack(record, 1, 7)
+        if (not side or side == faction) and (origin == map or (mapType <= 2 and (link or mapType == 2))) then
+            local destination = link and C_Map.GetMapInfo(link)
+            local name = (title and L(title)) or (destination and (L(kind) .. " — " .. destination.name))
+            add({position = {x = x / 100, y = y / 100}}, kind, nil, name, link, nil, origin, true)
         end
     end
     for i = count + 1, #atlas.landmarks do
@@ -854,6 +924,14 @@ setMap = function(mapID, requested, preferAreas, keepJournal)
     atlas.zone:SetText(parent and (parent.name .. " › " .. info.name) or info.name)
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
+    if mapID == AZEROTH_MAP then
+        local isle = C_Map.GetMapInfo(2521)
+        if isle then
+            local listed = false
+            for _, zone in ipairs(atlas.zones) do if zone.mapID == isle.mapID then listed = true; break end end
+            if not listed then atlas.zones[#atlas.zones + 1] = isle end
+        end
+    end
     table.sort(atlas.zones, function(a, b) return a.name < b.name end)
     atlas.zoneByID = {}
     for _, zone in ipairs(atlas.zones) do atlas.zoneByID[zone.mapID] = zone end
@@ -1019,12 +1097,14 @@ local function createAtlas()
         refreshLandmarks()
     end)
     window.landmarkToggle:SetPoint("RIGHT", window.hd, "LEFT", -7, 0)
+    window.world = button(header, 64, function() setMap(AZEROTH_MAP, nil, true) end)
+    window.world:SetPoint("RIGHT", window.landmarkToggle, "LEFT", -7, 0)
     window.up = button(header, 28, function()
         setMap(window.parent, nil, true)
     end)
     window.up.text:SetText("‹")
     window.up:SetPoint("LEFT")
-    window.zone = caption(header, "GameFontNormalLarge", 392)
+    window.zone = caption(header, "GameFontNormalLarge", 324)
     window.zone:SetPoint("LEFT", window.up, "RIGHT", 10, 0)
     window.zone:SetWordWrap(false)
 
@@ -1402,6 +1482,7 @@ function addon.OpenAtlas(mapID, row, actions)
     atlas.hd:SetShown(ForeverQuestAdvisorHD ~= nil)
     atlas.hd.text:SetText(hdEnabled() and "HD +" or "HD")
     atlas.landmarkToggle.text:SetText(L("Ориентиры"))
+    atlas.world.text:SetText(L("Мир"))
     atlas.landmarkToggle.text:SetAlpha(ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideAtlasLandmarks and 0.58 or 1)
     atlas.gameMap.text:SetText(L("Игровая карта"))
     atlas.questTab.text:SetText(L("Задания"))

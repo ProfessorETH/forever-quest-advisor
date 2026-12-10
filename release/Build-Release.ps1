@@ -14,7 +14,7 @@ if (-not (Select-String -LiteralPath $toc -Pattern '^## Interface:\s+16001\s*$' 
     throw 'Check the Forever interface number before publishing this build.'
 }
 
-$files = @("$addonName.toc", 'Localization.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'QuestRewards.lua', 'Farms.lua', 'Advisor.lua', 'Targets.lua',
+$files = @("$addonName.toc", 'Localization.lua', 'WorldLandmarks.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'QuestRewards.lua', 'Farms.lua', 'Advisor.lua', 'Targets.lua',
     'XPBadge.tga', 'RouteArrow.tga', 'AtlasParchment.tga', 'AtlasPlayer.tga',
     'AtlasQuestTurnIn.tga', 'AtlasQuestAvailable.tga', 'AtlasQuestActive.tga', 'AtlasPlayerPulse.tga', 'AtlasRouteRing.tga',
     'AtlasSearchArea.tga', 'AtlasQuestBadge.tga', 'AtlasQuestBadgeSelected.tga',

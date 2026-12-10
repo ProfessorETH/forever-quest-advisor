@@ -1,6 +1,20 @@
 local _, addon = ...
 
 local translations = {
+    ["Мир"] = {"World", "Welt"},
+    ["Дирижабль"] = {"Zeppelin", "Zeppelin"},
+    ["Воздушный корабль"] = {"Airship", "Luftschiff"},
+    ["Портал"] = {"Portal", "Portal"},
+    ["Корабль"] = {"Boat", "Schiff"},
+    ["Подземный поезд"] = {"Deeprun Tram", "Tiefenbahn"},
+    ["Пламенеющий Стяг"] = {"Flame Crest", "Flammenkamm"},
+    ["Рог’мар"] = {"Rog'mar", "Rog'mar"},
+    ["Крепость Крол’док"] = {"Krol'dok Stronghold", "Krol’dok-Festung"},
+    ["Вершина Чёрной горы"] = {"Blackrock Spire", "Schwarzfelsspitze"},
+    ["Глубины Чёрной горы"] = {"Blackrock Depths", "Schwarzfelstiefen"},
+    ["Алый монастырь"] = {"Scarlet Monastery", "Das Scharlachrote Kloster"},
+    ["Крепость Темного Клыка"] = {"Shadowfang Keep", "Burg Schattenfang"},
+    ["Затонувший храм"] = {"Sunken Temple", "Versunkener Tempel"},
     ["Точка выдачи из базы. Игра пока не показала задание для твоего персонажа."] = {"Quest pickup from the database. The game has not shown the offer for your character yet.", "Questgeber aus der Datenbank. Das Spiel hat die Quest für deinen Charakter noch nicht angezeigt."},
     ["Место смерти"] = {"Corpse location", "Leichenfundort"},
     ["Ориентиры"] = {"Landmarks", "Orientierungspunkte"},

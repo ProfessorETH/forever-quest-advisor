@@ -12,6 +12,8 @@
 
 Для «Шаг первый: камень» добавлены координаты Пузожора на выдаче, Хамура на сдаче и проверка событий цепочки Клагобоя. [Координаты и связи заданий](https://azeroth.wiki/forever/quests/step-one-rock) · [Подтверждённое игроками открытие цепочки](https://www.wowhead.com/forever/quest=95183/step-one-rock)
 
+Запасные транспортные метки и входы в подземелья хранятся в `WorldLandmarks.lua`. Координаты отдельных остановок и входов сверены по картам и гайдам. [Причалы и вышки](https://foreverwowmap.com/transport/) · [Транспортные маршруты](https://gryphonatlas.com/forever/map) · [Полётки и входы](https://theovercity.com/map/) · [Крепость Крол’док](https://wowbocho.com/forever/dungeon/kroldok/?ui=en)
+
 HD-установщик читает локальное хранилище клиента с помощью [OpenMap](https://github.com/openmap-world/openmap/blob/main/tools/casc/casc.py) по лицензии MIT. Исходная география и рисунки карты принадлежат Blizzard.
 
 ## Лицензия
