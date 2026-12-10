@@ -1,6 +1,7 @@
 local _, addon = ...
 
 local translations = {
+    ["Точка выдачи из базы. Игра пока не показала задание для твоего персонажа."] = {"Quest pickup from the database. The game has not shown the offer for your character yet.", "Questgeber aus der Datenbank. Das Spiel hat die Quest für deinen Charakter noch nicht angezeigt."},
     ["Место смерти"] = {"Corpse location", "Leichenfundort"},
     ["Ориентиры"] = {"Landmarks", "Orientierungspunkte"},
     ["Ориентир"] = {"Landmark", "Orientierungspunkt"},
@@ -91,7 +92,6 @@ local translations = {
     ["Старт пока не подтверждён"] = {"Start not yet confirmed", "Start noch unbestätigt"},
     ["Надеть с %d уровня"] = {"Equip at level %d", "Ab Stufe %d tragbar"},
     ["В базе пока нет подходящих денежных квестов."] = {"No matching money quests in the database yet.", "Noch keine passenden Geldquests in der Datenbank."},
-    ["Квест замечен у этой цели. Дополнительные условия уточни в игре."] = {"Quest seen here. Check any extra requirements in game.", "Quest hier beobachtet. Prüfe weitere Bedingungen im Spiel."},
     ["Кабаны Дун Морога"] = {"Dun Morogh boars", "Eber in Dun Morogh"},
     ["Кабаны Дуротара"] = {"Durotar boars", "Eber in Durotar"},
     ["Кабаны Западного Края"] = {"Westfall boars", "Eber in Westfall"},

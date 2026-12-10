@@ -704,6 +704,7 @@ end
 
 local function available(id, active, done, context)
     if done[id] or active[id] then return false end
+    if context.liveOffers and context.liveOffers[id] then return true end
     local guide = planning.questGuides[id]
     for _, step in ipairs(guide and guide.requires or {}) do
         if not done[step] then return false end
@@ -1079,14 +1080,51 @@ local function questContext(includeGear)
     }
 end
 
+function planning.mapQuestPins(map, context)
+    local offers, progress = {}, {}
+    if not map then return offers, progress end
+    local function add(info, isOffer)
+        local id, x, y = noSecret(info.questID), noSecret(info.x), noSecret(info.y)
+        if type(id) ~= "number" or id <= 0 or type(x) ~= "number" or type(y) ~= "number"
+            or x <= 0 or x > 1 or y <= 0 or y > 1 then return end
+        local point = mapPoint(map, x * 100, y * 100, context)
+        if isOffer then offers[id] = point
+        else point.approximate = true; progress[id] = point end
+    end
+    if C_QuestLog.GetQuestsOnMap then
+        for _, pin in ipairs(C_QuestLog.GetQuestsOnMap(map) or {}) do
+            add(pin, noSecret(pin.isQuestStart) == true)
+        end
+    end
+    if C_QuestLine and C_QuestLine.GetAvailableQuestLines then
+        for _, offer in ipairs(C_QuestLine.GetAvailableQuestLines(map) or {}) do
+            if not noSecret(offer.isHidden) then add(offer, true) end
+        end
+    end
+    return offers, progress
+end
+
+function planning.applyLiveOffer(row, spot)
+    if row.minutes then
+        row.minutes = row.minutes - (row.spot and row.spot.yards / 540 or 10) + spot.yards / 540
+    end
+    if row.spot and row.spot.map == spot.map and math.abs(row.spot.x - spot.x) < 1 and math.abs(row.spot.y - spot.y) < 1 then
+        spot.npc, spot.npcID = row.spot.npc, row.spot.npcID
+    end
+    row.spot, row.liveOffer = spot, true
+    return row
+end
+
 local function scanNearby(context, active, isCurrent, finished, scope)
     local done, ids, seen = completeSet(), {}, {}
+    local offers = planning.mapQuestPins(context.map, context)
     if provider and areaMaps then
         for _, id in ipairs(provider.Quest.GetAllIds()) do ids[#ids + 1], seen[id] = id, true end
     end
     for id, row in pairs(planning.questDB.quests) do
-        if not seen[id] and #row[6] > 0 then ids[#ids + 1] = id end
+        if not seen[id] and #row[6] > 0 then ids[#ids + 1], seen[id] = id, true end
     end
+    for id in pairs(offers) do if not seen[id] then ids[#ids + 1] = id end end
     local index, found, level = 1, {}, context.level
     local function scan()
         if not isCurrent() or InCombatLockdown() then return end
@@ -1096,15 +1134,18 @@ local function scanNearby(context, active, isCurrent, finished, scope)
             local base = xpDB and xpDB[id]
             local record = questRewards[id]
             local observed = planning.questDB.quests[id]
-            local questLevel = (observed and observed[1]) or (base and base[1])
+            local offered = offers[id] and not active[id] and not done[id] and offers[id]
+            local questLevel = (observed and observed[1]) or (base and base[1]) or (offered and level)
             local relevant = scope == "gold" and record and record[3] > 0
-                or scope ~= "gold" and ((base and base[2] > 0) or (observed and #observed[6] > 0))
+                or scope ~= "gold" and (offered or (base and base[2] > 0) or (observed and #observed[6] > 0))
             if relevant and questLevel and questLevel >= level - (scope == "gold" and 8 or 5)
                 and questLevel <= level + 3 then
-                local eligible, observedOnly = available(id, active, done, context)
-                local row = eligible and makeQuest(id, nil, context)
+                local eligible, observedOnly
+                if offered then eligible = true else eligible, observedOnly = available(id, active, done, context) end
+                local row = eligible and makeQuest(id, nil, context, offered)
+                if row and offered then planning.applyLiveOffer(row, offered) end
                 if row and (scope or row.spot.yards <= 5000) then
-                    if observedOnly then row.note = L("Квест замечен у этой цели. Дополнительные условия уточни в игре.") end
+                    if observedOnly then row.note = L("Точка выдачи из базы. Игра пока не показала задание для твоего персонажа.") end
                     found[#found + 1] = row
                 end
             end
@@ -1134,7 +1175,7 @@ function planning.zoneRoutes(rows, context)
     local byMap, routes = {}, {}
     for _, row in ipairs(rows) do
         if row.spot and (row.ready or (not row.group and row.level <= context.level + 3
-            and (row.xp > 0 or (row.gold or 0) > 0 or row.observedStart))) then
+            and (row.xp > 0 or (row.gold or 0) > 0 or row.observedStart or row.liveOffer))) then
             local map = C_Map.GetMapInfo(row.spot.map)
             for _ = 1, 5 do
                 if not map or map.mapType == Enum.UIMapType.Zone or not map.parentMapID then break end
@@ -1268,6 +1309,7 @@ end
 
 function planning.gearQuests(context, active, scope, isCurrent, finished)
     local done, rows, goal = completeSet(), {}, nil
+    context.liveOffers = planning.mapQuestPins(context.map, context)
     local ringStep, stage
     if context.level >= 36 and UnitFactionGroup("player") == "Horde" then
         ringStep, stage = nextRingStage(active, done)
@@ -1292,13 +1334,16 @@ function planning.gearQuests(context, active, scope, isCurrent, finished)
                 if gear then
                     local entry = makeQuest(goal, nil, context, true)
                     local action = step and makeQuest(step, active[step], context, true)
+                    if action and not action.active and context.liveOffers[step] then
+                        planning.applyLiveOffer(action, context.liveOffers[step])
+                    end
                     local summary, note
                     if action then
                         summary = active[step] and L("Цепочка уже в журнале") or L("Можно взять")
                         if step ~= goal then note = L("Следующий шаг: %s"):format(action.title) end
                         local _, observedOnly = available(step, active, done, context)
                         if observedOnly then
-                            note = (note and (note .. "\n") or "") .. L("Квест замечен у этой цели. Дополнительные условия уточни в игре.")
+                            note = (note and (note .. "\n") or "") .. L("Точка выдачи из базы. Игра пока не показала задание для твоего персонажа.")
                         end
                     elseif record[2] > context.level then
                         summary = L("Доступно с %d уровня"):format(record[2])
@@ -2548,38 +2593,25 @@ function planning.atlasQuests(mapID, requested)
     if not combat then loadProviders(); context = questContext(false) end
     local active = combat and (planning.atlasActiveSnapshot or {}) or activeRows(context)
     if not combat then planning.atlasActiveSnapshot = active end
-    local rows, seen, pins, offers = {}, {}, {}, {}
+    local rows, seen = {}, {}
+    local activeIDs = {}
+    for _, row in ipairs(active) do activeIDs[row.id] = true end
     local completed = not combat and completeSet()
-    local function readPin(id, x, y, isOffer)
-        if type(id) ~= "number" or id <= 0 or type(x) ~= "number" or type(y) ~= "number"
-            or x <= 0 or x > 1 or y <= 0 or y > 1 then return end
-        local point = mapPoint(mapID, x * 100, y * 100, context)
-        point.approximate = not isOffer
-        if isOffer then offers[id] = point else pins[id] = point end
-    end
-    if not combat and C_QuestLog.GetQuestsOnMap then
-        for _, pin in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or {}) do
-            readPin(noSecret(pin.questID), noSecret(pin.x), noSecret(pin.y), noSecret(pin.isQuestStart) == true)
-        end
-    end
-    if not combat and C_QuestLine and C_QuestLine.GetAvailableQuestLines then
-        for _, offer in ipairs(C_QuestLine.GetAvailableQuestLines(mapID) or {}) do
-            if not noSecret(offer.isHidden) then
-                readPin(noSecret(offer.questID), noSecret(offer.x), noSecret(offer.y), true)
-            end
-        end
-    end
+    local offers, pins
+    if not combat then offers, pins = planning.mapQuestPins(mapID, context)
+    else offers, pins = {}, {} end
     local function add(row)
         if not row or seen[row.id] then return end
-        local guide = planning.questGuides[row.id]
-        if not row.active and guide and guide.requires and completed then
-            for _, step in ipairs(guide.requires) do if not completed[step] then return end end
-        end
-        if not row.active and offers[row.id] then
-            local copy = {}
-            for key, value in pairs(row) do copy[key] = value end
-            copy.spot, copy.liveOffer = offers[row.id], true
-            row = copy
+        if not combat and not row.active then
+            local id = row.id
+            if completed[id] or activeIDs[id] then return end
+            if offers[id] then
+                row = planning.applyLiveOffer(makeQuest(id, nil, context, true), offers[id])
+            else
+                if row.liveOffer or not available(id, activeIDs, completed, context) then return end
+                row = makeQuest(id, nil, context)
+                if not row then return end
+            end
         end
         local spot = row.spot
         if not spot or spot.map ~= mapID then
@@ -2607,13 +2639,7 @@ function planning.atlasQuests(mapID, requested)
     if not (requested and requested.active) or combat then add(requested) end
     for _, row in ipairs(active) do add(row) end
     if not combat then
-        for id, spot in pairs(offers) do
-            if not seen[id] and not completed[id] then
-                local row = makeQuest(id, nil, context, true)
-                row.spot = spot
-                add(row)
-            end
-        end
+        for id in pairs(offers) do add({id = id}) end
     end
     for _, row in ipairs(visibleRows) do if not row.active then add(row) end end
     return rows
@@ -2907,7 +2933,7 @@ drawCompact = function(rows, emptyMessage)
             local priority = priorities[row.priority or 2]
             local r, g, b = unpack(priority.color)
             button.rail:SetColorTexture(r, g, b, 0.95)
-            button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and "~" or "!")))
+            button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and not row.liveOffer and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
             button.title:SetText(("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(r, g, b)
@@ -2965,7 +2991,11 @@ local function refreshCompact()
         if recommended then
             drawCompact(planning.localQuests(rows, context), L("Ищу подходящие задания…"))
         else
-            drawCompact(visibleRows, L("Ищу подходящие задания…"))
+            local previous, done = {}, completeSet()
+            for _, row in ipairs(visibleRows) do
+                if not row.active and not active[row.id] and not done[row.id] then previous[#previous + 1] = row end
+            end
+            drawCompact(previous, L("Ищу подходящие задания…"))
         end
         scanNearby(context, active, function()
             return compact:IsShown() and compact.body:IsShown() and miniGeneration == generation
@@ -2980,6 +3010,7 @@ local function refreshCompact()
             end
             drawCompact(rows, recommended and L("Заданий рядом нет. Маршрут — в обзоре на L.")
                 or L("Новых заданий поблизости нет."))
+            addon.RefreshAtlasQuests()
         end)
         return
     end
@@ -3448,10 +3479,11 @@ events:SetScript("OnUpdate", function(_, delta)
         updateCoordinates()
     end
 end)
-for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
     "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
     "GROUP_ROSTER_UPDATE", "ADDON_LOADED"}) do events:RegisterEvent(event) end
+if C_QuestLine and C_QuestLine.RequestQuestLinesForMap then events:RegisterEvent("QUESTLINE_UPDATE") end
 local refreshQueued, auctionListener
 local auctionOpen
 local function captureAuctionPage(event, itemKey)
@@ -3573,7 +3605,20 @@ events:SetScript("OnEvent", function(_, event, item)
         offset = 0
     end
     if event == "PLAYER_EQUIPMENT_CHANGED" and panel then panel.card.preview.isGear = nil end
-    if event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED" then
+    local questChanged = event == "QUEST_ACCEPTED" or event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED"
+    local offerRefresh = questChanged or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD"
+        or event == "ZONE_CHANGED_NEW_AREA" or (event == "QUESTLINE_UPDATE" and item == true)
+    if offerRefresh then planning.questOffersDirty = true end
+    if planning.questOffersDirty and not InCombatLockdown() and C_QuestLine and C_QuestLine.RequestQuestLinesForMap then
+        planning.questOffersDirty = nil
+        local map = noSecret(C_Map.GetBestMapForUnit("player"))
+        if map then C_QuestLine.RequestQuestLinesForMap(map) end
+        addon.RequestAtlasQuestOffers(map)
+    end
+    if questChanged or event == "QUESTLINE_UPDATE" then
+        scanGeneration, miniGeneration = scanGeneration + 1, miniGeneration + 1
+    end
+    if questChanged or event == "QUEST_LOG_UPDATE" or event == "QUESTLINE_UPDATE" or event == "PLAYER_LEVEL_UP" then
         addon.RefreshAtlasQuests()
     end
     if refreshQueued or not ((panel and panel:IsShown()) or (compact and compact:IsShown())) then return end

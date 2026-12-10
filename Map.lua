@@ -1387,6 +1387,12 @@ function addon.RefreshAtlasQuests()
     end)
 end
 
+function addon.RequestAtlasQuestOffers(currentMap)
+    if atlas and atlas:IsShown() and atlas.mapID ~= currentMap then
+        C_QuestLine.RequestQuestLinesForMap(atlas.mapID)
+    end
+end
+
 function addon.OpenAtlas(mapID, row, actions)
     if not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
         and C_Map.GetMapChildrenInfo) then return false end
