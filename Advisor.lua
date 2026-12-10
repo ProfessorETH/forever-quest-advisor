@@ -2432,7 +2432,7 @@ local function updateNavigation()
         hideNavigation()
         if reached.waypoint and ownsWaypoint(spot) then
             C_Map.ClearUserWaypoint()
-        elseif C_SuperTrack.GetSuperTrackedQuestID() == reached.id then
+        elseif reached.tracksQuest and C_SuperTrack.GetSuperTrackedQuestID() == reached.id then
             C_SuperTrack.SetSuperTrackedQuestID(0)
         end
         arrival = reached.row
@@ -2580,6 +2580,7 @@ startNavigation = function(row)
     if not spot and row.active then spot = nativeQuestPoint(row.id, context, true) end
     local map = spot and spot.map
     local waypoint = spot and C_Map.CanSetUserWaypointOnMap(spot.map)
+    local tracksQuest
     if waypoint then
         showPoint(spot)
         waypoint = ownsWaypoint(spot)
@@ -2587,10 +2588,15 @@ startNavigation = function(row)
         if destination and destination.waypoint and ownsWaypoint(destination.spot) then
             C_Map.ClearUserWaypoint()
         end
-        if row.active then C_SuperTrack.SetSuperTrackedQuestID(row.id) end
+        if row.active then
+            tracksQuest = C_SuperTrack.GetSuperTrackedQuestID() ~= row.id
+                or (destination and destination.tracksQuest and destination.id == row.id)
+            C_SuperTrack.SetSuperTrackedQuestID(row.id)
+        end
     end
     if spot then
-        destination = {id = row.id, row = row, map = map, spot = spot, waypoint = waypoint, expires = GetTime() + ROUTE_TIMEOUT}
+        destination = {id = row.id, row = row, map = map, spot = spot, waypoint = waypoint,
+            tracksQuest = tracksQuest, expires = GetTime() + ROUTE_TIMEOUT}
         arrival = nil
         if compact and compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
         navigation.pin:Hide()
@@ -3431,6 +3437,10 @@ events:SetScript("OnEvent", function(_, event, item)
         syncTrackers()
         C_Timer.After(1, syncTrackers)
     elseif event == "PLAYER_REGEN_ENABLED" then
+        if planning.deferredRouteWaypoint then
+            if not destination and ownsWaypoint(planning.deferredRouteWaypoint) then C_Map.ClearUserWaypoint() end
+            planning.deferredRouteWaypoint = nil
+        end
         syncTrackers()
         planning.refreshMapPanel()
     end
@@ -3445,7 +3455,10 @@ events:SetScript("OnEvent", function(_, event, item)
     if event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED" then
         if planning.mapQuest and planning.mapQuest.id == item then planning.mapQuest = nil end
         if destination and destination.id == item and destination.row.active then
-            if destination.waypoint and ownsWaypoint(destination.spot) and not InCombatLockdown() then C_Map.ClearUserWaypoint() end
+            if destination.waypoint and ownsWaypoint(destination.spot) then
+                if InCombatLockdown() then planning.deferredRouteWaypoint = destination.spot
+                else C_Map.ClearUserWaypoint() end
+            end
             destination = nil
             hideNavigation()
         end
