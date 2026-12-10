@@ -227,11 +227,10 @@ local function closest(spawns, context, best)
     return best
 end
 
-local function entityPoint(groups, context, objectives)
+local function entityPoint(groups, context)
     local best
     for group, db in ipairs({provider.Npc, provider.Object}) do
-        for _, entry in ipairs(groups and groups[group] or {}) do
-            local id = objectives and entry[1] or entry
+        for _, id in ipairs(groups and groups[group] or {}) do
             local candidate = closest(db.spawns(id), context, best)
             if candidate ~= best then
                 candidate.npc = db.name(id)
@@ -243,21 +242,73 @@ local function entityPoint(groups, context, objectives)
     return best
 end
 
-local function itemPoint(id, context, best)
-    local bestDrop = entityPoint({provider.Item.npcDrops(id), provider.Item.objectDrops(id)}, context)
-    if bestDrop and (not best or bestDrop.yards < best.yards) then return bestDrop end
-    return best
-end
-
-local function objectivePoint(id, context)
-    local db = provider.Quest
-    local objectives = db.objectives(id)
-    local best = entityPoint(objectives, context, true)
-    for _, item in ipairs(objectives and objectives[3] or {}) do
-        best = itemPoint(item[1], context, best)
+function planning.objectiveLocations(id, context, db)
+    local journal = C_QuestLog.GetQuestObjectives(id) or {}
+    local points, cells = {}, {}
+    local function add(index, map, x, y, npcID, npc, observed)
+        if not map or map <= 0 or not x or not y or x <= 0 or x > 100 or y <= 0 or y > 100 then return end
+        local cell = ("%d:%d:%d:%d"):format(index, map, math.floor(x / 2), math.floor(y / 2))
+        if cells[cell] then return end
+        cells[cell] = true
+        local point = mapPoint(map, x, y, context)
+        point.objective = noSecret(journal[index].text)
+        point.npcID, point.npc, point.approximate = npcID, npc, observed or nil
+        points[#points + 1] = point
     end
-    local trigger = db.triggerEnd(id)
-    return closest(trigger and trigger[2], context, best)
+    local function pending(objective)
+        if not objective or noSecret(objective.finished) ~= false then return false end
+        local required, fulfilled = noSecret(objective.numRequired), noSecret(objective.numFulfilled)
+        return not required or not fulfilled or fulfilled < required
+    end
+    for _, entry in ipairs(planning.questDB.objectives and planning.questDB.objectives[id] or {}) do
+        local index, kind, amount, entity, positions = unpack(entry)
+        local objective = journal[index]
+        local actual = objective and noSecret(objective.type)
+        if pending(objective) and (actual == kind or (actual == "object" and kind == "gameObject"))
+            and noSecret(objective.numRequired) == amount then
+            for _, point in ipairs(positions) do
+                add(index, point[1], point[2] / 100, point[3] / 100,
+                    (kind == "monster" or kind == "talkTo") and entity or nil, nil, true)
+            end
+        end
+    end
+    local mapped = db and db.objectives(id)
+    local function addEntities(index, entities, entityDB, isNPC)
+        for _, entity in ipairs(entities or {}) do
+            local name = entityDB.name(entity)
+            for area, spawns in pairs(entityDB.spawns(entity) or {}) do
+                local map = areaMaps and (areaMaps[area] or areaMaps[parentAreas[area]])
+                for _, spot in ipairs(spawns) do
+                    add(index, map, spot[1], spot[2], isNPC and entity or nil, name, true)
+                end
+            end
+        end
+    end
+    if mapped then
+        for group, kind in ipairs({"monster", "object", "item"}) do
+            local indices = {}
+            for index, objective in ipairs(journal) do
+                local actual = noSecret(objective.type)
+                if actual == kind or (group == 2 and actual == "gameObject") then indices[#indices + 1] = index end
+            end
+            local entries = mapped[group] or {}
+            if #indices == #entries then
+                for offset, index in ipairs(indices) do
+                    local entity = entries[offset][1]
+                    if pending(journal[index]) and entity then
+                        if group == 3 then
+                            addEntities(index, provider.Item.npcDrops(entity), provider.Npc, true)
+                            addEntities(index, provider.Item.objectDrops(entity), provider.Object, false)
+                        else
+                            addEntities(index, {entity}, group == 1 and provider.Npc or provider.Object, group == 1)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(points, function(a, b) return a.yards < b.yards end)
+    return points
 end
 
 local function collectProgress(id)
@@ -363,6 +414,8 @@ local function gearUpgrade(item, level)
     if not name or not minimum or minimum > level + 4 then return end
     local role, profile = playerRole()
     if not canUseGear(equip, class, subclass, profile.class, level) then return end
+    local mainHand = GetInventoryItemLink("player", 16)
+    if slots[equip][1] == 17 and mainHand and select(9, C_Item.GetItemInfo(mainHand)) == "INVTYPE_2HWEAPON" then return end
     local weights = roleWeights[role] or roleWeights.caster
     local value, metrics = gearPoint(link, weights, equip)
     if value <= 0 then return end
@@ -472,15 +525,20 @@ local function makeQuest(id, info, context, allowNoSpot)
     local ready = active and C_QuestLog.ReadyForTurnIn(id) == true
     local left, total, lines, pending = 0, 0, {}, {}
     if active then left, total, lines, pending = collectProgress(id) end
-    local spot, handIn
+    local spot, handIn, objectiveSpots
+    if active and not ready and left > 0 then objectiveSpots = planning.objectiveLocations(id, context, db) end
     if river then
         spot = riverPoint(id, river, active, ready, context)
         handIn = riverPoint(id, river, true, true, context)
     elseif db then
         handIn = entityPoint(db.finishedBy(id), context)
         if ready then spot = handIn
-        elseif active then spot = objectivePoint(id, context)
-        else spot = entityPoint(db.startedBy(id), context) end
+        elseif not active then spot = entityPoint(db.startedBy(id), context) end
+    end
+    if not spot and objectiveSpots then spot = objectiveSpots[1] end
+    if active and not ready and not spot and db then
+        local trigger = db.triggerEnd(id)
+        spot = closest(trigger and trigger[2], context)
     end
     if observed then
         handIn = handIn or planning.observedPoint(observed[7], context)
@@ -490,6 +548,11 @@ local function makeQuest(id, info, context, allowNoSpot)
         end
     end
     if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
+    local cellarGuide = (active or id ~= 94727) and cellarInstructions[id]
+    if cellarGuide and active and not ready then
+        spot = mapPoint(RIVERGLADES, cellar[1], cellar[2], context)
+        spot.npc = L(cellar[3])
+    end
     if not active and not spot and not allowNoSpot then return end
     local title = info and info.title or C_QuestLog.GetTitleForQuestID(id)
     if not title or title == "" then title = (river and L(river[2])) or (db and db.GetRaw(id, "name")) end
@@ -512,11 +575,11 @@ local function makeQuest(id, info, context, allowNoSpot)
         if group then minutes = minutes + 9 end
         if level > context.level + 2 then minutes = minutes + (level - context.level - 2) * 1.6 end
     end
-    local cellarGuide = (active or id ~= 94727) and cellarInstructions[id]
     return {
         id = id, title = title, level = level, active = active, ready = ready, left = left, total = total,
-        lines = lines, pending = pending, spot = spot, xp = xp, gold = gold, group = group, minutes = minutes,
-        cellarGuide = cellarGuide and L(cellarGuide), cellarRoute = cellarGuide and cellar or nil,
+        lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots,
+        xp = xp, gold = gold, group = group, minutes = minutes,
+        cellarGuide = cellarGuide and not ready and L(cellarGuide), cellarRoute = cellarGuide and not ready and cellar or nil,
         observedStart = not active and observed and #observed[6] > 0,
         handIn = handIn, upgrade = active and context.includeGear and (questItemReward(id, context.level)
             or planning.rewardUpgrade(id, context.level)) or nil,
@@ -667,17 +730,20 @@ local function auctionRows(level)
     for _, id in ipairs(marketItems) do
         local item = gearUpgrade(id, level)
         if item then
-            local price = api and api.GetAuctionPriceByItemID(ADDON, id)
+            local price = api and api.GetAuctionPriceByItemID and api.GetAuctionPriceByItemID(ADDON, id)
             if price and price <= 0 then price = nil end
-            local age = api and api.GetAuctionAgeByItemID(ADDON, id)
+            local age = api and api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON, id)
             local observed = snapshot[id]
-            local observedAge = observed and math.max(0, math.floor((now - observed.at) / 86400))
-            if observed and (not price or not age or observedAge <= age) then
-                price, age = observed.price, observedAge
+            local elapsed = observed and type(observed.at) == "number" and math.max(0, now - observed.at)
+            local observedAge = elapsed and math.floor(elapsed / 86400)
+            if observedAge and type(observed.price) == "number" and observed.price > 0
+                and (not price or not age or observedAge <= age) then
+                price, age, item.priceSeconds = observed.price, observedAge, elapsed
                 item.ownPrice = true
             end
             item.price, item.age = price, age
-            item.affordable = price and age and age <= 1 and price <= GetMoney() and item.level <= level
+            item.priceFresh = price and (item.ownPrice and elapsed < 86400 or not item.ownPrice and age == 0)
+            item.affordable = item.priceFresh and price <= GetMoney() and item.level <= level
             rows[#rows + 1] = item
         end
     end
@@ -723,10 +789,19 @@ local function auctionActivity()
     return (L("Визит к аукционисту — %s   •   Обновление цен — %s")):format(visited, updated)
 end
 
+function planning.priceAge(row)
+    local seconds = row.priceSeconds
+    if seconds and seconds < 60 then return L("только что") end
+    if seconds and seconds < 3600 then return L("%d мин. назад"):format(math.floor(seconds / 60)) end
+    if seconds and seconds < 86400 then return L("%d ч. назад"):format(math.floor(seconds / 3600)) end
+    if row.age == 0 then return L("сегодня") end
+    if row.age then return L("%d дн. назад"):format(row.age) end
+    return L("возраст неизвестен")
+end
+
 local function priceCaption(row)
     if not row.price then return L("Цена неизвестна") end
-    local freshness = row.age == 0 and L("сегодня") or (row.age and L("%d дн. назад"):format(row.age) or L("возраст неизвестен"))
-    return rewardCoins(row.price) .. "  •  " .. freshness
+    return rewardCoins(row.price) .. "  •  " .. planning.priceAge(row)
 end
 
 local function questScore(q)
@@ -779,7 +854,8 @@ local function rankQuest(row, level)
         row.gearRoute = true
         rank, short, reason = 1, L("Цепочка на кольцо"), row.chainNote
     elseif row.ready and distance and (distance <= 1800 or rewardPace >= 700) then
-        rank, short, reason = 1, L("Готово к сдаче"), L("Все цели закрыты. Награду можно забрать сразу после дороги.")
+        rank, short, reason = 1, distance <= 1800 and L("Сдать рядом") or L("Готово к сдаче"),
+            L("Все цели закрыты. Награду можно забрать сразу после дороги.")
     elseif gear and distance and (gear.gain >= 5 or distance <= 2600) then
         rank, short, reason = 1, L("Полезная вещь"), L("Подходящая награда для твоей экипировки: %s."):format(gear.name)
     elseif gear then
@@ -807,6 +883,13 @@ local function rankQuest(row, level)
         rank, short, reason = 2, L("Есть опыт"), L("Задание принесёт опыт, но зелёные варианты сейчас выгоднее по времени или награде.")
     end
     row.priority, row.priorityShort, row.priorityReason = rank, short, reason
+end
+
+function planning.priorityEvidence(row)
+    if not row.spot or not row.spot.measured then return nil end
+    local minutes = math.max(1, math.floor(row.minutes + 0.5))
+    if row.xpRate then return L("≈%d мин. · %d опыта/мин."):format(minutes, row.xpRate) end
+    return L("≈%d мин."):format(minutes)
 end
 
 local function sortPriority(rows)
@@ -849,8 +932,8 @@ local function draw(rows, note)
         elseif row and (mode == 4 or mode == CHARACTER) then
             button.title:SetText(row.name)
             local price = row.price and rewardCoins(row.price) or L("нет цены")
-            local freshness = row.age == 0 and L("сегодня") or (row.age and L("%d дн. назад"):format(row.age)) or L("возраст неизвестен")
-            local budget = row.price and row.age and row.age <= 1 and row.price - GetMoney()
+            local freshness = row.price and planning.priceAge(row) or L("нет цены")
+            local budget = row.priceFresh and row.price - GetMoney()
             if budget and budget > 0 then freshness = L("не хватает %s"):format(rewardCoins(budget)) end
             if row.affordable then freshness = L("по карману") .. " • " .. freshness end
             button.detail:SetWidth(207)
@@ -1370,6 +1453,14 @@ local function showCardPreview(card, row, gearView)
     card.itemButton:SetShown(item ~= nil)
     card.itemButton.item = item
     card.itemButton.icon:SetTexture(item and item.icon or nil)
+    if card.compareArrow then card.compareArrow:SetShown(item ~= nil and #(item.worn or {}) > 0) end
+    for index, tile in ipairs(card.wornItems or {}) do
+        local link = item and item.worn and item.worn[index]
+        local icon = link and C_Item.GetItemInfoInstant and select(5, C_Item.GetItemInfoInstant(link))
+        tile.link = link
+        tile.icon:SetTexture(icon or 134400)
+        tile:SetShown(link ~= nil)
+    end
     for _, text in ipairs(card.previewText) do text:SetWidth(visible and 183 or 297) end
     if card.preview.isGear == gearView and card.preview.link == (item and item.link)
         and card.preview.npc == npc then return end
@@ -1416,7 +1507,7 @@ drawDetails = function(row)
     card.characterToggle:SetShown(mode == CHARACTER)
     card.primary:SetShown(row ~= nil)
     card.track:SetShown(row and row.active or false)
-    card.reward:SetShown(row and (row.upgrade or row.xp or row.price) ~= nil or false)
+    card.reward:SetShown(row and (mode == 4 or (row.upgrade or row.xp or row.price) ~= nil) or false)
     if mode == CHARACTER then
         local role, profile = playerRole()
         local build = profile.talent and (L("%s · %d очк.")):format(profile.talent, profile.points) or L("Ветка пока не определена")
@@ -1465,8 +1556,10 @@ drawDetails = function(row)
         card.heading:SetText(row.name)
         card.summary:SetText(L("Требуется уровень %d"):format(row.level) .. "\n" .. L("+%.1f к оценке"):format(row.gain))
         card.reward:SetText(priceCaption(row))
-        card.objectives:SetText(L("В кошельке %s"):format(rewardCoins(GetMoney())))
-        card.note:SetText(L("Актуальные лоты увидишь через поиск у аукциониста."))
+        card.objectives:SetText(planning.gearComparison(row))
+        card.note:SetText(row.priceFresh and row.price > GetMoney()
+            and L("До покупки не хватает %s"):format(rewardCoins(row.price - GetMoney()))
+            or L("В кошельке %s"):format(rewardCoins(GetMoney())))
         card.primary.label:SetText(L("Поиск на аукционе"))
         card.primary:SetEnabled(true)
         return
@@ -1497,7 +1590,7 @@ drawDetails = function(row)
     local status = statusFor(row)
     local priority = priorities[row.priority]
     local red, green, blue = unpack(priority.color)
-    card.kicker:SetText(status .. "  •  " .. L(priority.label))
+    card.kicker:SetText(L(priority.label) .. "  •  " .. (row.priorityShort or status))
     card.kicker:SetTextColor(red, green, blue)
     card.accent:SetColorTexture(red, green, blue, 0.85)
     card.heading:SetText(row.title)
@@ -1525,7 +1618,9 @@ drawDetails = function(row)
     else
         card.objectives:SetText(table.concat(objectives, "\n"))
     end
-    card.note:SetText(row.note or "")
+    local evidence = planning.priorityEvidence(row)
+    local why = row.priorityReason or row.note or ""
+    card.note:SetText(why .. (evidence and ("\n" .. evidence) or ""))
     card.primary.label:SetText(L("Поставить метку"))
     card.primary:SetEnabled(row.spot ~= nil)
     card.track.label:SetText(row.active and C_QuestLog.GetQuestWatchType(row.id) and L("Скрыть из трекера") or L("Отслеживать"))
@@ -1991,12 +2086,33 @@ local function createPanel()
     card.target:SetPortraitZoom(0.35)
     card.itemButton = CreateFrame("Button", nil, card.preview)
     card.itemButton:SetFrameLevel(card.hero:GetFrameLevel() + 2)
-    card.itemButton:SetPoint("BOTTOM", 0, 7)
+    card.itemButton:SetPoint("BOTTOMRIGHT", -5, 6)
     card.itemButton:SetSize(29, 29)
     card.itemButton.icon = card.itemButton:CreateTexture(nil, "ARTWORK")
     card.itemButton.icon:SetAllPoints()
     card.itemButton:SetScript("OnEnter", function(self) compareItem(self, self.item) end)
     card.itemButton:SetScript("OnLeave", GameTooltip_Hide)
+    card.compareArrow = card.itemButton:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    card.compareArrow:SetPoint("RIGHT", card.itemButton, "LEFT", -2, 0)
+    card.compareArrow:SetText("›")
+    card.wornItems = {}
+    for index = 1, 2 do
+        local tile = CreateFrame("Button", nil, card.preview)
+        tile:SetFrameLevel(card.hero:GetFrameLevel() + 2)
+        tile:SetPoint("BOTTOMRIGHT", -41 - (index - 1) * 29, 6)
+        tile:SetSize(25, 25)
+        tile.icon = tile:CreateTexture(nil, "ARTWORK")
+        tile.icon:SetAllPoints()
+        tile:SetScript("OnEnter", function(self)
+            if not self.link then return end
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetHyperlink(self.link)
+            GameTooltip:AddLine(L("Сейчас надето"), 0.63, 0.93, 0.76)
+            GameTooltip:Show()
+        end)
+        tile:SetScript("OnLeave", GameTooltip_Hide)
+        card.wornItems[index] = tile
+    end
     card.preview:Hide()
     card.primary = control(card, L("Поставить метку"), 148, function()
         if not panel.selected or InCombatLockdown() then return end
@@ -2324,7 +2440,11 @@ function planning.atlasQuests(mapID, requested)
         if not row or seen[row.id] then return end
         local spot = row.spot
         if not spot or spot.map ~= mapID then
-            spot = row.active and pins[row.id] or nil
+            spot = nil
+            for _, objective in ipairs(row.objectiveSpots or {}) do
+                if objective.map == mapID then spot = objective; break end
+            end
+            spot = spot or (row.active and pins[row.id] or nil)
             local questMap = spot and mapID or row.mapID
             if not combat and not questMap and row.active and not row.spot then
                 questMap = GetQuestUiMapID and noSecret(GetQuestUiMapID(row.id))
@@ -2338,9 +2458,12 @@ function planning.atlasQuests(mapID, requested)
         end
         seen[row.id], rows[#rows + 1] = true, row
     end
-    add(requested)
+    for _, row in ipairs(active) do
+        if requested and row.id == requested.id then add(row); break end
+    end
+    if not (requested and requested.active) or combat then add(requested) end
     for _, row in ipairs(active) do add(row) end
-    for _, row in ipairs(visibleRows) do add(row) end
+    for _, row in ipairs(visibleRows) do if not row.active then add(row) end end
     return rows
 end
 
@@ -2546,8 +2669,9 @@ local function showQuestTooltip(owner, quest)
     if quest.chainNote and quest.chainNote ~= quest.priorityReason then
         GameTooltip:AddLine(quest.chainNote, 0.74, 0.85, 0.88, true)
     end
-    if quest.xpRate then
-        GameTooltip:AddLine((L("Примерно %d опыта/мин с дорогой")):format(quest.xpRate), 0.71, 0.81, 0.86)
+    local evidence = planning.priorityEvidence(quest)
+    if evidence then
+        GameTooltip:AddLine(evidence, 0.71, 0.81, 0.86)
     end
     GameTooltip:AddLine(L("ЛКМ — раскрыть задание. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
     GameTooltip:Show()
@@ -2587,7 +2711,7 @@ drawCompact = function(rows, emptyMessage)
         card.mapButton.label:SetText(L("На карте"))
         local detailKind = compact.detailKind
         card.status:SetText(detailKind == "arrived" and L("У цели") or
-            (detailKind == "unmapped" and L("Точная точка неизвестна") or ""))
+            (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
     end
     compact.arrival:SetShown(arrival ~= nil)
     compact:SetHeight(baseHeight + limit * 36 + extra)
@@ -2614,8 +2738,7 @@ drawCompact = function(rows, emptyMessage)
             button.title:SetText(("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(r, g, b)
             button.detail:SetTextColor(r, g, b)
-            local giver = not row.active and row.spot and row.spot.npc
-            button.detail:SetText(giver and not row.chainReward and L("Взять у %s"):format(giver) or row.priorityShort)
+            button.detail:SetText(row.priorityShort)
             local reward = questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
@@ -3267,6 +3390,9 @@ events:SetScript("OnEvent", function(_, event, item)
         offset = 0
     end
     if event == "PLAYER_EQUIPMENT_CHANGED" and panel then panel.card.preview.isGear = nil end
+    if event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED" then
+        addon.RefreshAtlasQuests()
+    end
     if refreshQueued or not ((panel and panel:IsShown()) or (compact and compact:IsShown())) then return end
     refreshQueued = true
     C_Timer.After(0.35, function()

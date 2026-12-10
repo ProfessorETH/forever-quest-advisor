@@ -6,6 +6,7 @@ local setMap
 local assets = "Interface\\AddOns\\" .. addonName .. "\\"
 local localMapTextures = "Interface\\AddOns\\ForeverQuestAdvisorHD\\Textures\\"
 local PAGE_SIZE = 6
+local MAX_OBJECTIVE_PINS = 16
 local MAP_WIDTH, MIN_MAP_HEIGHT, MAX_MAP_HEIGHT = 638, 354, 465
 local TURN = 2 * math.pi
 local QUEST_DETAIL_HEIGHT = 148
@@ -402,6 +403,9 @@ local function drawGeometry()
     for _, pin in ipairs(atlas.pins) do
         if pin.row then place(pin, pin.row.spot.x / 100, pin.row.spot.y / 100) end
     end
+    for _, pin in ipairs(atlas.objectivePins) do
+        if pin.spot then place(pin, pin.spot.x / 100, pin.spot.y / 100) end
+    end
     if atlas.player.x then place(atlas.player, atlas.player.x, atlas.player.y) end
     if atlas.waypoint.x then place(atlas.waypoint, atlas.waypoint.x, atlas.waypoint.y) end
     placePinCaption()
@@ -448,6 +452,17 @@ local function updatePositionText()
     local wx, wy = coordinates(point)
     atlas.waypoint:SetShown(atlas.layer ~= nil and wx ~= nil and wy ~= nil)
     if atlas.waypoint:IsShown() then
+        local matchingPin, closest = nil, 0.001
+        for _, pin in ipairs(atlas.pins) do
+            if pin:IsShown() and pin.row then
+                local spot = pin.row.spot
+                local distance = math.abs(wx - spot.x / 100) + math.abs(wy - spot.y / 100)
+                if distance < closest then matchingPin, closest = pin, distance end
+            end
+        end
+        local size = matchingPin and matchingPin.icon:GetWidth() + 11 or 18
+        atlas.waypoint:SetSize(size, size)
+        if matchingPin then wx, wy = matchingPin.row.spot.x / 100, matchingPin.row.spot.y / 100 end
         if wx ~= atlas.waypoint.x or wy ~= atlas.waypoint.y then place(atlas.waypoint, wx, wy) end
         atlas.waypoint.x, atlas.waypoint.y = wx, wy
     else
@@ -476,13 +491,18 @@ local function sizeAtlas()
         fullHeight / 2 + (offset and offset[2] / scale or 0))
 end
 
+local function pinAlpha(pin)
+    if atlas.selected and pin.row.id == atlas.selected.id then return 1 end
+    return pin.row.active and not pin.row.ready and 0.8 or 0.92
+end
+
 local function updatePinFocus()
     local marker
     for _, pin in ipairs(atlas.pins) do
         local selected = pin.row and atlas.selected and pin.row.id == atlas.selected.id
         if selected and pin:IsShown() then marker = pin end
         if pin.row then
-            pin:SetAlpha(selected and 1 or 0.92)
+            pin:SetAlpha(pinAlpha(pin))
         end
     end
     atlas.selectedMarker = marker
@@ -492,6 +512,54 @@ local function updatePinFocus()
         placePinCaption()
     else
         atlas.pinCaption:Hide()
+    end
+end
+
+local function createObjectivePin()
+    local pin = CreateFrame("Button", nil, atlas.art)
+    pin:SetFrameLevel(atlas.art:GetFrameLevel() + 1)
+    pin:SetSize(14, 14)
+    pin:RegisterForClicks("RightButtonUp")
+    local dot = pin:CreateTexture(nil, "ARTWORK")
+    dot:SetAllPoints()
+    dot:SetTexture(assets .. "AtlasObjectiveDot.tga")
+    pin:SetScript("OnEnter", function(self)
+        if not self.spot then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.spot.objective or atlas.selected.title)
+        GameTooltip:AddLine(L("Цель замечена здесь") .. ("  %.1f, %.1f"):format(self.spot.x, self.spot.y), 0.79, 0.93, 0.81)
+        GameTooltip:AddLine(L("ПКМ — маршрут"), 0.87, 0.76, 0.57)
+        GameTooltip:Show()
+    end)
+    pin:SetScript("OnLeave", GameTooltip_Hide)
+    pin:SetScript("OnClick", function(self)
+        if not self.spot or not atlas.selected or InCombatLockdown() then return end
+        local row = {}
+        for key, value in pairs(atlas.selected) do row[key] = value end
+        row.spot, row.cellarRoute = self.spot, nil
+        atlas:Hide()
+        atlas.actions.navigate(row)
+    end)
+    return pin
+end
+
+local function drawObjectives(row)
+    local count = 0
+    local primary = row and row.spot
+    for _, spot in ipairs(row and not row.ready and atlas.layer and row.objectiveSpots or {}) do
+        if spot.map == atlas.mapID and (not primary or primary.map ~= spot.map
+            or math.abs(primary.x - spot.x) + math.abs(primary.y - spot.y) > 2) then
+            count = count + 1
+            local pin = atlas.objectivePins[count] or createObjectivePin()
+            atlas.objectivePins[count], pin.spot = pin, spot
+            place(pin, spot.x / 100, spot.y / 100)
+            pin:Show()
+            if count == MAX_OBJECTIVE_PINS then break end
+        end
+    end
+    for i = count + 1, #atlas.objectivePins do
+        atlas.objectivePins[i].spot = nil
+        atlas.objectivePins[i]:Hide()
     end
 end
 
@@ -531,6 +599,7 @@ local function drawList()
         end
     end
     local row = not atlas.showZones and atlas.selected
+    drawObjectives(row)
     local showDetail = not not row
     atlas.route:SetEnabled(not InCombatLockdown())
     if atlas.detail:IsShown() ~= showDetail then
@@ -541,7 +610,8 @@ local function drawList()
         atlas.detail.title:SetText(row.title)
         local mapID = row.spot and row.spot.map or row.mapID
         local map = mapID and C_Map.GetMapInfo(mapID)
-        atlas.detail.region:SetText(map and map.name or L("Область неизвестна"))
+        atlas.detail.region:SetText(map and (map.name .. (not row.spot and (" · " .. L("Точная точка неизвестна")) or ""))
+            or L("Область неизвестна"))
         atlas.detail.goal:SetText(atlas.actions.describe(row))
         atlas.detail.story:SetStory(atlas.actions.story and atlas.actions.story(row) or "")
         atlas.detail.reward:SetText(atlas.actions.rewards(row))
@@ -566,6 +636,7 @@ end
 
 local function createQuestPin()
     local pin = CreateFrame("Button", nil, atlas.art)
+    pin:SetFrameLevel(atlas.art:GetFrameLevel() + 2)
     pin:SetSize(28, 28)
     pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     pin.icon = pin:CreateTexture(nil, "ARTWORK")
@@ -579,7 +650,7 @@ local function createQuestPin()
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", function(self)
-        self:SetAlpha(atlas.selected == self.row and 1 or 0.92)
+        if self.row then self:SetAlpha(pinAlpha(self)) end
         GameTooltip_Hide()
     end)
     return pin
@@ -783,7 +854,7 @@ local function createAtlas()
     window.art = CreateFrame("Frame", nil, canvas)
     window.art:SetFrameLevel(window.warmer:GetFrameLevel() + 1)
     window.art:SetPoint("CENTER")
-    window.tiles, window.originalTiles, window.pins, window.explored = {}, {}, {}, {}
+    window.tiles, window.originalTiles, window.pins, window.explored, window.objectivePins = {}, {}, {}, {}, {}
     window.highlight = window.art:CreateTexture(nil, "OVERLAY")
     window.highlight:SetBlendMode("ADD")
     window.highlight:SetAlpha(0.8)
@@ -800,11 +871,12 @@ local function createAtlas()
     window.pinCaption = CreateFrame("Frame", nil, window.art)
     window.pinCaption:SetFrameLevel(window.art:GetFrameLevel() + 9)
     window.pinCaption:SetSize(204, 21)
-    fill(window.pinCaption, "BACKGROUND", {0.12, 0.074, 0.035, 0.94})
     window.pinCaption.text = caption(window.pinCaption, "GameFontHighlightSmall", 188)
     window.pinCaption.text:SetPoint("CENTER")
     window.pinCaption.text:SetJustifyH("CENTER")
     window.pinCaption.text:SetWordWrap(false)
+    window.pinCaption.text:SetShadowColor(0.06, 0.04, 0.02, 1)
+    window.pinCaption.text:SetShadowOffset(1, -1)
     window.pinCaption:Hide()
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
@@ -823,20 +895,10 @@ local function createAtlas()
     window.player.arrow:SetPoint("CENTER")
     window.player.arrow:SetTexture(assets .. "AtlasPlayer.tga")
     window.waypoint = CreateFrame("Frame", nil, window.art)
-    window.waypoint:SetFrameLevel(window.art:GetFrameLevel() + 5)
-    window.waypoint:SetSize(45, 45)
-    for _, corner in ipairs({"TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT"}) do
-        for _, vertical in ipairs({false, true}) do
-            local stroke = window.waypoint:CreateTexture(nil, "ARTWORK")
-            stroke:SetPoint(corner)
-            stroke:SetSize(vertical and 3 or 11, vertical and 11 or 3)
-            stroke:SetColorTexture(1, 0.76, 0.36, 1)
-        end
-    end
-    local waypointMark = caption(window.waypoint, "GameFontNormalLarge", 25)
-    waypointMark:SetPoint("CENTER")
-    waypointMark:SetJustifyH("CENTER")
-    waypointMark:SetText("+")
+    window.waypoint:SetFrameLevel(window.art:GetFrameLevel() + 1)
+    local routeRing = window.waypoint:CreateTexture(nil, "ARTWORK")
+    routeRing:SetAllPoints()
+    routeRing:SetTexture(assets .. "AtlasRouteRing.tga", nil, nil, "LINEAR")
     window.noArt = caption(canvas, "GameFontNormal", 252)
     window.noArt:SetPoint("CENTER")
     window.noArt:SetJustifyH("CENTER")
@@ -1042,17 +1104,33 @@ local function createAtlas()
             loadExploration()
             drawGeometry()
         elseif event == "PLAYER_REGEN_ENABLED" then
-            if self.showJournal and self.actions.journal then self.journal = self.actions.journal() end
-            self.quests = self.actions.quests(self.mapID, self.selected)
-            drawPins()
-            drawList()
-            drawGeometry()
+            addon.RefreshAtlasQuests()
         else
             self.route:Disable()
         end
     end)
     tinsert(UISpecialFrames, window:GetName())
     window:Hide()
+end
+
+function addon.RefreshAtlasQuests()
+    if not atlas or not atlas:IsShown() or InCombatLockdown() or atlas.questRefreshQueued then return end
+    atlas.questRefreshQueued = true
+    C_Timer.After(0.2, function()
+        atlas.questRefreshQueued = nil
+        if not atlas:IsShown() or InCombatLockdown() then return end
+        local selected = atlas.selected
+        atlas.quests = atlas.actions.quests(atlas.mapID, selected)
+        if atlas.showJournal and atlas.actions.journal then atlas.journal = atlas.actions.journal() end
+        atlas.selected = nil
+        for _, row in ipairs(atlas.quests) do
+            if selected and row.id == selected.id then atlas.selected = row; break end
+        end
+        atlas.selected = atlas.selected or atlas.quests[1]
+        drawPins()
+        drawList()
+        drawGeometry()
+    end)
 end
 
 function addon.OpenAtlas(mapID, row, actions)

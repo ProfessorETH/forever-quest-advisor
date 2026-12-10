@@ -1,6 +1,14 @@
 local _, addon = ...
 
 local translations = {
+    ["Цель замечена здесь"] = {"Objective observed here", "Ziel hier beobachtet"},
+    ["Сдать рядом"] = {"Turn in nearby", "In der Nähe abgeben"},
+    ["≈%d мин. · %d опыта/мин."] = {"≈%d min · %d XP/min", "≈%d Min. · %d EP/Min."},
+    ["≈%d мин."] = {"≈%d min", "≈%d Min."},
+    ["только что"] = {"just now", "gerade eben"},
+    ["%d мин. назад"] = {"%d min ago", "vor %d Min."},
+    ["%d ч. назад"] = {"%d hr ago", "vor %d Std."},
+    ["Сейчас надето"] = {"Equipped", "Angelegt"},
     ["Выбери область"] = {"Choose a region", "Gebiet auswählen"},
     ["Выровнять под мини-картой"] = {"Align below the minimap", "Unter der Minikarte ausrichten"},
     ["Обзор на %s"] = {"Overview on %s", "Übersicht auf %s"},

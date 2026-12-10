@@ -1,6 +1,5 @@
-Обновлённый атлас для World of Warcraft: Forever.
+- На карте появились места выполнения незакрытых целей, а тонкое золотое кольцо показывает маршрут.
+- Короткие причины приоритета видны прямо в трекере. В обзоре есть пояснение и примерное время, если известна дорога.
+- В сравнениях видны надетые вещи, замена и разница характеристик. Аукцион показывает цену вместе с её давностью.
 
-- ЛКМ в трекере раскрывает цели. В карточке есть отдельные кнопки «Описание» и «На карте».
-- На карте сдача обозначается небольшим знаком вопроса, активная цель — кружком с точками.
-
-Left-click expands objectives in the tracker, with separate Description and On map buttons. Small quest turn-in and objective markers replace map numbers.
+The map shows observed locations for unfinished objectives. Quest priorities explain why a quest is worth doing now. Gear cards show equipped and suggested gear, stat differences, and auction price age.
