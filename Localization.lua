@@ -82,6 +82,7 @@ local translations = {
     ["Мобы %d–%d"] = {"Mobs %d–%d", "Gegner %d–%d"},
     ["Лут: %s"] = {"Loot: %s", "Beute: %s"},
     ["Цена добычи зависит от аукциона."] = {"Loot value varies with auction prices.", "Der Beutewert hängt von den Auktionspreisen ab."},
+    ["Добыча подтверждена наблюдениями. Темп респавна неизвестен."] = {"Drops observed. Respawn rate unknown.", "Beute beobachtet. Respawn-Zeit unbekannt."},
     ["Следующий шаг: %s"] = {"Next step: %s", "Nächster Schritt: %s"},
     ["Доступно с %d уровня"] = {"Available from level %d", "Ab Stufe %d verfügbar"},
     ["Условия начала пока не подтверждены."] = {"Starting requirements are unconfirmed.", "Die Startbedingungen sind noch unbestätigt."},

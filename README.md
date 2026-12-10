@@ -25,6 +25,8 @@
 
 QuestieDB расширяет покрытие меток, а Auctionator добавляет цены. Базовые функции доступны сразу после установки. Проект на CurseForge [проходит модерацию](https://www.curseforge.com/wow/addons/forever-quest-advisor).
 
+В текущей базе на GitHub **5 006 заданий**, **2 026 с точками выдачи или сдачи**, **1 199 с точками целей** и **121 наблюдавшееся место фарма**. Метки взяты из игровых наблюдений. Если по заданию есть данные только об одном этапе, остальные точки появятся по мере подтверждения. [Как устроена база](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/project.md)
+
 **English.** Quest priorities, map pins and gear comparisons for WoW Forever. Press **L** for the advisor, **M** for the atlas, and right-click a quest for directions.
 
 **Deutsch.** Questprioritäten, Kartenmarkierungen und Ausrüstungsvergleiche für WoW Forever. **L** öffnet die Übersicht, **M** den Atlas. Rechtsklick auf eine Quest startet die Wegführung.

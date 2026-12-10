@@ -228,6 +228,34 @@ function planning.observedPoint(entities, context)
     return best
 end
 
+function planning.travelMinutes(from, to)
+    if not from or not to then return end
+    if from.world and to.world and from.continent and from.continent == to.continent then
+        local north, west = from.world:GetXY()
+        local nextNorth, nextWest = to.world:GetXY()
+        return math.sqrt((north - nextNorth)^2 + (west - nextWest)^2) / 540
+    end
+    if from.map == to.map then
+        return math.sqrt((from.x - to.x)^2 + (from.y - to.y)^2) / 10
+    end
+end
+
+function planning.questTravel(id, start, handIn, context, active)
+    if not start then return 0 end
+    if not active then
+        local first = (planning.questDB.objectives and planning.questDB.objectives[id] or {})[1]
+        local best
+        for _, point in ipairs(first and first[5] or {}) do
+            local objective = mapPoint(point[1], point[2] / 100, point[3] / 100, context)
+            local approach = planning.travelMinutes(start, objective)
+            local finish = not handIn and 0 or planning.travelMinutes(objective, handIn)
+            if approach and finish and (not best or approach + finish < best) then best = approach + finish end
+        end
+        if best then return best end
+    end
+    return planning.travelMinutes(start, handIn) or 0
+end
+
 local function closest(spawns, context, best)
     for area, points in pairs(spawns or {}) do
         local map = areaMaps and (areaMaps[area] or areaMaps[parentAreas[area]])
@@ -588,9 +616,7 @@ local function makeQuest(id, info, context, allowNoSpot)
     if not ready then
         minutes = minutes + math.max(1.5, (active and left or 11) * 0.27)
         if not active then minutes = minutes + 1 end
-        if spot and handIn and spot.measured and handIn.measured then
-            minutes = minutes + math.sqrt((spot.north - handIn.north)^2 + (spot.east - handIn.east)^2) / 540
-        end
+        minutes = minutes + planning.questTravel(id, spot, handIn, context, active)
         if group then minutes = minutes + 9 end
         if level > context.level + 2 then minutes = minutes + (level - context.level - 2) * 1.6 end
     end
@@ -1099,19 +1125,8 @@ function planning.zoneRoutes(rows, context)
                 if not used[i] then
                     local spot = row.spot
                     local travel = spot.yards / 540
-                    local previousTravel = travel
-                    if last then
-                        if last.world and spot.world and last.continent == spot.continent then
-                            local north, west = last.world:GetXY()
-                            local nextNorth, nextWest = spot.world:GetXY()
-                            travel = math.sqrt((north - nextNorth)^2 + (west - nextWest)^2) / 540
-                        elseif last.map == spot.map then
-                            travel = math.sqrt((last.x - spot.x)^2 + (last.y - spot.y)^2) / 10
-                        else
-                            travel = 8
-                        end
-                    end
-                    local cost = math.max(0.35, row.minutes - previousTravel) + travel
+                    local cost = math.max(0.35, row.minutes - travel)
+                        + (last and (planning.travelMinutes(last, spot) or 8) or travel)
                     local score = (row.xp + (row.gold or 0) * 0.06 + (row.ready and 800 or 0)
                         + (row.upgrade and math.min(row.upgrade.gain * 120, 4500) or 0)) / cost
                     if not best or score > bestScore or (score == bestScore and row.id < list[best].id) then
@@ -1147,28 +1162,37 @@ function planning.zoneRoutes(rows, context)
 end
 
 function planning.farms(context)
-    local rows = {}
+    local rows, curated = {}, {}
     local role = playerRole()
-    for i, farm in ipairs(addon.farmSpots) do
-        local map, x, y, minimum, maximum, title, material, npc, warning, side = unpack(farm, 1, 10)
-        if (not side or context.side == side) and context.level >= minimum - 2 and context.level <= maximum + 5 then
+    local function add(id, map, x, y, minimum, maximum, title, material, npc, warning, side, observed)
+        if (not side or bit.band(side, context.side) ~= 0)
+            and context.level >= minimum - 2 and context.level <= maximum + 5 then
+            local key = ("%d:%d"):format(map, npc)
+            if observed and curated[key] then return end
+            if not observed then curated[key] = true end
             local spot = mapPoint(map, x, y, context)
             spot.npcID = npc
             local zone = C_Map.GetMapInfo(map)
             local loot = C_Item.GetItemNameByID and C_Item.GetItemNameByID(material)
             if not loot then loot = readItem(material) end
             rows[#rows + 1] = {
-                id = -100000 - i, category = "farm", title = L(title), level = minimum, spot = spot,
+                id = id, category = "farm", title = observed and title or L(title), level = minimum, spot = spot,
                 xp = 0, gold = 0, priority = role == "fire" and warning == "Цели невосприимчивы к огню." and 3 or 2,
                 summary = L("Мобы %d–%d"):format(minimum, maximum),
                 lines = {
                     ("%s  %.1f, %.1f"):format(zone and zone.name or "", x, y),
                     loot and L("Лут: %s"):format(loot) or L("Цена добычи зависит от аукциона."),
                 },
-                note = warning and L(warning) or L("Цена добычи зависит от аукциона."),
+                note = observed and L("Добыча подтверждена наблюдениями. Темп респавна неизвестен.")
+                    or (warning and L(warning) or L("Цена добычи зависит от аукциона.")),
                 score = math.abs(context.level - maximum) * 2 + spot.yards / 1800,
             }
         end
+    end
+    for i, farm in ipairs(addon.farmSpots) do add(-100000 - i, unpack(farm, 1, 10)) end
+    for i, farm in ipairs(planning.questDB.farms or {}) do
+        local map, x, y, minimum, maximum, title, material, npc, side = unpack(farm)
+        add(-200000 - i, map, x / 100, y / 100, minimum, maximum, title, material, npc, nil, side, true)
     end
     table.sort(rows, function(a, b)
         if a.priority ~= b.priority then return a.priority < b.priority end
@@ -1516,7 +1540,12 @@ local function showCardPreview(card, row, gearView)
         tryCardItem(card.hero)
     elseif npc then
         card.target:ClearModel()
-        card.target:SetCreature(npc)
+        local models = planning.questDB.models
+        if models and models[npc] and card.target.SetDisplayInfo then
+            card.target:SetDisplayInfo(models[npc])
+        else
+            card.target:SetCreature(npc)
+        end
     end
 end
 

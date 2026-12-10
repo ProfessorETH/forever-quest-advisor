@@ -3,9 +3,11 @@ import { writeFile } from "node:fs/promises";
 const revision = "af8630288080eb3b65c1f131ed19fe21afec1a98";
 const root = `https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/${revision}/data/wowf`;
 const builds = ["1.60.1.71309", "1.60.1.71346"];
-const quests = {}, entities = {};
-const sightings = {}, drops = new Map(), progress = {};
+const historicalBuilds = ["1.60.1.70790", "1.60.1.70959", "1.60.1.71037", "1.60.1.71091", "1.60.1.71139"];
+const quests = {}, entities = {}, farms = {};
+const sightings = {}, drops = new Map(), progress = {}, displays = {};
 const sides = {Alliance: 1, Horde: 2};
+const farmMaterials = [2589, 2592, 4306, 4338, 14047, 7067, 7068, 7070, 7079, 7080, 7082];
 const integer = value => Number.isSafeInteger(value) && value > 0;
 const quote = value => JSON.stringify(value.replace(/[\u0000-\u001f]/g, " "));
 const section = (name, records, format) => [
@@ -23,16 +25,68 @@ function addPositions(cells, positions) {
     }
 }
 
-for (const build of builds) {
-    const [questFile, npcFile, creatures, objectives, loot] = await Promise.all(
-        ["quests.enUS", "npcs", "creatures", "objectives", "loot"].map(async file => {
+async function loadBuild(build) {
+    return Promise.all(
+        ["quests.enUS", "npcs", "creatures", "objectives", "loot", "creature_details.enUS"].map(async file => {
         const response = await fetch(`${root}/${build}/${file}.json`);
+            if (response.status === 404 && file === "creature_details.enUS") return {};
         if (!response.ok) throw new Error(`${file} for ${build}: HTTP ${response.status}`);
         const json = await response.json();
-        if (json.meta?.license !== "CC BY 4.0") throw new Error(`Unexpected license for ${file}`);
+            if (json.meta?.license !== "CC BY 4.0" || json.meta.schemaVersion !== 1) {
+                throw new Error(`Unexpected license or schema for ${file}`);
+            }
         return json;
     }));
-    Object.assign(quests, questFile.quests);
+}
+
+function matchesQuest(id, snapshot) {
+    return quests[id]?.title && quests[id].title === snapshot[id]?.title;
+}
+
+function addFarm(source, entry, creatures) {
+    const npc = /^npc:(\d+)\|/.exec(source)?.[1];
+    const creature = npc && creatures[npc];
+    if (!creature?.name || !(creature.deaths >= 8) || creature.classifications?.length !== 1
+        || creature.classifications[0] !== "normal") return;
+    const levels = Object.keys(creature.levels ?? {}).map(Number).filter(integer);
+    if (!levels.length || Math.max(...levels) - Math.min(...levels) > 5) return;
+    let side = 0;
+    for (const [faction, bit] of Object.entries(sides)) {
+        const reactions = creature.reactions?.[faction];
+        if (reactions?.length && reactions.every(value => value >= 1 && value <= 3)) side |= bit;
+    }
+    if (!side) return;
+    const material = farmMaterials.filter(id => entry.items?.[id]?.drops >= 3)
+        .sort((a, b) => entry.items[b].drops - entry.items[a].drops)[0];
+    if (!material) return;
+    const points = new Map();
+    addPositions(points, entry.positions);
+    // Keep a compact cluster of distinct loot locations, rather than a single kill.
+    for (const [map, x, y] of points.values()) {
+        if (map < 1411 || map > 1452) continue;
+        const cluster = [...points.values()].filter(([m, a, b]) =>
+            m === map && Math.hypot(a - x, b - y) <= 850);
+        if (cluster.length < 3) continue;
+        const key = `${npc}:${map}`;
+        if (farms[key]?.count >= cluster.length) continue;
+        const average = index => Math.round(cluster.reduce((sum, point) => sum + point[index], 0) / cluster.length);
+        farms[key] = {count: cluster.length, row: [
+            map, average(1), average(2), Math.min(...levels), Math.max(...levels),
+            quote(creature.name), material, Number(npc), side,
+        ]};
+    }
+}
+
+const recent = await Promise.all(builds.map(loadBuild));
+for (const [catalog] of recent) Object.assign(quests, catalog.quests);
+for (const build of [...builds].reverse().concat([...historicalBuilds].reverse())) {
+    const [questFile, npcFile, creatures, objectives, loot, details] = recent[builds.indexOf(build)] ?? await loadBuild(build);
+    for (const [id, creature] of Object.entries(details.creatures ?? {})) {
+        if (displays[id]) continue;
+        const display = (creature.displays ?? []).filter(entry => integer(entry.displayId))
+            .sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))[0];
+        if (display) displays[id] = display.displayId;
+    }
     for (const [id, entry] of Object.entries(creatures.creatures)) {
         addPositions(sightings[id] ??= new Map(), entry.positions);
     }
@@ -40,6 +94,7 @@ for (const build of builds) {
         addPositions(sightings[-Number(id)] ??= new Map(), entry.positions);
     }
     for (const [id, entries] of Object.entries(objectives.quests)) {
+        if (!matchesQuest(id, questFile.quests)) continue;
         for (const [index, entry] of Object.entries(entries)) {
             const objective = questFile.quests[id]?.objectives?.[Number(index) - 1];
             if (!objective || objective.type !== entry.type || objective.amount !== entry.required) continue;
@@ -49,6 +104,7 @@ for (const build of builds) {
     }
     for (const [source, entry] of Object.entries(loot.sources)) {
         if (!/^(npc|object):\d+\|/.test(source)) continue;
+        addFarm(source, entry, creatures.creatures);
         for (const [item, record] of Object.entries(entry.items ?? {})) {
             if (record.drops > 0) {
                 if (!drops.has(item)) drops.set(item, new Map());
@@ -59,7 +115,9 @@ for (const build of builds) {
     for (const [kind, sign] of [["npcs", 1], ["objects", -1]]) {
         for (const [id, npc] of Object.entries(npcFile[kind])) {
             if (!integer(Number(id))) throw new Error(`Invalid entity ID: ${id}`);
-            if (!npc.offers && !npc.takes) continue;
+            const offers = Object.keys(npc.offers ?? {}).filter(quest => matchesQuest(quest, questFile.quests));
+            const takes = Object.keys(npc.takes ?? {}).filter(quest => matchesQuest(quest, questFile.quests));
+            if (!offers.length && !takes.length) continue;
             const key = sign * Number(id);
             const entity = entities[key] ??= {side: 0, places: new Map(), offers: {}, takes: {}};
             entity.side |= sides[npc.side] ?? 0;
@@ -69,8 +127,8 @@ for (const build of builds) {
                 const cell = `${point[0]}:${Math.round(point[1] / 100)}:${Math.round(point[2] / 100)}`;
                 if (!entity.places.has(cell)) entity.places.set(cell, point);
             }
-            Object.assign(entity.offers, npc.offers);
-            Object.assign(entity.takes, npc.takes);
+            for (const quest of offers) entity.offers[quest] = true;
+            for (const quest of takes) entity.takes[quest] = true;
         }
     }
 }
@@ -121,10 +179,18 @@ for (const [id, quest] of Object.entries(quests)) {
         (objectiveRows[id] ??= []).push([index, type, amount, objectId, [...cells.values()]]);
     }
 }
+const modelIDs = new Set(Object.keys(included).filter(id => Number(id) > 0));
+for (const {row} of Object.values(farms)) modelIDs.add(String(row[7]));
+for (const rows of Object.values(objectiveRows)) {
+    for (const [, type, , id] of rows) {
+        if (type === "monster" || type === "talkTo") modelIDs.add(String(id));
+    }
+}
+const models = Object.fromEntries([...modelIDs].filter(id => displays[id]).map(id => [id, displays[id]]));
 const lines = [
     "-- Generated by release/Import-QuestDB.mjs.",
     "-- Observations from Efficient Games (https://efficient.games), CC BY 4.0.",
-    `-- Source revision ${revision}. Quest titles are game identifiers.`,
+    `-- Source revision ${revision}. Observations: ${[...historicalBuilds, ...builds].join(", ")}.`,
     "local _, addon = ...",
     "addon.questDB = {}",
     ...section("quests", questRows, row => `{${row.join(", ")}}`),
@@ -132,7 +198,35 @@ const lines = [
         .map(pos => `{${pos}}`).join(", ")}}}`),
     ...section("objectives", objectiveRows, rows => `{${rows.map(([index, type, amount, entity, points]) =>
         `{${index}, ${quote(type)}, ${amount}, ${entity}, {${points.map(pos => `{${pos}}`).join(", ")}}}`).join(", ")}}`),
+    ...section("models", models, id => id),
+    "addon.questDB.farms = {",
+    ...Object.values(farms).map(({row}) => `    {${row.join(", ")}},`),
+    "}",
     "",
 ];
 await writeFile(new URL("../QuestDB.lua", import.meta.url), lines.join("\n"), "utf8");
-console.log(`${Object.keys(questRows).length} quests, ${Object.keys(locations).length} with observed endpoints, ${Object.keys(objectiveRows).length} with observed objectives.`);
+const withStarts = Object.values(questRows).filter(row => row[5] !== "{}").length;
+const withTurnIns = Object.values(questRows).filter(row => row[6] !== "{}").length;
+const withEndpoints = Object.values(questRows).filter(row => row[5] !== "{}" || row[6] !== "{}").length;
+console.log(`${Object.keys(questRows).length} quests, ${withEndpoints} with endpoints (${withStarts} starts, ${withTurnIns} turn-ins), ${Object.keys(objectiveRows).length} with objectives, ${Object.keys(farms).length} farm clusters.`);
+if (process.argv.includes("--coverage")) {
+    const zones = new Map(), missing = new Map();
+    const countPoint = (kind, id, [map]) => {
+        if (!zones.has(map)) zones.set(map, {starts: new Set(), turnIns: new Set(), objectives: new Set(), farms: new Set()});
+        zones.get(map)[kind].add(id);
+    };
+    for (const [id, row] of Object.entries(questRows)) {
+        const [starts, turnIns] = locations[id] ?? [[], []];
+        for (const entity of starts) for (const point of included[entity].places.values()) countPoint("starts", id, point);
+        for (const entity of turnIns) for (const point of included[entity].places.values()) countPoint("turnIns", id, point);
+        for (const [index, objective] of (quests[id].objectives ?? []).entries()) {
+            const found = objectiveRows[id]?.find(located => located[0] === index + 1);
+            if (found) for (const point of found[4]) countPoint("objectives", id, point);
+            else missing.set(objective.type, (missing.get(objective.type) ?? 0) + 1);
+        }
+    }
+    for (const [id, {row}] of Object.entries(farms)) countPoint("farms", id, row);
+    console.table(Object.fromEntries([...zones].sort(([a], [b]) => a - b).map(([map, records]) =>
+        [map, Object.fromEntries(Object.entries(records).map(([kind, ids]) => [kind, ids.size]))])));
+    console.log("Objective records without a point, by type:", Object.fromEntries(missing));
+}
