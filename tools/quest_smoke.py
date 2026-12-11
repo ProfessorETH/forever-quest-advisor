@@ -10,7 +10,7 @@ def part(a,b):
     i=s.index(a)
     return s[i:s.index(b,i)]
 lua.execute("""
-planning={}
+planning={atlasActions={}}
 Enum={UIMapType={Zone=3}}
 function CreateVector2D(x,y) return {GetXY=function() return x,y end} end
 C_Map={GetMapInfo=function(id) return {mapType=3} end,GetWorldPosFromMapPos=function(id,p) local x,y=p:GetXY();return id==1420 and 2 or 1,CreateVector2D(x*5000,y*5000) end}
@@ -40,7 +40,7 @@ assert(rgb(17)=='1.00 0.18 0.18')
 """)
 print("Colors OK")
 lua.execute(part("local function mapPoint","function planning.observedPoint")+part("function planning.zoneRoutes","\nend\n")+'\nend\n'+"""addon={}
-"""+Path("WorldLandmarks.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+part('function planning.travelLeg','local function refreshCompact')+"""
+"""+Path("WorldLandmarks.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+Path("Travel.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+part('function planning.travelLeg','local function refreshCompact')+"""
 C_Map.GetMapInfo=function(id) return {mapID=id,mapType=3,name='Zone '..id} end
 local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0),continent=1}
 compact={IsShown=function() return true end, body={IsShown=function() return true end}}
@@ -72,11 +72,19 @@ local function leg(map,target)
     ctx.map=map
     return planning.travelLeg(ctx,target)
 end
-assert(leg(1454,2548).spot.x==50.5 and leg(1411,1420).spot.x==51)
+assert(leg(1411,1434).spot.x==50.5 and leg(1411,1420).spot.x==51)
 assert(leg(1446,2548).spot.x==68.6)
 assert(not leg(1411,1455))
 ctx.side=1
-assert(not leg(1411,2548) and leg(1453,1455))
+assert(not leg(1411,1454) and leg(1453,1455))
+Enum.FlightPathFaction={Neutral=0,Horde=1,Alliance=2}
+local fps={[1434]={32.5,29.4},[1435]={46.1,54.8},[2548]={59,45}}
+C_TaxiMap={GetTaxiNodesForMap=function(id)
+    local p=fps[id]
+    if not p then return {} end
+    return {{position=CreateVector2D(p[1]/100,p[2]/100),nodeID=id,faction=1,isUndiscovered=false}}
+end}
+ForeverQuestAdvisorDB={travelFlights={[1434]={[1435]=true},[1435]={[2548]=true}}}
 ctx.side=2
 ctx.map=1411
 r.spot=mapPoint(2548,80,80,ctx)
@@ -97,10 +105,39 @@ planning.drawGuide(ctx)
 assert(destination.spot.x==32.5)
 ctx.map=1435
 planning.drawGuide(ctx)
-assert(destination.spot.x==46.1)
+assert(math.abs(destination.spot.x-46.1)<0.001)
 ctx.map=2548
 planning.drawGuide(ctx)
 assert(not planning.trip and destination.id==5 and not destination.transport)
+local count=0
+for side=1,2 do
+    local zones={}
+    for _,r in ipairs(roads) do for _,id in ipairs(r) do
+        if not cities[id] and (id~=1438 or side==1) then zones[id]=true end
+    end end
+    zones[2521]=true
+    for a in pairs(zones) do for b in pairs(zones) do
+        if a~=b then
+            local path=addon.travelPath(a,b,side)
+            assert(path and path[#path].to==b,a..' to '..b..' side '..side)
+            count=count+1
+        end
+    end end
+end
+print(count,'zone pairs')
+Enum.FlightPathState={Current=0,Reachable=1,Unreachable=2}
+C_Map.GetBestMapForUnit=function() return 1434 end
+C_TaxiMap.GetAllTaxiNodes=function() return {{nodeID=1434,state=0},{nodeID=1435,state=1},{nodeID=2548,state=2}} end
+learn()
+assert(ForeverQuestAdvisorDB.travelFlights[1434][1435] and not ForeverQuestAdvisorDB.travelFlights[1434][2548])
+cache=nil
+fps[1435]=nil
+assert(addon.travelPath(1434,2548,2)[1].kind~='Полёт')
+function IsPlayerSpell(id) return id==3567 end
+function GetItemCount() return 1 end
+assert(addon.travelPath(1434,1454,2)[1].kind=='Телепорт')
+function GetItemCount() return 0 end
+assert(addon.travelPath(1434,1454,2)[1].kind~='Телепорт')
 """)
 print("Local guide, travel, live offers, progress OK")
 lua.execute(part("function planning.autoQuest","events:SetScript(\"OnEvent\"")+"""

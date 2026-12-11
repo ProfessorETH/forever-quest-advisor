@@ -1256,6 +1256,8 @@ setMap = function(mapID, requested, preferAreas, keepJournal, keepView)
     if not info then return false end
     local changed = atlas.mapID ~= mapID
     atlas.mapID, atlas.parent = mapID, info.parentMapID
+    atlas.travel.text:SetText(L("В путь"))
+    atlas.travel:SetShown(not not (atlas.actions.travel and atlas.actions.travel(mapID, true)))
     if not keepJournal and not keepView then atlas.showJournal, atlas.page = false, 1 end
     if changed then
         atlas.zoom, atlas.panX, atlas.panY = 1, 0, 0
@@ -1483,6 +1485,10 @@ local function createAtlas()
     window.reveal:SetPoint("BOTTOMLEFT", 8, 8)
     window.reveal:SetFrameLevel(window.art:GetFrameLevel() + 16)
     window.reveal:Hide()
+    window.travel = button(canvas, 100, function() atlas.actions.travel(atlas.mapID) end)
+    window.travel:SetPoint("LEFT", window.reveal, "RIGHT", 5, 0)
+    window.travel:SetFrameLevel(window.reveal:GetFrameLevel())
+    window.travel:Hide()
     window.landmarks = {}
     window.searchLayer = CreateFrame("Frame", nil, window.art)
     window.searchLayer:SetAllPoints()

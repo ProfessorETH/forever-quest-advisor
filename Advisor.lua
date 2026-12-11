@@ -3062,7 +3062,10 @@ local function showQuestTooltip(owner, quest)
     for _, line in ipairs(questInstructions(quest)) do
         GameTooltip:AddLine("• " .. line, 0.93, 0.96, 1, true)
     end
-    if quest.travelTarget == 2548 and quest.leg and quest.leg.spot.map ~= 1446 then
+    if quest.leg then
+        for i = 3, #quest.leg.lines do GameTooltip:AddLine(quest.leg.lines[i], 1, 0.83, 0.45, true) end
+    end
+    if quest.travelTarget == 2548 and quest.leg and quest.leg.spot and quest.leg.spot.map ~= 1446 then
         GameTooltip:AddLine(L("Нет рейса? Из Танариса (68.6, 23.0) ходит корабль в Пороховой порт."), 1, 0.83, 0.45, true)
     end
     if quest.spot and not quest.leg then
@@ -3081,7 +3084,7 @@ local function showQuestTooltip(owner, quest)
     if quest.chainNote and quest.chainNote ~= quest.priorityReason then
         GameTooltip:AddLine(quest.chainNote, 0.74, 0.85, 0.88, true)
     end
-    local evidence = planning.priorityEvidence(quest)
+    local evidence = not quest.manualZone and planning.priorityEvidence(quest)
     if evidence then
         GameTooltip:AddLine(evidence, 0.71, 0.81, 0.86)
     end
@@ -3168,11 +3171,11 @@ drawCompact = function(rows, emptyMessage)
             button.rail:SetColorTexture(r, g, b, 0.95)
             button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and not row.liveOffer and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
-            button.title:SetText(row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
+            button.title:SetText(row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
                 or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
-            button.detail:SetText(row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
+            button.detail:SetText(row.manualZone and row.leg.action or row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
             local reward = questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
@@ -3190,42 +3193,37 @@ drawCompact = function(rows, emptyMessage)
     end
 end
 
--- Use only documented links. A flight path may still be locked for this character.
 function planning.travelLeg(context, target)
-    local source = context.map and planning.localZone(context.map)
+    local source = context.map
     if not source or source == target then return end
-    local function leg(map, x, y, action, nextStep)
-        return {key = map .. "/" .. x .. "/" .. y, spot = mapPoint(map, x, y, context),
-            action = action, nextStep = nextStep, coords = (map == 1411 and y == 12.7 and L("Северная площадка") .. "  " or "") .. ("%.1f, %.1f"):format(x, y)}
+    if source == 1454 and target ~= 1411 and target ~= 1454 then source = 1411 end
+    local path = addon.travelPath(source, target, context.side)
+    if not path then
+        source = planning.localZone(source)
+        path = addon.travelPath(source, target, context.side)
     end
-    local horde = context.side == 2
-    if horde and target == 2548 then
-        if source == 1434 then
-            return leg(1434, 32.5, 29.4, L("Гром’гол — к мастеру полётов"), L("Лети в Рог’мар через Каменор"))
-        elseif source == 1435 then
-            return leg(1435, 46.1, 54.8, L("Каменор — к мастеру полётов"), L("Лети в Рог’мар, если открыт"))
-        end
+    if not path then return end
+    local function describe(edge)
+        local name = edge.name and L(edge.name) or C_Map.GetMapInfo(edge.to).name
+        if edge.to == 1434 and edge.kind == "Дирижабль" then return L("Дирижабль до Гром’гола") end
+        return L(edge.kind) .. " — " .. name
     end
-    local faction = horde and "Horde" or context.side == 1 and "Alliance"
-    local via = horde and (source == 1411 or source == 1420) and (target == 2548 or target == 1435)
-    local to = via and 1434 or target
-    for _, link in ipairs(addon.worldLandmarks or {}) do
-        if link[1] == source and link[5] == to and (not link[6] or link[6] == faction) then
-            local info = C_Map.GetMapInfo(to)
-            local name = link[7] and L(link[7]) or (info and info.name)
-            if name then
-                local action = L(link[4]) .. " — " .. name
-                local nextStep = L("После прибытия следуй гиду")
-                if via then
-                    action = L("Дирижабль до Гром’гола")
-                    nextStep = target == 2548 and L("Полёт через Каменор в Рог’мар") or L("Из Гром’гола лети в Каменор")
-                elseif source == 1446 and target == 2548 then
-                    action = L("Корабль в Пороховой порт")
-                end
-                return leg(source, link[2], link[3], action, nextStep)
-            end
-        end
+    local e = path[1]
+    local coords = e.to == 2482 and L("Проверь доступ на Хиджал") or L("Ориентир по зоне")
+    local spot
+    if e.x then
+        spot = mapPoint(source, e.x, e.y, context)
+        coords = (source == 1411 and e.to == 1434 and L("Северная площадка") .. "  " or "") ..
+            ("%.1f, %.1f"):format(e.x, e.y)
+    elseif e.kind == "Телепорт" then
+        coords = L("Примени заклинание")
     end
+    local lines = {}
+    for i,edge in ipairs(path) do
+        lines[i] = i .. ". " .. describe(edge) .. (edge.x and ("  %.1f, %.1f"):format(edge.x,edge.y) or "")
+    end
+    return {key = table.concat(lines,"/") .. source, spot = spot, action = describe(e), coords = coords,
+        lines = lines, nextStep = lines[2] or L("После прибытия следуй гиду")}
 end
 
 function planning.tripStep(zone, context)
@@ -3264,6 +3262,18 @@ function planning.beginTrip(step)
     planning.drawGuide(questContext(false))
 end
 
+function planning.atlasActions.travel(map, preview)
+    if InCombatLockdown() then return end
+    local context = questContext(false)
+    local info = C_Map.GetMapInfo(map)
+    local leg = info and planning.travelLeg(context, map)
+    if preview then return leg end
+    if not leg then return end
+    addon.CloseAtlas()
+    planning.beginTrip({id = -map, title = info.name, level = context.level, xp = 0,
+        travelZone = info.name, travelTarget = map, travelXP = 0, leg = leg, manualZone = true})
+end
+
 function planning.tripRoute(context)
     local trip = planning.trip
     if not trip then return end
@@ -3273,20 +3283,32 @@ function planning.tripRoute(context)
         trip.key = nil
         return {step}
     end
-    if context.map and planning.localZone(context.map) == step.travelTarget then
+    if context.map and (context.map == step.travelTarget or planning.localZone(context.map) == step.travelTarget) then
         planning.cancelTrip()
         if not compact:IsShown() or not compact.body:IsShown() then
-            startNavigation(step, false)
+            if not step.manualZone then startNavigation(step, false) end
             return
         end
         compact.guideStep, arrival = nil, nil
-        planning.followGuide = true
+        planning.followGuide = not step.manualZone or nil
         return
     end
+    if trip.key and trip.source == context.map and trip.cache == addon.travelRevision then return {step} end
+    trip.source, trip.cache = context.map, addon.travelRevision
     local leg = planning.travelLeg(context, step.travelTarget)
     -- Transport loading screens and intermediate flight zones aren't destinations.
+    if not leg and context.map and C_Map.GetMapInfo(context.map) and C_Map.GetMapInfo(context.map).mapType == Enum.UIMapType.Zone then
+        planning.cancelTrip()
+        compact.guideStep, arrival = nil, nil
+        return
+    end
     if leg and leg.key ~= trip.key then
         trip.key, step.leg = leg.key, leg
+        if not leg.spot then
+            destination = nil
+            hideNavigation()
+            return {step}
+        end
         destination = {id = step.id, row = step, map = leg.spot.map, spot = leg.spot, transport = true}
         navigation.displayBearing, navigation.point = nil, nil
         navigation:SetAlpha(1)
@@ -3653,7 +3675,8 @@ local function createCompact()
     closeArrival:SetSize(22, 19)
     closeArrival:SetPoint("TOPRIGHT", -4, -3)
     local questMap = control(arrivalCard, "", 78, function()
-        if arrival then planning.openQuestMap(arrival) end
+        if arrival and arrival.manualZone then addon.OpenAtlas(arrival.travelTarget, nil, planning.atlasActions)
+        elseif arrival then planning.openQuestMap(arrival) end
     end)
     questMap:SetHeight(22)
     questMap:SetPoint("BOTTOMRIGHT", -6, 5)

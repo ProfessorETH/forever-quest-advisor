@@ -1,6 +1,13 @@
 local _, addon = ...
 
 local translations = {
+    ["Проверь доступ на Хиджал"] = {"Check Hyjal access", "Zugang zu Hyjal prüfen"},
+    ["По дороге"] = {"By road", "Straße"},
+    ["Полёт"] = {"Fly", "Flug"},
+    ["Проверь рейс"] = {"Check flight", "Flug prüfen"},
+    ["Телепорт"] = {"Teleport", "Teleport"},
+    ["Ориентир по зоне"] = {"Approximate zone route", "Grobe Zonenroute"},
+    ["Примени заклинание"] = {"Cast your teleport", "Teleport wirken"},
     ["Северная площадка"] = {"North platform", "Nordplattform"},
     ["Гром’гол — к мастеру полётов"] = {"Grom'gol flight master", "Flugmeister in Grom'gol"},
     ["Лети в Рог’мар через Каменор"] = {"Fly via Stonard to Rog'mar", "Über Steinard nach Rog'mar"},
