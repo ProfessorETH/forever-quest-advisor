@@ -1,6 +1,20 @@
 local _, addon = ...
 
 local translations = {
+    ["Северная площадка"] = {"North platform", "Nordplattform"},
+    ["Гром’гол — к мастеру полётов"] = {"Grom'gol flight master", "Flugmeister in Grom'gol"},
+    ["Лети в Рог’мар через Каменор"] = {"Fly via Stonard to Rog'mar", "Über Steinard nach Rog'mar"},
+    ["Каменор — к мастеру полётов"] = {"Stonard flight master", "Flugmeister in Steinard"},
+    ["Лети в Рог’мар, если открыт"] = {"Fly to Rog'mar if unlocked", "Nach Rog'mar, falls freigeschaltet"},
+    ["После прибытия следуй гиду"] = {"On arrival, follow the guide", "Nach Ankunft dem Guide folgen"},
+    ["Дирижабль до Гром’гола"] = {"Zeppelin to Grom'gol", "Zeppelin nach Grom'gol"},
+    ["Полёт через Каменор в Рог’мар"] = {"Fly via Stonard to Rog'mar", "Über Steinard nach Rog'mar"},
+    ["Из Гром’гола лети в Каменор"] = {"Fly from Grom'gol to Stonard", "Von Grom'gol nach Steinard"},
+    ["Корабль в Пороховой порт"] = {"Boat to Powderfuse Port", "Schiff nach Powderfuse Port"},
+    ["Нет рейса? Из Танариса (68.6, 23.0) ходит корабль в Пороховой порт."] = {"No flight? Take the boat from Tanaris (68.6, 23.0) to Powderfuse Port.", "Kein Flug? Nimm das Schiff von Tanaris (68.6, 23.0) nach Powderfuse Port."},
+    ["Стоп"] = {"Stop", "Stopp"},
+    ["В путь"] = {"Go", "Los"},
+    ["В пути"] = {"En route", "Unterwegs"},
     ["Соло с ~%d"] = {"Solo from ~%d", "Solo ab ~%d"},
     ["По уровню"] = {"Good fit", "Passend"},
     ["Перерос"] = {"Outleveled", "Zu niedrig"},

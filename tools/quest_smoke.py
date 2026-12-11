@@ -39,10 +39,11 @@ function GetQuestDifficultyColor(l) return {r=1,g=0,b=0} end
 assert(rgb(17)=='1.00 0.18 0.18')
 """)
 print("Colors OK")
-lua.execute(part("local function mapPoint","function planning.observedPoint")+part("function planning.zoneRoutes","\nend\n")+'\nend\n'+part('function planning.drawGuide','local function refreshCompact')+"""
+lua.execute(part("local function mapPoint","function planning.observedPoint")+part("function planning.zoneRoutes","\nend\n")+'\nend\n'+"""addon={}
+"""+Path("WorldLandmarks.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+part('function planning.travelLeg','local function refreshCompact')+"""
 C_Map.GetMapInfo=function(id) return {mapID=id,mapType=3,name='Zone '..id} end
 local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0),continent=1}
-compact={}
+compact={IsShown=function() return true end, body={IsShown=function() return true end}}
 function drawCompact(rows) visible=rows end
 local r={title="quest",id=5,spot=mapPoint(1411,1,1,ctx),minutes=3,level=12,liveOffer=true}
 compact.routeCandidates={r}
@@ -66,6 +67,40 @@ assert(arrival.travelZone=='Zone 1420' and not arrival.routeStep)
 compact.routeCandidates={}
 planning.drawGuide(ctx)
 assert(arrival==nil and #visible==0)
+ctx.side=2
+local function leg(map,target)
+    ctx.map=map
+    return planning.travelLeg(ctx,target)
+end
+assert(leg(1454,2548).spot.x==50.5 and leg(1411,1420).spot.x==51)
+assert(leg(1446,2548).spot.x==68.6)
+assert(not leg(1411,1455))
+ctx.side=1
+assert(not leg(1411,2548) and leg(1453,1455))
+ctx.side=2
+ctx.map=1411
+r.spot=mapPoint(2548,80,80,ctx)
+compact.routeCandidates={r}
+planning.drawGuide(ctx)
+assert(arrival.leg.spot.map==1411)
+function navigation:SetAlpha() end
+function questContext() return ctx end
+function InCombatLockdown() return false end
+function planning.trackerMode() return 'other' end
+planning.beginTrip(arrival)
+assert(destination.spot.x==50.5)
+destination=nil
+planning.drawGuide(ctx)
+assert(not destination)
+ctx.map=1434
+planning.drawGuide(ctx)
+assert(destination.spot.x==32.5)
+ctx.map=1435
+planning.drawGuide(ctx)
+assert(destination.spot.x==46.1)
+ctx.map=2548
+planning.drawGuide(ctx)
+assert(not planning.trip and destination.id==5 and not destination.transport)
 """)
 print("Local guide, travel, live offers, progress OK")
 lua.execute(part("function planning.autoQuest","events:SetScript(\"OnEvent\"")+"""
