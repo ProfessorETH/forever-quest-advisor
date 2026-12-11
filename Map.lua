@@ -1077,7 +1077,7 @@ setMap = function(mapID, requested, preferAreas, keepJournal, keepView)
         tab:SetWidth(tabWidth)
         tab.text:SetWidth(tabWidth - 8)
     end
-    atlas.selected = (requested and selectedQuest(requested.id, keepView)) or (not keepView and requested) or atlas.quests[1]
+    atlas.selected = (requested and selectedQuest(requested.id)) or (not keepView and requested) or atlas.quests[1]
     if requested then showSelectedPage() end
     drawPins()
     drawList()
@@ -1607,11 +1607,11 @@ function addon.RequestAtlasQuestOffers(currentMap)
     end
 end
 
-function addon.OpenAtlas(mapID, row, actions, playerMap)
+function addon.OpenAtlas(mapID, row, actions)
     if not (mapID and C_Map.GetMapArtLayers and C_Map.GetMapArtLayerTextures
         and C_Map.GetMapChildrenInfo) then return false end
     if not atlas then createAtlas() end
-    local resume = not row and playerMap and atlas.playerMap == playerMap and atlas.opened
+    local resume = not row and atlas.opened and atlas.mapID == mapID
     atlas.actions = actions
     atlas.here.text:SetText(L("Моя зона"))
     atlas.hd:SetShown(ForeverQuestAdvisorHD ~= nil)
@@ -1630,8 +1630,7 @@ function addon.OpenAtlas(mapID, row, actions, playerMap)
     atlas.priorityLegend:SetText(("|cff216946! %s|r   |cff855014! %s|r   |cff595550! %s|r")
         :format(L("Сейчас"), L("Отложить"), L("Пропустить")))
     atlas.cover.text:SetText(L("Карта загружается…"))
-    if not setMap(resume and atlas.mapID or mapID, resume and atlas.selected or row, false, false, resume) then return false end
-    atlas.playerMap = playerMap
+    if not setMap(mapID, resume and atlas.selected or row, false, false, resume) then return false end
     atlas.opened = true
     atlas:Show()
     return true

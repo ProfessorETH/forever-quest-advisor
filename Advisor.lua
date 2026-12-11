@@ -2792,7 +2792,7 @@ function planning.openQuestMap(row)
         local found = row.id and planning.atlasLocate(row)
         local playerMap = noSecret(C_Map.GetBestMapForUnit("player"))
         local map = found and (found.mapID or (found.spot and found.spot.map)) or playerMap
-        if addon.OpenAtlas(map, found, planning.atlasActions, playerMap) then return end
+        if addon.OpenAtlas(map, found, planning.atlasActions) then return end
     end
     planning.openGameMap(row)
 end
