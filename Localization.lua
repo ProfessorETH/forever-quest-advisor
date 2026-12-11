@@ -1,6 +1,7 @@
 local _, addon = ...
 
 local translations = {
+    ["Колесо — масштаб. Ctrl + ПКМ — сброс позиции и масштаба"] = {"Wheel to resize. Ctrl + right-click to reset position and size", "Mausrad für Größe. Strg + Rechtsklick setzt Position und Größe zurück"},
     ["ПКМ — скрыть или вернуть рамку FQA"] = {"Right-click to toggle the FQA border", "Rechtsklick für FQA-Rahmen"},
     ["Shift + ПКМ — открепить задания"] = {"Shift + right-click to detach quests", "Umschalt + Rechtsklick zum Lösen"},
     ["Shift + ПКМ — прикрепить задания"] = {"Shift + right-click to attach quests", "Umschalt + Rechtsklick zum Andocken"},

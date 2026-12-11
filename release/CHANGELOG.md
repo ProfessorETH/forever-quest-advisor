@@ -1,5 +1,10 @@
 ## 0.1.0-beta.50
 
+- Перезапустите WoW после обновления с beta.48 или более ранней версии, чтобы загрузить Travel.lua.
+- На карте выберите область и нажмите «В путь». Гид учитывает транспорт обеих фракций, полётки и телепорты мага с руной.
+- Перетаскивайте красную кнопку для перемещения миникарты. Колесо меняет масштаб, Ctrl + ПКМ сбрасывает позицию и масштаб.
+- Restart WoW after upgrading from beta.48 or earlier. Select a zone and press Go for travel directions. Drag the red button to move the minimap, scroll to resize, right-click to toggle the border, Shift + right-click to detach quests, Ctrl + right-click to reset position and size.
+
 - Красная кнопка под миникартой. ПКМ переключает рамку FQA, Shift + ПКМ закрепляет или открепляет задания. Перетаскивание заголовка с Shift отключает прилипание.
 
 ## 0.1.0-beta.49

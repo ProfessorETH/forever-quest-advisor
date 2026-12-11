@@ -180,6 +180,7 @@ local function build(minimap)
     grip:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
         GameTooltip:SetText(L("Перетащить мини-карту"))
+        GameTooltip:AddLine(L("Колесо — масштаб. Ctrl + ПКМ — сброс позиции и масштаба"), 1, 0.82, 0.4)
         GameTooltip:AddLine(L("ПКМ — скрыть или вернуть рамку FQA"), 1, 0.82, 0.4)
         local pos = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.trackerPosition
         GameTooltip:AddLine(L(pos and pos[1] == "MINIMAP" and "Shift + ПКМ — открепить задания" or "Shift + ПКМ — прикрепить задания"), 1, 0.82, 0.4)
@@ -187,7 +188,12 @@ local function build(minimap)
     end)
     grip:SetScript("OnClick", function(self, button)
         if button ~= "RightButton" or InCombatLockdown() or state.dragging then return end
-        if IsShiftKeyDown() then
+        if IsControlKeyDown() then
+            ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+            ForeverQuestAdvisorDB.minimapOffset, ForeverQuestAdvisorDB.minimapSize = nil, nil
+            restoreLayout()
+            addon.UpdateMinimap()
+        elseif IsShiftKeyDown() then
             addon.ToggleTrackerAnchor()
         else
             ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
