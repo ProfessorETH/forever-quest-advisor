@@ -176,6 +176,26 @@ local function build(minimap)
     tools:SetSize(137, 23)
     local grip = tool(tools, "INV_Misc_MonsterScales_15", "Перетащить мини-карту", function() end)
     grip:SetPoint("LEFT")
+    grip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    grip:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+        GameTooltip:SetText(L("Перетащить мини-карту"))
+        GameTooltip:AddLine(L("ПКМ — скрыть или вернуть рамку FQA"), 1, 0.82, 0.4)
+        local pos = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.trackerPosition
+        GameTooltip:AddLine(L(pos and pos[1] == "MINIMAP" and "Shift + ПКМ — открепить задания" or "Shift + ПКМ — прикрепить задания"), 1, 0.82, 0.4)
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnClick", function(self, button)
+        if button ~= "RightButton" or InCombatLockdown() or state.dragging then return end
+        if IsShiftKeyDown() then
+            addon.ToggleTrackerAnchor()
+        else
+            ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+            ForeverQuestAdvisorDB.hideMinimapTrim = not ForeverQuestAdvisorDB.hideMinimapTrim
+            trim:SetShown(not ForeverQuestAdvisorDB.hideMinimapTrim)
+        end
+        GameTooltip_Hide()
+    end)
     grip:EnableMouseWheel(true)
     grip:SetScript("OnMouseWheel", function(_, delta) addon.ResizeMinimap(delta > 0 and 10 or -10) end)
     grip:RegisterForDrag("LeftButton")
@@ -285,7 +305,7 @@ function addon.UpdateMinimap()
         if decoration and state.borderAlpha then decoration:SetAlpha(state.borderAlpha) end
     end
     state.enabled = enabled
-    state.trim:SetShown(enabled)
+    state.trim:SetShown(enabled and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMinimapTrim))
     state.tools:SetShown(enabled)
 end
 

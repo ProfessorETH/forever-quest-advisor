@@ -1,6 +1,9 @@
 local _, addon = ...
 
 local translations = {
+    ["ПКМ — скрыть или вернуть рамку FQA"] = {"Right-click to toggle the FQA border", "Rechtsklick für FQA-Rahmen"},
+    ["Shift + ПКМ — открепить задания"] = {"Shift + right-click to detach quests", "Umschalt + Rechtsklick zum Lösen"},
+    ["Shift + ПКМ — прикрепить задания"] = {"Shift + right-click to attach quests", "Umschalt + Rechtsklick zum Andocken"},
     ["Проверь доступ на Хиджал"] = {"Check Hyjal access", "Zugang zu Hyjal prüfen"},
     ["По дороге"] = {"By road", "Straße"},
     ["Полёт"] = {"Fly", "Flug"},

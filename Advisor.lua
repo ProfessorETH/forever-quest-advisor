@@ -3529,19 +3529,25 @@ function planning.trackerNearMinimap(right, top)
     return math.abs(right - mapRight * scale) <= 23 and math.abs(top - (mapBottom * scale - 35)) <= 28
 end
 
-local function pinCompactTop()
+local function pinCompactTop(detach)
     local right, top = compact:GetRight(), compact:GetTop()
     local screenRight, screenTop = UIParent:GetRight(), UIParent:GetTop()
     if not right or not top or not screenRight or not screenTop then return end
-    if planning.trackerNearMinimap(right, top) then
+    if not detach and planning.trackerNearMinimap(right, top) then
         planning.alignTracker()
         return
     end
-    local x, y = right - screenRight, math.max(top, MINI_HEIGHT) - screenTop
+    local x, y = right - screenRight, (detach and top or math.max(top, MINI_HEIGHT)) - screenTop
     compact:ClearAllPoints()
     compact:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
     ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
-    ForeverQuestAdvisorDB.trackerPosition = {"TOPRIGHT", "TOPRIGHT", x, y}
+    ForeverQuestAdvisorDB.trackerPosition = {"TOPRIGHT", "TOPRIGHT", x, y, detach or nil}
+end
+
+function addon.ToggleTrackerAnchor()
+    if not compact or InCombatLockdown() then return end
+    local saved = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.trackerPosition
+    if saved and saved[1] == "MINIMAP" then pinCompactTop(true) else planning.alignTracker() end
 end
 
 local function createCompact()
@@ -3571,7 +3577,7 @@ local function createCompact()
     header:SetScript("OnDragStart", function() compact:StartMoving() end)
     header:SetScript("OnDragStop", function()
         compact:StopMovingOrSizing()
-        pinCompactTop()
+        pinCompactTop(IsShiftKeyDown())
     end)
     local saved = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.trackerPosition
     if saved and saved[1] == "MINIMAP" then
@@ -3582,7 +3588,7 @@ local function createCompact()
         if saved[1] ~= "TOPRIGHT" then pinCompactTop() end
         C_Timer.After(0, function()
             local db = ForeverQuestAdvisorDB
-            if db and db.trackerPosition == saved and planning.trackerNearMinimap(compact:GetRight(), compact:GetTop()) then
+            if db and not saved[5] and db.trackerPosition == saved and planning.trackerNearMinimap(compact:GetRight(), compact:GetTop()) then
                 planning.alignTracker()
             end
         end)
