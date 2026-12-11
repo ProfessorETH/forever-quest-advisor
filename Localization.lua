@@ -1,6 +1,12 @@
 local _, addon = ...
 
 local translations = {
+    ["Отключи автоматизацию заданий в EllesmereUI, чтобы управлять ею здесь."] = {"Disable quest automation in EllesmereUI to manage it here.", "Questautomatik in EllesmereUI deaktivieren, um sie hier zu steuern."},
+    ["Следующая зона — %s"] = {"Next zone — %s", "Nächste Zone — %s"},
+    ["Автопринятие заданий"] = {"Auto-accept quests", "Quests automatisch annehmen"},
+    ["Автосдача заданий"] = {"Auto turn-in", "Quests automatisch abgeben"},
+    ["Shift — вручную. Выбор награды и оплату подтверждаешь сам."] = {"Hold Shift for manual control. Choose rewards and confirm costs yourself.", "Shift für manuelle Auswahl. Belohnung und Kosten selbst bestätigen."},
+    ["ЛКМ — переключить задания в этой точке"] = {"Left-click to cycle quests here", "Linksklick wechselt Quests an diesem Ort"},
     ["Мир"] = {"World", "Welt"},
     ["Все"] = {"All", "Alle"},
     ["В этой группе нет заданий."] = {"No quests in this group.", "Keine Quests in dieser Gruppe."},

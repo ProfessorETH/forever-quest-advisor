@@ -317,9 +317,9 @@ function planning.objectiveLocations(id, context, db)
         points[#points + 1] = point
     end
     local function pending(objective)
-        if not objective or noSecret(objective.finished) ~= false then return false end
+        if not objective or noSecret(objective.finished) then return false end
         local required, fulfilled = noSecret(objective.numRequired), noSecret(objective.numFulfilled)
-        return not required or not fulfilled or fulfilled < required
+        return not required or required <= 0 or not fulfilled or fulfilled < required
     end
     for _, entry in ipairs(planning.questDB.objectives and planning.questDB.objectives[id] or {}) do
         local index, kind, amount, entity, positions = unpack(entry)
@@ -378,6 +378,7 @@ local function collectProgress(id)
         local required = noSecret(objective.numRequired) or 1
         local finished = noSecret(objective.finished)
         local fulfilled = noSecret(objective.numFulfilled) or 0
+        finished = finished or (required > 0 and fulfilled >= required)
         total = total + math.max(required, 1)
         if not finished then left = left + math.max(required - fulfilled, 1) end
         local text = noSecret(objective.text)
@@ -558,8 +559,9 @@ end
 
 local function riverPoint(id, record, active, ready, context)
     if not record then return end
-    local point = ready and record[4] or (not active and record[3]) or record[5]
-    if not point and id == 95165 and active then
+    local point
+    if ready then point = record[4] elseif active then point = record[5] else point = record[3] end
+    if not point and id == 95165 and active and not ready then
         local closest
         for i, objective in ipairs(C_QuestLog.GetQuestObjectives(id) or {}) do
             local ship = ships[i]
@@ -625,7 +627,7 @@ local function makeQuest(id, info, context, allowNoSpot)
         table.sort(objectiveSpots, function(a, b) return a.yards < b.yards end)
         spot = objectiveSpots[1]
     end
-    local cellarGuide = (active or id ~= 94727) and cellarInstructions[id]
+    local cellarGuide = active and not ready and cellarInstructions[id]
     if cellarGuide and active and not ready then
         spot = mapPoint(RIVERGLADES, cellar[1], cellar[2], context)
         spot.npc = L(cellar[3])
@@ -1019,10 +1021,14 @@ function planning.localQuests(rows, context, guide)
         local spot = row.spot
         if (row.active or (guide and row.liveOffer)) and spot and spot.map and spot.x and spot.y then
             local current = mapPoint(spot.map, spot.x, spot.y, context)
-            if planning.isNearby(current, context) then
+            local difficult = not row.ready and (row.level >= context.level + 4
+                or (row.group and not (IsInGroup and IsInGroup())))
+            if planning.isNearby(current, context) and (not guide or not difficult
+                or (current.measured and current.yards <= 135)) then
                 local candidate = {}
                 for key, value in pairs(row) do candidate[key] = value end
                 current.npc, current.npcID, current.approximate = spot.npc, spot.npcID, spot.approximate
+                current.objective = spot.objective
                 candidate.spot = current
                 candidate.minutes = math.max(0.35, row.minutes + (current.yards - spot.yards) / 540)
                 rankQuest(candidate, context.level)
@@ -1045,10 +1051,12 @@ function planning.localQuests(rows, context, guide)
                 or (row.group and not (IsInGroup and IsInGroup()))) then
                 cost = cost + 4
             end
-            if not row.active then
-                -- Collect nearby offers together, especially a newly unlocked follow-up.
-                cost = cost + (row.followUp and 0 or 0.35)
+            if not row.active and not row.followUp then
+                -- Take offers while passing their NPC. Avoid detours during an objective.
+                cost = cost + (cost <= 0.08 and 0 or 0.35)
             end
+            if row.ready and cost < 0.08 then cost = cost - 0.1 end
+            if row.followUp and cost < 0.15 then cost = cost - 0.08 end
             if not best or cost < bestCost or (cost == bestCost and (row.priorityScore > best.priorityScore
                 or (row.priorityScore == best.priorityScore and row.id < best.id))) then
                 bestIndex, best, bestCost = i, row, cost
@@ -1066,9 +1074,10 @@ function planning.routeAction(row)
     if not row.routeStep then return end
     local action = L(row.ready and "Сдать" or (row.active and "Выполнить" or "Взять"))
     local distance = row.spot.measured and math.floor(row.spot.yards * 0.9144 + 0.5)
-    local progress = row.pending and row.pending[1] and row.pending[1]:match("%d+%s*/%s*%d+")
+    local objective = row.spot.objective or (row.pending and row.pending[1])
+    local progress = objective and objective:match("%d+%s*/%s*%d+")
     if row.group and not row.ready then action = L("Нужна группа") end
-    if progress and not row.ready then action = progress end
+    if progress and not row.ready then action = action .. " " .. progress end
     if not distance then return action end
     return action .. "  " .. (distance < 20 and L("У цели") or "~" .. L("%d м"):format(distance))
 end
@@ -2009,7 +2018,7 @@ end
 
 function planning.createSettings(header, anchor)
     local settings = CreateFrame("Frame", nil, header)
-    settings:SetSize(304, 246)
+    settings:SetSize(304, 338)
     settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
@@ -2086,7 +2095,34 @@ function planning.createSettings(header, anchor)
     local size = label(settings, "GameFontHighlightSmall", 132)
     size:SetPoint("LEFT", smaller, "RIGHT", 0, 0)
     size:SetJustifyH("CENTER")
+    local function option(key, top)
+        local box = CreateFrame("CheckButton", nil, settings, "UICheckButtonTemplate")
+        box:SetSize(24, 24)
+        box:SetPoint("TOPLEFT", 10, top)
+        box.caption = label(box, "GameFontHighlightSmall", 251)
+        box.caption:SetPoint("LEFT", box, "RIGHT", 3, 0)
+        box:SetHitRectInsets(0, -253, 0, 0)
+        box:SetScript("OnClick", function(self)
+            ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
+            ForeverQuestAdvisorDB[key] = self:GetChecked() and true or nil
+        end)
+        return box
+    end
+    local accept = option("autoAccept", -241)
+    local turn = option("autoTurnIn", -267)
+    local hint = label(settings, "GameFontHighlightSmall", 281)
+    hint:SetPoint("TOPLEFT", 13, -297)
+    hint:SetTextColor(0.90, 0.75, 0.53)
     settings.refresh = function()
+        local db = ForeverQuestAdvisorDB or {}
+        accept:SetChecked(db.autoAccept)
+        turn:SetChecked(db.autoTurnIn)
+        accept.caption:SetText(L("Автопринятие заданий"))
+        turn.caption:SetText(L("Автосдача заданий"))
+        local cfg = EllesmereUIQuestTracker and EllesmereUIQuestTracker.Cfg
+        local conflict = cfg and (cfg("autoAccept") or cfg("autoTurnIn"))
+        hint:SetText(L(conflict and "Отключи автоматизацию заданий в EllesmereUI, чтобы управлять ею здесь."
+            or "Shift — вручную. Выбор награды и оплату подтверждаешь сам."))
         heading:SetText(L("Трекер заданий"))
         overlayText:SetText(L("Карточка маршрута на карте"))
         gameMapText:SetText(L("Игровая карта на M и кнопках"))
@@ -2754,9 +2790,7 @@ function planning.atlasQuests(mapID, requested)
             if offers[id] then
                 row = planning.applyLiveOffer(makeQuest(id, nil, context, true), offers[id], context)
             else
-                if row.liveOffer or row.observedStart or not available(id, activeIDs, completed, context) then return end
-                row = makeQuest(id, nil, context)
-                if not row then return end
+                return
             end
         end
         local spot = row.spot
@@ -2765,7 +2799,7 @@ function planning.atlasQuests(mapID, requested)
             for _, objective in ipairs(row.objectiveSpots or {}) do
                 if objective.map == mapID then spot = objective; break end
             end
-            spot = spot or (row.active and pins[row.id] or nil)
+            spot = spot or (row.active and (not row.ready or not row.handIn) and pins[row.id] or nil)
             local questMap = spot and mapID or row.mapID
             if not combat and not questMap and row.active and not row.spot then
                 questMap = GetQuestUiMapID and noSecret(GetQuestUiMapID(row.id))
@@ -2788,7 +2822,7 @@ function planning.atlasQuests(mapID, requested)
     if not combat then
         for id in pairs(offers) do add({id = id}) end
     end
-    for _, row in ipairs(visibleRows) do if not row.active then add(row) end end
+    -- Only current map offers can produce pickup pins.
     if context then sortPriority(rows) end
     return rows
 end
@@ -2836,11 +2870,12 @@ function addon.OpenCurrentMap()
     planning.openQuestMap({})
 end
 
-startNavigation = function(row)
+startNavigation = function(row, followGuide)
     if InCombatLockdown() then
         print(L("Куда дальше: открой маршрут после боя."))
         return
     end
+    planning.followGuide = followGuide or nil
     local context = questContext(false)
     local spot = row.spot
     if row.cellarRoute then
@@ -2868,7 +2903,7 @@ startNavigation = function(row)
     if spot then
         destination = {id = row.id, row = row, map = map, spot = spot, waypoint = waypoint,
             tracksQuest = tracksQuest}
-        arrival = nil
+        if not followGuide then arrival = nil end
         if compact and compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
         navigation:SetAlpha(1)
         navigation.displayBearing = nil
@@ -2894,8 +2929,14 @@ local ARRIVAL_HEIGHT = 91
 
 local function questInstructions(row)
     if row.category == "farm" then return row.lines end
-    if row.ready then return {L("Сдай задание") .. (row.spot and row.spot.npc and (" — " .. row.spot.npc) or "") .. "."} end
-    if row.fieldGuide and row.active then return {row.fieldGuide} end
+    if row.travelZone then
+        return {L("Следующая зона — %s"):format(row.travelZone), row.travelSummary,
+            row.ready and L("Сдай задание") or (row.pending and row.pending[1]) or L("Выполнить")}
+    end
+    local spot = row.spot
+    local place = spot and ((spot.npc and (spot.npc .. "  ") or "") .. coordinatePair(spot.x, spot.y))
+    if row.ready then return {L("Сдай задание") .. (place and (" — " .. place) or ".")} end
+    if row.fieldGuide and row.active then return {row.fieldGuide, place} end
     if not row.active and row.observedStart and not row.liveOffer then
         return {L("Здесь видели выдачу. Доступность для тебя не подтверждена.")}
     end
@@ -2905,7 +2946,15 @@ local function questInstructions(row)
         if spot then action = action .. "  " .. coordinatePair(spot.x, spot.y) end
         return {action, row.fieldGuide}
     end
-    if row.pending and #row.pending > 0 then return row.pending end
+    if row.pending and #row.pending > 0 then
+        local first = spot and spot.objective or row.pending[1]
+        local lines = {first}
+        if place then lines[#lines + 1] = (spot.approximate and "~ " or "") .. place end
+        for _, line in ipairs(row.pending) do
+            if line ~= first then lines[#lines + 1] = line end
+        end
+        return lines
+    end
     return {L("Открой описание задания на карте.")}
 end
 
@@ -2925,6 +2974,7 @@ end
 
 planning.atlasActions = {
     quests = planning.atlasQuests,
+    guideID = function() return tab == "now" and compact and compact:IsShown() and planning.guideID end,
     journal = planning.atlasJournal,
     locate = planning.atlasLocate,
     focus = function(row)
@@ -3079,7 +3129,7 @@ drawCompact = function(rows, emptyMessage)
         card.storyButton.label:SetText(L(showStory and "Цели" or "Описание"))
         card.mapButton.label:SetText(L("На карте"))
         local detailKind = compact.detailKind
-        card.status:SetText(detailKind == "arrived" and L("У цели") or
+        card.status:SetText(arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
             (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
     end
     compact.arrival:SetShown(arrival ~= nil)
@@ -3113,7 +3163,7 @@ drawCompact = function(rows, emptyMessage)
                 or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
-            button.detail:SetText(planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
+            button.detail:SetText(row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
             local reward = questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
@@ -3133,8 +3183,38 @@ end
 
 function planning.drawGuide(context)
     local route = planning.localQuests(compact.routeCandidates, context, true)
+    if not route[1] and context.map then
+        local travel = {}
+        for _, row in ipairs(compact.routeCandidates) do
+            if row.active and row.spot and not planning.isNearby(row.spot, context)
+                and (row.ready or (not row.group and row.level <= context.level + 3 and row.priority ~= 3)) then
+                travel[#travel + 1] = row
+            end
+        end
+        local zones = planning.zoneRoutes(travel, context)
+        local best, value
+        for _, zone in ipairs(zones) do
+            -- A cluster of quests can justify travel better than one distant errand.
+            local score = zone.score * (zone.spot.measured and 1.3 or 1)
+                * (1 + math.min(3, #zone.lines - 1) * 0.3)
+            if not best or score > value then best, value = zone, score end
+        end
+        if best then
+            local step = {}
+            for k, v in pairs(best.routeQuest) do step[k] = v end
+            step.travelZone, step.travelSummary = best.title, best.summary
+            step.travelXP = best.xp
+            route[1] = step
+        end
+    end
     local first = route[1]
     local key = first and (first.id .. "/" .. (first.ready and "ready" or first.active and "work" or "new"))
+    if first and first.travelZone then key = key .. "/travel" end
+    if first and first.active and not first.ready then
+        key = key .. "/" .. (first.spot.objective or (first.pending and first.pending[1]) or ""):gsub("%d+%s*/%s*%d+", "")
+    end
+    planning.guideID = first and first.id
+    local advance = planning.followGuide and compact.guideStep ~= key
     if arrival then
         local present = false
         for _, row in ipairs(route) do
@@ -3150,6 +3230,27 @@ function planning.drawGuide(context)
             compact.detailKind, compact.detailStoryID = "guide", nil
         end
         compact.previousGuideID = first and first.id
+    end
+    if advance and (not first or first.travelZone) then planning.followGuide = nil end
+    if advance then
+        -- Continue only after a deliberate right click on step one. Never replace
+        -- a third-party waypoint or redirect a manual route from another tab.
+        if destination and destination.waypoint and not ownsWaypoint(destination.spot) then
+            planning.followGuide = nil
+        else
+            if destination and destination.waypoint then C_Map.ClearUserWaypoint() end
+            if destination and destination.tracksQuest and C_SuperTrack.GetSuperTrackedQuestID() == destination.id then
+                C_SuperTrack.SetSuperTrackedQuestID(0)
+            end
+            destination = nil
+            hideNavigation()
+            if first and not first.travelZone then
+                destination = {id = first.id, row = first, map = first.spot.map, spot = first.spot}
+                navigation.displayBearing, navigation.point = nil, nil
+                navigation:Show()
+                updateNavigation()
+            end
+        end
     end
     drawCompact(route, L("Заданий рядом нет. Маршрут — в обзоре на L."))
 end
@@ -3203,7 +3304,7 @@ local function refreshCompact()
     local candidates = {}
     for _, row in ipairs(rows) do
         local pin = pins[row.id]
-        if pin and not row.ready and not planning.isNearby(row.spot, context) then
+        if pin and (not row.spot or (not row.ready and not planning.isNearby(row.spot, context))) then
             local copy = {}
             for k, v in pairs(row) do copy[k] = v end
             copy.spot = pin
@@ -3385,6 +3486,7 @@ local function createCompact()
     for i, spec in ipairs(sections) do
         local key = spec[1]
         local button = control(compact.body, L(spec[2]), 105, function()
+            if key ~= "now" then planning.followGuide = nil end
             tab, offset, visibleRows = key, 0, {}
             compact.guideStep = nil
             arrival = nil
@@ -3499,7 +3601,8 @@ local function createCompact()
             if not quest then return end
             GameTooltip_Hide()
             if button == "RightButton" then
-                startNavigation(quest)
+                if quest.travelZone then planning.openQuestMap(quest)
+                else startNavigation(quest, tab == "now" and quest.routeStep == 1) end
             else
                 if arrival and arrival.id == quest.id then arrival = nil else arrival = quest end
                 compact.detailStoryID = nil
@@ -3584,6 +3687,7 @@ local function createCompact()
         if not destination then return end
         if button == "LeftButton" and not IsShiftKeyDown() then
             GameTooltip_Hide()
+            planning.followGuide = nil
             hideNavigation()
         end
     end)
@@ -3707,7 +3811,7 @@ events:SetScript("OnUpdate", function(_, delta)
     end
 end)
 for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
-    "QUEST_DETAIL", "QUEST_FINISHED", "QUEST_GREETING", "QUEST_PROGRESS", "QUEST_COMPLETE",
+    "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_FINISHED", "QUEST_GREETING", "QUEST_PROGRESS", "QUEST_COMPLETE",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
     "AUCTION_HOUSE_SHOW", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
     "GROUP_ROSTER_UPDATE", "ADDON_LOADED"}) do events:RegisterEvent(event) end
@@ -3761,19 +3865,84 @@ local function trackAuctionUpdates()
     end)
     auctionListener = true
 end
+-- One transition per NPC dialog. Never select gossip options or confirm a cost.
+function planning.autoQuest(event)
+    local db = ForeverQuestAdvisorDB
+    if not db or not (db.autoAccept or db.autoTurnIn) or InCombatLockdown()
+        or IsShiftKeyDown() or not UnitExists("npc") or UnitIsPlayer("npc") then return end
+    local log = C_QuestLog
+    local cfg = EllesmereUIQuestTracker and EllesmereUIQuestTracker.Cfg
+    local accept = db.autoAccept and not (cfg and cfg("autoAccept"))
+        and not (log.IsQuestLogFull and log.IsQuestLogFull())
+    local turnIn = db.autoTurnIn and not (cfg and cfg("autoTurnIn"))
+    if not accept and not turnIn then return end
+    if cfg and (event == "QUEST_GREETING" or event == "GOSSIP_SHOW") then
+        -- A single owner must choose the page even if the two toggles are split.
+        if cfg("autoTurnIn") or cfg("autoAccept") then return end
+    end
+    local function eligible(id)
+        return id and id > 0 and not (log.IsOnQuest and log.IsOnQuest(id))
+            and not (log.IsQuestTrivial and log.IsQuestTrivial(id))
+    end
+    if event == "GOSSIP_SHOW" and C_GossipInfo then
+        local g = C_GossipInfo
+        if turnIn and g.GetActiveQuests and g.SelectActiveQuest then
+            for _, q in ipairs(g.GetActiveQuests() or {}) do
+                if q.isComplete and q.questID then g.SelectActiveQuest(q.questID); return end
+            end
+        end
+        if accept and g.GetAvailableQuests and g.SelectAvailableQuest then
+            for _, q in ipairs(g.GetAvailableQuests() or {}) do
+                if not q.isTrivial and eligible(q.questID) then g.SelectAvailableQuest(q.questID); return end
+            end
+        end
+    elseif event == "QUEST_GREETING" then
+        if turnIn and GetNumActiveQuests and GetActiveTitle and SelectActiveQuest then
+            for i = 1, GetNumActiveQuests() do
+                local _, complete = GetActiveTitle(i)
+                if complete then SelectActiveQuest(i); return end
+            end
+        end
+        if accept and GetNumAvailableQuests and GetAvailableQuestInfo and SelectAvailableQuest then
+            for i = 1, GetNumAvailableQuests() do
+                local trivial, _, _, _, id = GetAvailableQuestInfo(i)
+                if not trivial and eligible(id) then SelectAvailableQuest(i); return end
+            end
+        end
+    elseif event == "QUEST_DETAIL" then
+        if accept and eligible(GetQuestID()) and not (QuestGetAutoAccept and QuestGetAutoAccept()) then
+            AcceptQuest()
+        end
+    elseif turnIn and GetQuestMoneyToGet and (GetQuestMoneyToGet() or 0) == 0 then
+        if event == "QUEST_PROGRESS" and IsQuestCompletable() then
+            CompleteQuest()
+        elseif event == "QUEST_COMPLETE" then
+            local choices = GetNumQuestChoices()
+            if choices == 0 or choices == 1 then GetQuestReward(choices) end
+        end
+    end
+end
+
 events:SetScript("OnEvent", function(_, event, item)
+    if event == "GOSSIP_SHOW" then planning.autoQuest(event); return end
     if event == "QUEST_DETAIL" then
         local id = GetQuestID and noSecret(GetQuestID())
         planning.questOfferID = id
         if planning.questOfferCard then planning.questOfferCard:Hide() end
-        if id and id > 0 then C_Timer.After(0, function() planning.showQuestOffer(id) end) end
+        if id and id > 0 then
+            C_Timer.After(0, function() planning.showQuestOffer(id) end)
+            planning.autoQuest(event)
+        end
         return
     end
     if event == "QUEST_ACCEPTED" or event == "QUEST_FINISHED" or event == "QUEST_GREETING"
         or event == "QUEST_PROGRESS" or event == "QUEST_COMPLETE" then
         planning.questOfferID, planning.questOfferItems = nil, nil
         if planning.questOfferCard then planning.questOfferCard:Hide() end
-        if event ~= "QUEST_ACCEPTED" then return end
+        if event ~= "QUEST_ACCEPTED" then
+            if event ~= "QUEST_FINISHED" then planning.autoQuest(event) end
+            return
+        end
     elseif event == "GET_ITEM_INFO_RECEIVED" and planning.questOfferItems and planning.questOfferItems[item] then
         planning.showQuestOffer(planning.questOfferID)
     end

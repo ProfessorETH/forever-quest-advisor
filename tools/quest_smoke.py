@@ -1,0 +1,158 @@
+"""Run from the repository root with Python and lupa (Lua 5.1)."""
+from lupa.lua51 import LuaRuntime
+from pathlib import Path
+lua=LuaRuntime()
+for p in Path('.').glob('*.lua'):
+    lua.compile(p.read_text(encoding="utf-8-sig"),name=p.name)
+print("Lua 5.1 compilation OK")
+s=Path('Advisor.lua').read_text(encoding='utf8')
+def part(a,b):
+    i=s.index(a)
+    return s[i:s.index(b,i)]
+lua.execute("""
+planning={}
+Enum={UIMapType={Zone=3}}
+function CreateVector2D(x,y) return {GetXY=function() return x,y end} end
+C_Map={GetMapInfo=function(id) return {mapType=3} end,GetWorldPosFromMapPos=function(id,p) local x,y=p:GetXY();return id==1420 and 2 or 1,CreateVector2D(x*5000,y*5000) end}
+function rankQuest(r) r.priorityScore=1 end
+function L(s) return s end
+"""+part('local function mapPoint','function planning.observedPoint')+part('function planning.travelMinutes','\nend\n')+'\nend\n'+part('function planning.localZone','local function draw(rows')+"""
+local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0),continent=1}
+local function row(id,map,x,active,live)
+return {id=id,level=12,active=active,liveOffer=live,spot=mapPoint(map,x,1,ctx),minutes=3} end
+local rows={row(1,1420,1,true),row(2,1411,35,true),row(3,1411,2,false,false),row(4,1411,1,false,true)}
+local r=planning.localQuests(rows,ctx,true)
+assert(#r==2 and r[1].id==4 and r[2].id==2)
+r=planning.localQuests(rows,ctx,false)
+assert(#r==1 and r[1].id==2)
+ctx.world=CreateVector2D(1750,50)
+r=planning.localQuests(rows,ctx,true)
+assert(r[1].id==2)
+r[1].pending={'Pearls 1/9'}
+assert(planning.routeAction(r[1]):find('1/9'))
+""")
+lua.execute(part("function planning.trackerDifficulty","drawCompact = function")+"""
+local function rgb(l) return string.format("%.2f %.2f %.2f",planning.trackerDifficulty(l,12)) end
+local seen={}
+for _,level in ipairs({1,9,12,15,17}) do local k=rgb(level);assert(not seen[k]);seen[k]=true end
+function GetQuestDifficultyColor(l) return {r=1,g=0,b=0} end
+assert(rgb(17)=='1.00 0.18 0.18')
+""")
+print("Colors OK")
+lua.execute(part("local function mapPoint","function planning.observedPoint")+part("function planning.zoneRoutes","\nend\n")+'\nend\n'+part('function planning.drawGuide','local function refreshCompact')+"""
+C_Map.GetMapInfo=function(id) return {mapID=id,mapType=3,name='Zone '..id} end
+local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0),continent=1}
+compact={}
+function drawCompact(rows) visible=rows end
+local r={title="quest",id=5,spot=mapPoint(1411,1,1,ctx),minutes=3,level=12,liveOffer=true}
+compact.routeCandidates={r}
+planning.drawGuide(ctx)
+assert(arrival.id==5 and compact.guideStep=='5/new')
+planning.followGuide=true
+function hideNavigation() end
+function updateNavigation() end
+navigation={Show=function() end}
+r.active=true
+planning.drawGuide(ctx)
+assert(compact.guideStep=='5/work/' and destination.id==5)
+r.ready=true
+planning.drawGuide(ctx)
+assert(compact.guideStep=='5/ready')
+r.spot=mapPoint(1420,1,1,ctx)
+r.xp=200
+planning.drawGuide(ctx)
+assert(not planning.followGuide and not destination)
+assert(arrival.travelZone=='Zone 1420' and not arrival.routeStep)
+compact.routeCandidates={}
+planning.drawGuide(ctx)
+assert(arrival==nil and #visible==0)
+""")
+print("Local guide, travel, live offers, progress OK")
+lua.execute(part("function planning.autoQuest","events:SetScript(\"OnEvent\"")+"""
+local calls={}
+local function record(k) calls[#calls+1]=k end
+local function expect(event, expected)
+    calls={}
+    planning.autoQuest(event)
+    assert(#calls==(expected and 1 or 0) and calls[1]==expected,event.." "..tostring(calls[1]))
+end
+local cost, count, shift, combat, full, npc=0,0,false,false,false,true
+function UnitExists() return npc end
+function UnitIsPlayer() return false end
+function InCombatLockdown() return combat end
+function IsShiftKeyDown() return shift end
+C_QuestLog={IsQuestLogFull=function() return full end,IsQuestTrivial=function(id) return id==1 end}
+function GetQuestID() return 2 end
+function AcceptQuest() record("accept") end
+function GetQuestMoneyToGet() return cost end
+function IsQuestCompletable() return true end
+function CompleteQuest() record("continue") end
+function GetNumQuestChoices() return count end
+function GetQuestReward(i) record("reward"..i) end
+C_GossipInfo={GetActiveQuests=function() return {{questID=7,isComplete=true}} end,
+    SelectActiveQuest=function(id) record("turn"..id) end,
+    GetAvailableQuests=function() return {{questID=1},{questID=2}} end,
+    SelectAvailableQuest=function(id) record("take"..id) end}
+function GetNumAvailableQuests() return 2 end
+function GetAvailableQuestInfo(i) return false,nil,nil,nil,i end
+function SelectAvailableQuest(i) record("take"..i) end
+ForeverQuestAdvisorDB={}
+expect("QUEST_DETAIL")
+expect("QUEST_COMPLETE")
+ForeverQuestAdvisorDB.autoAccept=true
+expect("QUEST_DETAIL","accept")
+expect("GOSSIP_SHOW","take2")
+expect("QUEST_GREETING","take2")
+full=true
+expect("QUEST_DETAIL")
+expect("QUEST_GREETING")
+full=false
+expect("QUEST_COMPLETE")
+ForeverQuestAdvisorDB.autoTurnIn=true
+expect("GOSSIP_SHOW","turn7")
+expect("QUEST_PROGRESS","continue")
+expect("QUEST_COMPLETE","reward0")
+count=1
+expect("QUEST_COMPLETE","reward1")
+count=2
+expect("QUEST_COMPLETE")
+count=0
+cost=5
+expect("QUEST_PROGRESS")
+expect("QUEST_COMPLETE")
+cost=0
+shift=true
+expect("QUEST_DETAIL")
+expect("QUEST_COMPLETE")
+shift=false
+combat=true
+expect("QUEST_PROGRESS")
+combat=false
+npc=false
+expect("QUEST_DETAIL")
+npc=true
+EllesmereUIQuestTracker={Cfg=function(k) return true end}
+expect("QUEST_COMPLETE")
+expect("QUEST_DETAIL")
+expect("GOSSIP_SHOW")
+""")
+print("NPC dialogue checks OK")
+lua.execute(part("local function collectProgress","local function readItem")+"""
+function noSecret(v) return v end
+C_QuestLog.GetQuestObjectives=function()
+    return {{text="First 2/2",numFulfilled=2,numRequired=2},{text="Second 1/9",numFulfilled=1,numRequired=9}}
+end
+local left,total,lines,pending=collectProgress(1)
+assert(left==8 and total==11 and #pending==1 and pending[1]=="Second 1/9")
+""")
+s=Path("Map.lua").read_text(encoding="utf-8")
+lua.execute("""
+local pin={}
+local atlas={art={GetWidth=function() return 800 end,GetHeight=function() return 500 end},quests={}}
+for i,x in ipairs({10,11,45}) do atlas.quests[i]={id=i,spot={map=1,x=x,y=10}} end
+pin.row=atlas.quests[1]
+"""+part("function pin:neighbors()", 'pin:SetScript("OnEnter"')+"""
+local near=pin:neighbors()
+assert(#near==2 and near[2].id==2)
+""")
+print("Quest counters and shared pins OK")

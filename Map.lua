@@ -169,7 +169,16 @@ local function drawQuestGlyph(texture, row)
     texture:SetVertexColor(unpack(color or {1, 1, 1}))
 end
 
+local function questTitle(row)
+    if row.level and row.level > 0 then return ("[%d] %s"):format(row.level, row.title) end
+    return row.title
+end
+
 local function addPriorityTooltip(row)
+    if atlas.actions.describe then
+        local goal = atlas.actions.describe(row)
+        if goal and goal ~= "" then GameTooltip:AddLine(goal, 1, 0.88, 0.62, true) end
+    end
     if not row.priorityReason or not row.priorityLabel then return end
     local color = questPinColors[row.priority] or {1, 1, 1}
     GameTooltip:AddLine(row.priorityLabel .. " · " .. row.priorityShort, unpack(color))
@@ -851,14 +860,18 @@ local function sizeAtlas()
 end
 
 local function pinAlpha(pin)
-    if atlas.selected and pin.row.id == atlas.selected.id then return 1 end
+    if atlas.hoverQuest == pin.row.id or (atlas.selected and pin.row.id == atlas.selected.id) then return 1 end
     return pin.row.active and not pin.row.ready and 0.8 or 0.92
 end
 
 local function updatePinFocus()
     for _, pin in ipairs(atlas.pins) do
         if pin.row then
-            local selected = atlas.selected and pin.row.id == atlas.selected.id
+            local selected = atlas.hoverQuest == pin.row.id or (atlas.selected and pin.row.id == atlas.selected.id)
+            local size = (pin.row.liveOffer or pin.row.ready) and 27 or 23
+            size = selected and (size + 7) or size
+            pin.icon:SetSize(size, size)
+            pin.status:SetSize(selected and 20 or 16, selected and 20 or 16)
             pin:SetAlpha(pinAlpha(pin))
             local level = offerPinColor(pin.row) and (6 - pin.row.priority) or 2
             pin:SetFrameLevel(atlas.art:GetFrameLevel() + (selected and 7 or level))
@@ -987,15 +1000,20 @@ local function drawList()
             control.mark:SetShown(atlas.showZones)
             control.icon:SetShown(not atlas.showZones)
             if not atlas.showZones then drawQuestGlyph(control.icon, row) end
-            control.text:SetText(atlas.showZones and row.name or row.title)
+            control.text:SetText(atlas.showZones and row.name or questTitle(row))
             local mapID = row.spot and row.spot.map or row.mapID
             local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
             local xp = not atlas.showZones and atlas.actions.listXP and atlas.actions.listXP(row) or ""
             local tone = not atlas.showZones and (row.ready and priorityInk[1] or priorityInk[row.priority])
-            local action = not atlas.showZones and (row.ready and L("Сдать") or (row.active and L("В работе"))
-                or (not row.liveOffer and L("Проверить цель"))
-                or (row.priority ~= 1 and row.priorityLabel) or L("Взять"))
-            local summary = not atlas.showZones and (map and map.name or row.priorityShort)
+            local goal = row.spot and row.spot.objective or (row.pending and row.pending[1])
+            local progress = goal and goal:match("%d+%s*/%s*%d+")
+            local action = not atlas.showZones and (row.ready and L("Сдать") or (row.active and (progress or L("В работе")))
+                or (row.liveOffer and L("Взять")) or L("Проверить цель"))
+            local summary = not atlas.showZones and (map and map.name or
+                (row.ready and row.spot and row.spot.npc) or
+                (row.active and not row.ready and goal and goal:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")) or row.priorityShort)
+            if row.ready and summary == row.priorityShort then summary = nil end
+            if not atlas.showJournal and row.active and not row.ready and row.group then summary = L("Нужна группа") end
             if summary == action then summary = nil end
             control.action:SetWidth(102)
             control.action:SetText(action or "")
@@ -1023,7 +1041,7 @@ local function drawList()
         sizeAtlas()
     end
     if row then
-        atlas.detail.title:SetText(row.title)
+        atlas.detail.title:SetText(questTitle(row))
         local mapID = row.spot and row.spot.map or row.mapID
         local map = mapID and C_Map.GetMapInfo(mapID)
         atlas.detail.region:SetText(map and (map.name .. (not row.spot and (" · " .. L("Точная точка неизвестна")) or ""))
@@ -1067,12 +1085,47 @@ local function createQuestPin()
     pin.status = pin:CreateTexture(nil, "OVERLAY")
     pin.status:SetPoint("CENTER")
     pin.status:SetSize(16, 16)
-    pin:SetScript("OnClick", function(self, mouse) selectQuest(self.row, mouse == "RightButton") end)
+    pin:SetScript("OnClick", function(self, mouse)
+        local row = self.row
+        if not row then return end
+        if mouse == "LeftButton" then
+            atlas.showJournal = false
+            -- Every quest remains anchored to its real coordinates.
+            if atlas.selected and atlas.selected.id == row.id then
+                local shared = self:neighbors()
+                if #shared > 1 then
+                    for i, other in ipairs(shared) do
+                        if other.id == row.id then row = shared[i % #shared + 1]; break end
+                    end
+                end
+            end
+        end
+        selectQuest(row, mouse == "RightButton")
+    end)
+    function pin:neighbors()
+        local shared, spot = {}, self.row.spot
+        for _, other in ipairs(atlas.quests) do
+            local pt = other.spot
+            if pt and pt.map == spot.map then
+                local dx = (pt.x - spot.x) * atlas.art:GetWidth() / 100
+                local dy = (pt.y - spot.y) * atlas.art:GetHeight() / 100
+                if dx * dx + dy * dy <= 14 * 14 then shared[#shared + 1] = other end
+            end
+        end
+        return shared
+    end
     pin:SetScript("OnEnter", function(self)
         self:SetAlpha(1)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(self.row.title)
+        GameTooltip:SetText(questTitle(self.row))
         addPriorityTooltip(self.row)
+        local nearby = self:neighbors()
+        if #nearby > 1 then
+            GameTooltip:AddLine(L("ЛКМ — переключить задания в этой точке"), 0.55, 1, 0.84, true)
+            for _, other in ipairs(nearby) do
+                if other.id ~= self.row.id then GameTooltip:AddLine(questTitle(other), 1, 0.84, 0.5) end
+            end
+        end
         if self.row.spot.approximate or (not self.row.active and not self.row.liveOffer) then
             GameTooltip:AddLine(L("Координаты по наблюдениям"), 0.94, 0.77, 0.5)
         end
@@ -1096,9 +1149,9 @@ local function drawPins()
             local actionable = row.ready or row.liveOffer
             local size = actionable and 27 or 23
             pin.icon:SetSize(size, size)
-            pin.glyph:SetText(actionable and "" or (row.active and "..." or "."))
-            pin.status:SetShown(not not actionable)
-            if actionable then drawQuestGlyph(pin.status, row) end
+            pin.glyph:SetText((actionable or row.active) and "" or ".")
+            pin.status:SetShown(not not (actionable or row.active))
+            if actionable or row.active then drawQuestGlyph(pin.status, row) end
             pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
         end
     end
@@ -1121,7 +1174,9 @@ setMap = function(mapID, requested, preferAreas, keepJournal, keepView)
         atlas.player.x, atlas.player.y, atlas.player.facing = nil, nil, nil
     end
     local parent = atlas.parent and atlas.parent > 0 and C_Map.GetMapInfo(atlas.parent)
-    atlas.zone:SetText(parent and (parent.name .. " › " .. info.name) or info.name)
+    local title = parent and (parent.name .. " › " .. info.name) or info.name
+    atlas.zone:SetText(title)
+    if atlas.zone.IsTruncated and atlas.zone:IsTruncated() then atlas.zone:SetText(info.name) end
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
     if mapID == AZEROTH_MAP then
@@ -1164,8 +1219,11 @@ setMap = function(mapID, requested, preferAreas, keepJournal, keepView)
         tab:SetWidth(tabWidth)
         tab.text:SetWidth(tabWidth - 8)
     end
-    atlas.selected = (requested and selectedQuest(requested.id)) or (not keepView and requested) or atlas.quests[1]
-    if requested then showSelectedPage() end
+    atlas.hoverQuest = nil
+    local guide = not atlas.showJournal and atlas.actions.guideID and atlas.actions.guideID()
+    atlas.selected = (requested and selectedQuest(requested.id, true)) or (not keepView and requested)
+        or (guide and selectedQuest(guide)) or (not atlas.showZones and displayedRows()[1])
+    if requested or guide then showSelectedPage() end
     drawPins()
     drawList()
     refreshLandmarks()
@@ -1483,11 +1541,19 @@ local function createAtlas()
     side:SetPoint("TOPLEFT", canvas, "TOPRIGHT", 9, 0)
     side:SetPoint("BOTTOMRIGHT", canvas, "BOTTOMRIGHT", 244, 0)
     addon.CreateParchment(side)
-    window.questTab = button(side, 72, function() window.showZones, window.showJournal, window.page = false, false, 1; drawList() end)
+    window.questTab = button(side, 72, function()
+        window.showZones, window.showJournal, window.page = false, false, 1
+        window.selected = (window.selected and selectedQuest(window.selected.id)) or window.quests[1]
+        showSelectedPage()
+        drawList()
+    end)
     window.questTab:SetPoint("TOPLEFT", 5, -5)
     window.journalTab = button(side, 72, function()
         window.journal = window.actions.journal and window.actions.journal() or {}
         window.showZones, window.showJournal, window.page = false, true, 1
+        window.journalFilter = "all"
+        window.selected = (window.selected and window.selected.active and selectedQuest(window.selected.id, true)) or window.journal[1]
+        showSelectedPage()
         drawList()
     end)
     window.journalTab:SetPoint("LEFT", window.questTab, "RIGHT", 4, 0)
@@ -1579,11 +1645,13 @@ local function createAtlas()
             local row = self.row
             if window.showZones or not row then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(row.title)
+            atlas.hoverQuest = row.id
+            updatePinFocus()
+            GameTooltip:SetText(questTitle(row))
             addPriorityTooltip(row)
             GameTooltip:Show()
         end)
-        control:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        control:SetScript("OnLeave", function() atlas.hoverQuest = nil; updatePinFocus(); GameTooltip:Hide() end)
         control.active = fill(control, "BORDER", {0.19, 0.44, 0.31, 0.24})
         control.active:SetDrawLayer("BORDER", -1)
         control.rail = control:CreateTexture(nil, "ARTWORK")
@@ -1724,7 +1792,15 @@ function addon.RefreshAtlasQuests()
         local selected = atlas.selected
         atlas.quests = atlas.actions.quests(atlas.mapID, selected)
         if atlas.showJournal and atlas.actions.journal then atlas.journal = atlas.actions.journal() end
-        atlas.selected = (selected and selectedQuest(selected.id, true)) or atlas.quests[1]
+        atlas.selected = nil
+        local rows = displayedRows()
+        for _, row in ipairs(rows) do
+            if selected and row.id == selected.id and not atlas.showZones then
+                atlas.selected = selectedQuest(row.id, true) or row
+                break
+            end
+        end
+        if not atlas.showZones then atlas.selected = atlas.selected or rows[1] end
         drawPins()
         drawList()
         drawGeometry()
