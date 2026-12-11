@@ -677,6 +677,40 @@ local function refreshLandmarks()
     end
 end
 
+local gossipPoiForMap = C_GossipInfo and (C_GossipInfo.GetPoiForUiMapID or C_GossipInfo.GetGossipPoiForUiMapID)
+local gossipPoiInfo = C_GossipInfo and (C_GossipInfo.GetPoiInfo or C_GossipInfo.GetGossipPoiInfo)
+
+local function refreshGuardPin()
+    if not (gossipPoiForMap and gossipPoiInfo) then return end
+    local map = atlas.mapID
+    local id = atlas.layer and known(gossipPoiForMap(map))
+    local info = id and id > 0 and gossipPoiInfo(map, id)
+    local x, y = coordinates(info and known(info.position))
+    local pin = atlas.guardPin
+    if not (x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1) then
+        if pin then pin.mark = nil; pin:Hide() end
+        return
+    end
+    if not pin then
+        pin = createLandmarkPin()
+        atlas.guardPin = pin
+        pin:SetSize(24, 24)
+        pin:SetFrameLevel(atlas.art:GetFrameLevel() + 4)
+    end
+    local index = known(info.textureIndex)
+    if index and POIButtonUtil and POIButtonUtil.GetPOITextureCoords then
+        pin.icon:SetTexture("Interface\\Minimap\\POIIcons")
+        pin.icon:SetTexCoord(POIButtonUtil.GetPOITextureCoords(index))
+    else
+        pin.icon:SetTexture("Interface\\Icons\\INV_BannerPVP_01")
+        pin.icon:SetTexCoord(0, 1, 0, 1)
+    end
+    pin.mark = {x = x, y = y, name = known(info.name) or L("Ориентир"), kind = "Ориентир",
+        origin = map, originX = x, originY = y}
+    place(pin, x, y)
+    pin:Show()
+end
+
 local function refreshCorpse()
     if not atlas.corpse then return end
     local marker = atlas.corpse
@@ -726,6 +760,9 @@ local function drawGeometry()
     end
     for _, pin in ipairs(atlas.landmarks) do
         if pin:IsShown() and pin.mark then place(pin, pin.mark.x, pin.mark.y) end
+    end
+    if atlas.guardPin and atlas.guardPin.mark then
+        place(atlas.guardPin, atlas.guardPin.mark.x, atlas.guardPin.mark.y)
     end
     layoutSearchAreas()
     if atlas.player.x then place(atlas.player, atlas.player.x, atlas.player.y) end
@@ -1132,6 +1169,7 @@ setMap = function(mapID, requested, preferAreas, keepJournal, keepView)
     drawPins()
     drawList()
     refreshLandmarks()
+    refreshGuardPin()
     refreshCorpse()
     sizeAtlas()
     drawGeometry()
@@ -1647,6 +1685,7 @@ local function createAtlas()
     window:RegisterEvent("QUEST_POI_UPDATE")
     if C_TaxiMap then window:RegisterEvent("TAXI_NODE_STATUS_CHANGED") end
     if C_AreaPoiInfo then window:RegisterEvent("AREA_POIS_UPDATED") end
+    if gossipPoiForMap and gossipPoiInfo then window:RegisterEvent("DYNAMIC_GOSSIP_POI_UPDATED") end
     if window.fog then window:RegisterEvent("FOG_OF_WAR_UPDATED") end
     if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
         window:RegisterEvent("MAP_EXPLORATION_UPDATED")
@@ -1660,6 +1699,8 @@ local function createAtlas()
             updateFog()
         elseif event == "TAXI_NODE_STATUS_CHANGED" or event == "AREA_POIS_UPDATED" then
             refreshLandmarks()
+        elseif event == "DYNAMIC_GOSSIP_POI_UPDATED" then
+            refreshGuardPin()
         elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
             refreshCorpse()
             C_Timer.After(0, function() if self:IsShown() then refreshCorpse() end end)
