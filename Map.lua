@@ -23,6 +23,93 @@ local function known(value)
     if not issecretvalue or not issecretvalue(value) then return value end
 end
 
+-- Approximate Forever outdoor level brackets by UI map ID. No city or instance ratings.
+local bands = {}
+for _, group in ipairs({
+    {1, 10, 1411, 1412, 1420, 1426, 1429, 1438},
+    {1, 12, 2521},
+    {10, 20, 1421, 1432, 1436, 1439},
+    {10, 25, 1413},
+    {15, 25, 1433},
+    {15, 27, 1442},
+    {18, 30, 1431, 1440},
+    {20, 30, 1424, 1437},
+    {25, 35, 1441},
+    {30, 40, 1416, 1417, 1443},
+    {30, 45, 1434},
+    {35, 45, 1418, 1435, 1445, 2548, 2652},
+    {40, 50, 1425, 1444, 1446},
+    {43, 50, 1427},
+    {45, 55, 1419, 1447},
+    {48, 55, 1448, 1449},
+    {50, 58, 1428},
+    {51, 58, 1422},
+    {53, 60, 1423},
+    {55, 60, 1430, 1451, 1452, 2482},
+}) do
+    for i = 3, #group do bands[group[i]] = {low = group[1], high = group[2]} end
+end
+
+local function buildEntryLevels()
+    local db = addon.questDB
+    if not db then return end
+    for id, q in pairs(db.quests) do
+        if q[4] ~= 1 then
+            for _, entity in ipairs(q[6]) do
+                local source = db.entities[entity]
+                for _, point in ipairs(source and source[2] or {}) do
+                    local b = bands[point[1]]
+                    if b and q[1] >= b.low and q[1] <= b.high then
+                        b.sample = b.sample or {}
+                        b.sample[id] = math.max(q[1] - 1, q[2])
+                    end
+                end
+            end
+        end
+    end
+    for _, b in pairs(bands) do
+        local levels = {}
+        for _, level in pairs(b.sample or {}) do levels[#levels+1] = level end
+        table.sort(levels)
+        -- Lower quartile of solo quest starts, allowing one level above the hero.
+        local entry = #levels >= 10 and levels[math.floor(#levels / 4) + 1] or b.low + 2
+        b.start = b.low == 1 and 1 or math.max(b.low, math.min(b.high, entry))
+        b.sample = nil
+    end
+end
+
+local function zoneAdvice(id, paper)
+    local b = bands[id]
+    if not b then return end
+    if not b.start then buildEntryLevels() end
+    if not b.start then return end
+    local level = known(UnitLevel("player")) or 0
+    local state, ink
+    if level > b.high then state, ink = "Перерос", paper and "67594a" or "c6b8a5"
+    elseif level < b.low then state, ink = "Рано", paper and "912617" or "ff8972"
+    elseif level < b.start then state, ink = "Сложно", paper and "814112" or "ffc263"
+    else state, ink = "По уровню", paper and "175338" or "77e2ae" end
+    local span = ("%d–%d"):format(b.low, b.high)
+    local advice = L("Соло с ~%d"):format(b.start)
+    return span, advice .. "   |cff" .. ink .. L(state) .. "|r"
+end
+
+local function zoneHeading(info)
+    local span, advice = zoneAdvice(info.mapID)
+    if span then return info.name .. "   " .. span, advice end
+    local parent = info.parentMapID and info.parentMapID > 0 and C_Map.GetMapInfo(info.parentMapID)
+    return parent and (parent.name .. " › " .. info.name) or info.name
+end
+
+local function updateZoneTitle(info)
+    local title, advice = zoneHeading(info)
+    atlas.zone:SetFontObject(advice and GameFontNormal or GameFontNormalLarge)
+    atlas.zone:SetPoint("LEFT", atlas.up, "RIGHT", 10, advice and 7 or 0)
+    atlas.zone:SetText(title)
+    if not advice and atlas.zone.IsTruncated and atlas.zone:IsTruncated() then atlas.zone:SetText(info.name) end
+    atlas.entry:SetText(advice or "")
+end
+
 local function coordinates(point)
     if not point then return end
     local x, y = known(point.x), known(point.y)
@@ -1014,6 +1101,7 @@ local function drawList()
                 (row.active and not row.ready and goal and goal:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")) or row.priorityShort)
             if row.ready and summary == row.priorityShort then summary = nil end
             if not atlas.showJournal and row.active and not row.ready and row.group then summary = L("Нужна группа") end
+            if atlas.showZones then action, summary = zoneAdvice(row.mapID, true) end
             if summary == action then summary = nil end
             control.action:SetWidth(102)
             control.action:SetText(action or "")
@@ -1173,10 +1261,7 @@ setMap = function(mapID, requested, preferAreas, keepJournal, keepView)
         atlas.zoom, atlas.panX, atlas.panY = 1, 0, 0
         atlas.player.x, atlas.player.y, atlas.player.facing = nil, nil, nil
     end
-    local parent = atlas.parent and atlas.parent > 0 and C_Map.GetMapInfo(atlas.parent)
-    local title = parent and (parent.name .. " › " .. info.name) or info.name
-    atlas.zone:SetText(title)
-    if atlas.zone.IsTruncated and atlas.zone:IsTruncated() then atlas.zone:SetText(info.name) end
+    updateZoneTitle(info)
     atlas.up:SetEnabled((atlas.parent or 0) > 0)
     atlas.zones = C_Map.GetMapChildrenInfo(mapID) or {}
     if mapID == AZEROTH_MAP then
@@ -1276,7 +1361,13 @@ local function updateHighlight()
     if regionID == atlas.hoverRegion and not resized then return end
     atlas.hoverRegion = regionID
     atlas.hoverLabel:SetShown(region ~= nil)
-    if region then atlas.hoverLabel.text:SetText(region.name) end
+    if region then
+        local title, entry = zoneHeading(region)
+        atlas.hoverLabel:SetHeight(entry and 47 or 30)
+        atlas.hoverLabel.text:SetPoint("CENTER", 0, entry and 9 or 0)
+        atlas.hoverLabel.text:SetText(title)
+        atlas.hoverLabel.entry:SetText(entry or "")
+    end
     local highlight = atlas.highlight
     highlight:Hide()
     if not region or not C_Map.GetMapHighlightInfoAtPosition then return end
@@ -1365,6 +1456,9 @@ local function createAtlas()
     window.zone = caption(header, "GameFontNormalLarge", 324)
     window.zone:SetPoint("LEFT", window.up, "RIGHT", 10, 0)
     window.zone:SetWordWrap(false)
+    window.entry = caption(header, "GameFontHighlightSmall", 301)
+    window.entry:SetPoint("LEFT", window.up, "RIGHT", 10, -7)
+    window.entry:SetWordWrap(false)
 
     local canvas = CreateFrame("Frame", nil, window)
     window.canvas = canvas
@@ -1430,6 +1524,9 @@ local function createAtlas()
     window.hoverLabel.text = caption(window.hoverLabel, "GameFontNormalLarge", 282)
     window.hoverLabel.text:SetPoint("CENTER")
     window.hoverLabel.text:SetJustifyH("CENTER")
+    window.hoverLabel.entry = caption(window.hoverLabel, "GameFontHighlightSmall", 282)
+    window.hoverLabel.entry:SetPoint("BOTTOM", 0, 6)
+    window.hoverLabel.entry:SetJustifyH("CENTER")
     window.hoverLabel:Hide()
     window.player = CreateFrame("Frame", nil, window.art)
     window.player:SetFrameLevel(window.art:GetFrameLevel() + 10)
@@ -1751,6 +1848,7 @@ local function createAtlas()
     window:RegisterEvent("PLAYER_REGEN_DISABLED")
     window:RegisterEvent("PLAYER_REGEN_ENABLED")
     window:RegisterEvent("QUEST_POI_UPDATE")
+    window:RegisterEvent("PLAYER_LEVEL_UP")
     if C_TaxiMap then window:RegisterEvent("TAXI_NODE_STATUS_CHANGED") end
     if C_AreaPoiInfo then window:RegisterEvent("AREA_POIS_UPDATED") end
     if gossipPoiForMap and gossipPoiInfo then window:RegisterEvent("DYNAMIC_GOSSIP_POI_UPDATED") end
@@ -1760,7 +1858,15 @@ local function createAtlas()
     end
     window:SetScript("OnEvent", function(self, event)
         if not self:IsShown() then return end
-        if event == "MAP_EXPLORATION_UPDATED" then
+        if event == "PLAYER_LEVEL_UP" then
+            C_Timer.After(0, function()
+                if not self:IsShown() then return end
+                self.hoverX, self.hoverRegion = nil, nil
+                updateZoneTitle(C_Map.GetMapInfo(self.mapID))
+                updateHighlight()
+                drawList()
+            end)
+        elseif event == "MAP_EXPLORATION_UPDATED" then
             loadExploration()
             drawGeometry()
         elseif event == "FOG_OF_WAR_UPDATED" then

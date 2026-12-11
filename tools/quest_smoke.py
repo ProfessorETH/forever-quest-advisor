@@ -156,3 +156,26 @@ local near=pin:neighbors()
 assert(#near==2 and near[2].id==2)
 """)
 print("Quest counters and shared pins OK")
+
+addon = lua.table()
+lua.compile(Path("QuestDB.lua").read_text(encoding="utf-8"))("FQA",addon)
+lua.globals().addon = addon
+lua.execute(part("local function known", "local function coordinates")+"""
+local level=42
+function UnitLevel() return level end
+local n=0
+for id, b in pairs(bands) do
+    local span, detail = zoneAdvice(id)
+    assert(span and detail and b.start>=b.low and b.start<=b.high)
+    n=n+1
+end
+print(n,"zones")
+local span,detail=zoneAdvice(2548)
+print(span,detail)
+assert(bands[1411].start==1 and not zoneAdvice(1454))
+for _, pair in ipairs({{34,"Рано"},{35,"Сложно"},{42,"По уровню"},{46,"Перерос"}}) do
+    level=pair[1]
+    local _,advice=zoneAdvice(2548,true)
+    assert(advice:find(pair[2]))
+end
+""")

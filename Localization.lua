@@ -1,6 +1,11 @@
 local _, addon = ...
 
 local translations = {
+    ["Соло с ~%d"] = {"Solo from ~%d", "Solo ab ~%d"},
+    ["По уровню"] = {"Good fit", "Passend"},
+    ["Перерос"] = {"Outleveled", "Zu niedrig"},
+    ["Рано"] = {"Too early", "Zu früh"},
+    ["Сложно"] = {"Challenging", "Schwer"},
     ["Отключи автоматизацию заданий в EllesmereUI, чтобы управлять ею здесь."] = {"Disable quest automation in EllesmereUI to manage it here.", "Questautomatik in EllesmereUI deaktivieren, um sie hier zu steuern."},
     ["Следующая зона — %s"] = {"Next zone — %s", "Nächste Zone — %s"},
     ["Автопринятие заданий"] = {"Auto-accept quests", "Quests automatisch annehmen"},
