@@ -643,6 +643,7 @@ local function makeQuest(id, info, context, allowNoSpot)
         or tagID == 1 or tagID == 81 or tagID == 62
         or (questie and (questie.IsDungeonQuest(id) or questie.IsGroupQuest(id) or questie.IsRaidQuest(id)))
     local minutes = 0.35 + (spot and spot.yards / 540 or 10)
+    local objectives = not active and planning.questDB.objectives and planning.questDB.objectives[id]
     if not ready then
         minutes = minutes + math.max(1.5, (active and left or 11) * 0.27)
         if not active then minutes = minutes + 1 end
@@ -654,6 +655,7 @@ local function makeQuest(id, info, context, allowNoSpot)
         id = id, title = title, level = level, active = active, ready = ready, left = left, total = total,
         lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots,
         xp = xp, gold = gold, group = group, minutes = minutes,
+        estimateLimited = not active and not handIn and not (objectives and #objectives > 0) or nil,
         cellarGuide = cellarGuide and not ready and L(cellarGuide), cellarRoute = cellarGuide and not ready and cellar or nil,
         fieldGuide = guide and not ready and L(active and guide.active or (not active and guide.start) or nil),
         observedStart = not active and observed and #observed[6] > 0,
@@ -1134,9 +1136,12 @@ function planning.mapQuestPins(map, context)
     return offers, progress
 end
 
-function planning.applyLiveOffer(row, spot)
+function planning.applyLiveOffer(row, spot, context)
     if row.minutes then
-        row.minutes = row.minutes - (row.spot and row.spot.yards / 540 or 10) + spot.yards / 540
+        local previous = row.spot
+        row.minutes = row.minutes - (previous and previous.yards / 540 or 10)
+            - planning.questTravel(row.id, previous, row.handIn, context, false)
+            + spot.yards / 540 + planning.questTravel(row.id, spot, row.handIn, context, false)
     end
     if row.spot and row.spot.map == spot.map and math.abs(row.spot.x - spot.x) < 1 and math.abs(row.spot.y - spot.y) < 1 then
         spot.npc, spot.npcID = row.spot.npc, row.spot.npcID
@@ -1173,7 +1178,7 @@ local function scanNearby(context, active, isCurrent, finished, scope)
                 local eligible, observedOnly
                 if offered then eligible = true else eligible, observedOnly = available(id, active, done, context) end
                 local row = eligible and makeQuest(id, nil, context, offered)
-                if row and offered then planning.applyLiveOffer(row, offered) end
+                if row and offered then planning.applyLiveOffer(row, offered, context) end
                 if row and (scope or row.spot.yards <= 5000) then
                     if observedOnly then row.note = L("Точка выдачи из базы. Игра пока не показала задание для твоего персонажа.") end
                     found[#found + 1] = row
@@ -1365,7 +1370,7 @@ function planning.gearQuests(context, active, scope, isCurrent, finished)
                     local entry = makeQuest(goal, nil, context, true)
                     local action = step and makeQuest(step, active[step], context, true)
                     if action and not action.active and context.liveOffers[step] then
-                        planning.applyLiveOffer(action, context.liveOffers[step])
+                        planning.applyLiveOffer(action, context.liveOffers[step], context)
                     end
                     local summary, note
                     if action then
@@ -1535,16 +1540,9 @@ function planning.showQuestOffer(id)
     if context.map and context.point then
         local x, y = context.point:GetXY()
         if x and y then
-            local here = mapPoint(context.map, x * 100, y * 100, context)
-            local previous = row.spot
-            row.minutes = row.minutes - (previous and previous.yards / 540 or 10)
-                - planning.questTravel(id, previous, row.handIn, context, false)
-                + here.yards / 540 + planning.questTravel(id, here, row.handIn, context, false)
-            row.spot = here
+            planning.applyLiveOffer(row, mapPoint(context.map, x * 100, y * 100, context), context)
         end
     end
-    local objectives = planning.questDB.objectives and planning.questDB.objectives[id]
-    row.estimateLimited = not row.handIn and not (objectives and #objectives > 0)
     local best
     planning.questOfferItems = {}
     if GetQuestItemInfo then
@@ -2714,7 +2712,7 @@ function planning.atlasQuests(mapID, requested)
             local id = row.id
             if completed[id] or activeIDs[id] then return end
             if offers[id] then
-                row = planning.applyLiveOffer(makeQuest(id, nil, context, true), offers[id])
+                row = planning.applyLiveOffer(makeQuest(id, nil, context, true), offers[id], context)
             else
                 if row.liveOffer or not available(id, activeIDs, completed, context) then return end
                 row = makeQuest(id, nil, context)
@@ -3712,6 +3710,7 @@ events:SetScript("OnEvent", function(_, event, item)
         planning.refreshMapPanel()
     end
     if event == "GET_ITEM_INFO_RECEIVED" and not reloadingItems[item] then return end
+    if event == "GET_ITEM_INFO_RECEIVED" or event == "PLAYER_EQUIPMENT_CHANGED" then addon.RefreshAtlasQuests() end
     if event == "GET_ITEM_INFO_RECEIVED" and planning.gearScan and panel and panel:IsShown() then
         planning.itemsDirty = true
         return

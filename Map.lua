@@ -155,6 +155,27 @@ local function questGlyph(row)
     return assets .. "AtlasQuestActive.tga"
 end
 
+local questPinColors = {{0.37, 1, 0.53}, {1, 0.76, 0.27}, {0.72, 0.76, 0.80}}
+local priorityInk = {{0.10, 0.35, 0.22}, {0.50, 0.28, 0.07}, {0.31, 0.30, 0.29}}
+
+local function offerPinColor(row)
+    if not row.active and not row.ready and row.liveOffer then return questPinColors[row.priority] end
+end
+
+local function drawQuestGlyph(texture, row)
+    local color = offerPinColor(row)
+    texture:SetTexture(questGlyph(row), nil, nil, "LINEAR")
+    texture:SetDesaturated(color ~= nil)
+    texture:SetVertexColor(unpack(color or {1, 1, 1}))
+end
+
+local function addPriorityTooltip(row)
+    if not row.priorityReason or not row.priorityLabel then return end
+    local color = questPinColors[row.priority] or {1, 1, 1}
+    GameTooltip:AddLine(row.priorityLabel .. " · " .. row.priorityShort, unpack(color))
+    GameTooltip:AddLine(row.priorityReason, 0.92, 0.92, 0.92, true)
+end
+
 local function useAtlas(texture, name)
     if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) then
         texture:SetAtlas(name)
@@ -437,6 +458,17 @@ local landmarkIcons = {
     ["Вход в подземелье"] = "Interface\\Icons\\INV_Misc_Key_03",
 }
 
+local landmarkAtlases = {
+    ["Полётка"] = "TaxiNode_Neutral",
+    ["Дирижабль"] = "Vehicle-Air-Horde",
+    ["Воздушный корабль"] = "Vehicle-Air-Unoccupied",
+    ["Корабль"] = "FlightMasterFerry",
+    ["Подземный поезд"] = "poi-door-arrow-up",
+    ["Переход"] = "poi-door-arrow-up",
+    ["Портал"] = "PortalPurple",
+    ["Вход в подземелье"] = "Dungeon",
+}
+
 local function landmarkPosition(origin, map, x, y, depth)
     if origin == map then return x, y end
     if not C_Map.GetMapRectOnMap then return end
@@ -526,15 +558,18 @@ local function refreshLandmarks()
         pin.mark = {x = x, y = y, name = title, kind = kind, link = link, undiscovered = undiscovered,
             origin = origin, originX = originX, originY = originY, description = known(info.description)}
         if not isFallback then main[#main + 1] = pin.mark end
-        local glyph = known(info.atlasName) or fallbackAtlas
-        if not (glyph and useAtlas(pin.icon, glyph)) and not (fallbackAtlas and useAtlas(pin.icon, fallbackAtlas)) then
+        local glyph = known(info.atlasName)
+        if not (glyph and useAtlas(pin.icon, glyph)) then
             local index = known(info.textureIndex)
             if index and POIButtonUtil and POIButtonUtil.GetPOITextureCoords then
                 pin.icon:SetTexture("Interface\\Minimap\\POIIcons")
                 pin.icon:SetTexCoord(POIButtonUtil.GetPOITextureCoords(index))
             else
-                pin.icon:SetTexture(landmarkIcons[kind] or (assets .. "AtlasQuestBadge.tga"))
-                pin.icon:SetTexCoord(0, 1, 0, 1)
+                local icon = fallbackAtlas or landmarkAtlases[kind]
+                if not (icon and useAtlas(pin.icon, icon)) then
+                    pin.icon:SetTexture(landmarkIcons[kind] or (assets .. "AtlasQuestBadge.tga"))
+                    pin.icon:SetTexCoord(0, 1, 0, 1)
+                end
             end
         end
         local size = kind == "Полётка" and 24 or 21
@@ -552,7 +587,11 @@ local function refreshLandmarks()
             if not factions or not side or (side ~= factions.Horde and side ~= factions.Alliance)
                 or (side == factions.Horde and faction == "Horde")
                 or (side == factions.Alliance and faction == "Alliance") then
-                add(node, "Полётка", "FlightMaster", nil, nil, known(node.isUndiscovered), origin)
+                local undiscovered = known(node.isUndiscovered)
+                local glyph = undiscovered and "TaxiNode_Undiscovered"
+                    or (factions and side == factions.Horde and "TaxiNode_Horde")
+                    or (factions and side == factions.Alliance and "TaxiNode_Alliance")
+                add(node, "Полётка", glyph, nil, nil, undiscovered, origin)
             end
         end
     end
@@ -560,7 +599,7 @@ local function refreshLandmarks()
         if not (C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap) then return end
         for _, entrance in ipairs(C_EncounterJournal.GetDungeonEntrancesForMap(origin) or {}) do
             local name = EJ_GetInstanceInfo and EJ_GetInstanceInfo(entrance.journalInstanceID)
-            add(entrance, "Вход в подземелье", "Dungeon", known(name), nil, nil, origin)
+            add(entrance, "Вход в подземелье", known(entrance.isRaid) and "Raid" or nil, known(name), nil, nil, origin)
         end
     end
     local mapInfo = C_Map.GetMapInfo(map)
@@ -583,10 +622,11 @@ local function refreshLandmarks()
             local destination = known(link.linkedUiMapID)
             local info = destination and C_Map.GetMapInfo(destination)
             local icon = (known(link.atlasName) or ""):lower()
-            local kind = icon:find("zeppelin", 1, true) and "Дирижабль"
-                or ((icon:find("ship", 1, true) or icon:find("boat", 1, true)) and "Корабль")
+            local kind = (icon:find("zeppelin", 1, true) or icon:find("vehicle-air-horde", 1, true)) and "Дирижабль"
+                or (icon:find("vehicle-air", 1, true) and "Воздушный корабль")
+                or ((icon:find("ship", 1, true) or icon:find("boat", 1, true) or icon:find("ferry", 1, true)) and "Корабль")
                 or "Переход"
-            add(link, kind, "poi-door-arrow-up", info and info.name, destination)
+            add(link, kind, nil, info and info.name, destination)
         end
     end
     if C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIForMap and C_AreaPoiInfo.GetAreaPOIInfo then
@@ -600,7 +640,8 @@ local function refreshLandmarks()
             and (origin == map or (kind ~= "Переход" and mapType <= 2 and (link or mapType == 2))) then
             local destination = link and C_Map.GetMapInfo(link)
             local name = (title and L(title)) or (destination and (L(kind) .. " — " .. destination.name))
-            local icon = kind == "Переход" and "poi-door-arrow-up" or nil
+            local icon = kind == "Воздушный корабль" and side and ("Vehicle-Air-" .. side) or nil
+            if kind == "Полётка" and side then icon = "TaxiNode_" .. side end
             add({position = {x = x / 100, y = y / 100}}, kind, icon, name, link, nil, origin, true)
         end
     end
@@ -756,7 +797,8 @@ local function updatePinFocus()
         if pin.row then
             local selected = atlas.selected and pin.row.id == atlas.selected.id
             pin:SetAlpha(pinAlpha(pin))
-            pin:SetFrameLevel(atlas.art:GetFrameLevel() + (selected and 5 or 2))
+            local level = offerPinColor(pin.row) and (6 - pin.row.priority) or 2
+            pin:SetFrameLevel(atlas.art:GetFrameLevel() + (selected and 7 or level))
             pin.icon:SetTexture(assets .. (selected and "AtlasQuestBadgeSelected.tga" or "AtlasQuestBadge.tga"))
             pin.glyph:SetTextColor(1, selected and 0.91 or 0.79, selected and 0.64 or 0.49)
         end
@@ -829,8 +871,6 @@ local function showSelectedPage()
     end
 end
 
-local priorityInk = {{0.10, 0.35, 0.22}, {0.50, 0.28, 0.07}, {0.31, 0.30, 0.29}}
-
 local function drawList()
     local rows = displayedRows()
     atlas.questTab.text:SetAlpha((atlas.showZones or atlas.showJournal) and 0.72 or 1)
@@ -839,9 +879,12 @@ local function drawList()
     atlas.questTab.accent:SetShown(not atlas.showZones and not atlas.showJournal)
     atlas.zoneTab.accent:SetShown(atlas.showZones)
     atlas.journalTab.accent:SetShown(atlas.showJournal)
+    local hasRatedOffers = false
     for _, pin in ipairs(atlas.pins) do
         pin:SetShown(not atlas.showZones and atlas.layer ~= nil and pin.row ~= nil)
+        if pin:IsShown() and offerPinColor(pin.row) then hasRatedOffers = true end
     end
+    atlas.priorityLegend:SetShown(hasRatedOffers)
     updatePinFocus()
     local pages = math.max(1, math.ceil(#rows / PAGE_SIZE))
     atlas.page = math.max(1, math.min(atlas.page, pages))
@@ -860,7 +903,7 @@ local function drawList()
         if row then
             control.mark:SetShown(atlas.showZones)
             control.icon:SetShown(not atlas.showZones)
-            if not atlas.showZones then control.icon:SetTexture(questGlyph(row), nil, nil, "LINEAR") end
+            if not atlas.showZones then drawQuestGlyph(control.icon, row) end
             control.text:SetText(atlas.showZones and row.name or row.title)
             local mapID = row.spot and row.spot.map or row.mapID
             local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
@@ -935,6 +978,7 @@ local function createQuestPin()
         self:SetAlpha(1)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(self.row.title)
+        addPriorityTooltip(self.row)
         if self.row.spot.approximate or (not self.row.active and not self.row.liveOffer) then
             GameTooltip:AddLine(L("Координаты по наблюдениям"), 0.94, 0.77, 0.5)
         end
@@ -960,7 +1004,7 @@ local function drawPins()
             pin.icon:SetSize(size, size)
             pin.glyph:SetText(actionable and "" or (row.active and "..." or "."))
             pin.status:SetShown(not not actionable)
-            if actionable then pin.status:SetTexture(questGlyph(row), nil, nil, "LINEAR") end
+            if actionable then drawQuestGlyph(pin.status, row) end
             pin:SetShown(atlas.layer ~= nil and not atlas.showZones)
         end
     end
@@ -1397,8 +1441,8 @@ local function createAtlas()
             local row = self.row
             if window.showZones or not row or not row.priorityReason then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(row.priorityLabel .. " · " .. row.title)
-            GameTooltip:AddLine(row.priorityReason, 0.92, 0.92, 0.92, true)
+            GameTooltip:SetText(row.title)
+            addPriorityTooltip(row)
             GameTooltip:Show()
         end)
         control:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1420,6 +1464,10 @@ local function createAtlas()
     window.range:SetPoint("LEFT", window.previous, "RIGHT", 3, 0)
     window.range:SetJustifyH("CENTER")
     darkText(window.range)
+    window.priorityLegend = caption(side, "GameFontHighlightSmall", 221)
+    window.priorityLegend:SetPoint("BOTTOM", 0, 38)
+    window.priorityLegend:SetJustifyH("CENTER")
+    darkText(window.priorityLegend)
     window.detail = CreateFrame("Frame", nil, window)
     window.detail:SetPoint("TOPLEFT", canvas, "BOTTOMLEFT", 0, -8)
     window.detail:SetPoint("TOPRIGHT", side, "BOTTOMRIGHT", 0, -8)
@@ -1567,6 +1615,8 @@ function addon.OpenAtlas(mapID, row, actions, playerMap)
     atlas.route.text:SetText(L("Поставить метку"))
     atlas.noArt:SetText(L("Карта этой области недоступна."))
     atlas.objectiveLegend:SetText(L("Примерная область поиска"))
+    atlas.priorityLegend:SetText(("|cff216946! %s|r   |cff855014! %s|r   |cff595550! %s|r")
+        :format(L("Сейчас"), L("Потом"), L("Пропустить")))
     atlas.cover.text:SetText(L("Карта загружается…"))
     if not setMap(resume and atlas.mapID or mapID, resume and atlas.selected or row, false, false, resume) then return false end
     atlas.playerMap = playerMap
