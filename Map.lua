@@ -491,13 +491,24 @@ local function createLandmarkPin()
     pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     pin.icon = pin:CreateTexture(nil, "ARTWORK")
     pin.icon:SetAllPoints()
+    pin.label = caption(pin, "GameFontNormalSmall", 110)
+    pin.label:SetPoint("TOP", pin, "BOTTOM", 0, 0)
+    pin.label:SetJustifyH("CENTER")
+    pin.label:SetWordWrap(false)
+    pin.label:SetShadowColor(0, 0, 0, 1)
+    pin.label:SetShadowOffset(1, -1)
+    pin.label:Hide()
     pin:SetScript("OnEnter", function(self)
         local mark = self.mark
         if not mark then return end
         self:SetAlpha(1)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(mark.name)
-        GameTooltip:AddLine(L(mark.kind), 0.94, 0.76, 0.48)
+        GameTooltip:SetText(mark.destination and L(mark.kind) or mark.name)
+        if mark.destination then
+            GameTooltip:AddLine(L("Куда") .. "  " .. mark.destination, 0.94, 0.76, 0.48)
+        elseif mark.name ~= L(mark.kind) then
+            GameTooltip:AddLine(L(mark.kind), 0.94, 0.76, 0.48)
+        end
         if mark.undiscovered then GameTooltip:AddLine(L("Полётка не открыта"), 1, 0.74, 0.36) end
         if mark.origin ~= atlas.mapID then
             local origin = C_Map.GetMapInfo(mark.origin)
@@ -534,7 +545,9 @@ local function refreshLandmarks()
     end
     if InCombatLockdown() then return end
     atlas.landmarkMap = atlas.mapID
-    local map, count, seen, main = atlas.mapID, 0, {}, {}
+    local map, count, seen, main, labels = atlas.mapID, 0, {}, {}, {}
+    local mapInfo = C_Map.GetMapInfo(map)
+    local mapType = mapInfo and mapInfo.mapType or 3
     local function add(info, kind, fallbackAtlas, name, link, undiscovered, origin, isFallback)
         if not info then return end
         origin = origin or map
@@ -556,7 +569,8 @@ local function refreshLandmarks()
         local pin = atlas.landmarks[count] or createLandmarkPin()
         atlas.landmarks[count] = pin
         pin.mark = {x = x, y = y, name = title, kind = kind, link = link, undiscovered = undiscovered,
-            origin = origin, originX = originX, originY = originY, description = known(info.description)}
+            origin = origin, originX = originX, originY = originY, description = known(info.description),
+            destination = link and name}
         if not isFallback then main[#main + 1] = pin.mark end
         local glyph = known(info.atlasName)
         if not (glyph and useAtlas(pin.icon, glyph)) then
@@ -574,6 +588,20 @@ local function refreshLandmarks()
         end
         local size = kind == "Полётка" and 24 or 21
         pin:SetSize(size, size)
+        local labelTransport = mapType > 2 and (kind == "Дирижабль" or kind == "Корабль" or kind == "Воздушный корабль")
+        if labelTransport then
+            for _, label in ipairs(labels) do
+                if label.kind == kind and math.abs(label.x - x) < 0.085 and math.abs(label.y - y) < 0.05 then
+                    labelTransport = false
+                    break
+                end
+            end
+        end
+        if labelTransport then
+            labels[#labels + 1] = pin.mark
+            pin.label:SetText(L(kind))
+        end
+        pin.label:SetShown(not not labelTransport)
         pin:SetAlpha(undiscovered and 0.63 or 0.9)
         pin:Show()
         place(pin, x, y)
@@ -602,8 +630,6 @@ local function refreshLandmarks()
             add(entrance, "Вход в подземелье", known(entrance.isRaid) and "Raid" or nil, known(name), nil, nil, origin)
         end
     end
-    local mapInfo = C_Map.GetMapInfo(map)
-    local mapType = mapInfo and mapInfo.mapType or 3
     if mapType > 1 then
         flightPoints(map)
         local noFlights = count == 0
@@ -639,7 +665,7 @@ local function refreshLandmarks()
         if (not side or side == faction)
             and (origin == map or (kind ~= "Переход" and mapType <= 2 and (link or mapType == 2))) then
             local destination = link and C_Map.GetMapInfo(link)
-            local name = (title and L(title)) or (destination and (L(kind) .. " — " .. destination.name))
+            local name = (title and L(title)) or (destination and destination.name)
             local icon = kind == "Воздушный корабль" and side and ("Vehicle-Air-" .. side) or nil
             if kind == "Полётка" and side then icon = "TaxiNode_" .. side end
             add({position = {x = x / 100, y = y / 100}}, kind, icon, name, link, nil, origin, true)
@@ -846,7 +872,14 @@ local function drawObjectives(row)
 end
 
 local function displayedRows()
-    return atlas.showZones and atlas.zones or (atlas.showJournal and atlas.journal or atlas.quests)
+    if atlas.showZones then return atlas.zones end
+    if not atlas.showJournal then return atlas.quests end
+    if atlas.journalFilter == "all" then return atlas.journal end
+    local rows = {}
+    for _, row in ipairs(atlas.journal) do
+        if (row.ready == true) == (atlas.journalFilter == "ready") then rows[#rows + 1] = row end
+    end
+    return rows
 end
 
 local function selectedQuest(id, includeJournal)
@@ -879,12 +912,23 @@ local function drawList()
     atlas.questTab.accent:SetShown(not atlas.showZones and not atlas.showJournal)
     atlas.zoneTab.accent:SetShown(atlas.showZones)
     atlas.journalTab.accent:SetShown(atlas.showJournal)
+    local ready, total = 0, 0
+    if atlas.showJournal then
+        total = #atlas.journal
+        for _, row in ipairs(atlas.journal) do if row.ready then ready = ready + 1 end end
+    end
+    local counts = {all = total, ready = ready, work = total - ready}
+    for _, filter in ipairs(atlas.journalFilters) do
+        filter:SetShown(atlas.showJournal)
+        filter.text:SetText(("%s %d"):format(L(filter.caption), counts[filter.key]))
+        filter.accent:SetShown(atlas.journalFilter == filter.key)
+    end
     local hasRatedOffers = false
     for _, pin in ipairs(atlas.pins) do
         pin:SetShown(not atlas.showZones and atlas.layer ~= nil and pin.row ~= nil)
         if pin:IsShown() and offerPinColor(pin.row) then hasRatedOffers = true end
     end
-    atlas.priorityLegend:SetShown(hasRatedOffers)
+    atlas.priorityLegend:SetShown(hasRatedOffers and not atlas.showJournal)
     updatePinFocus()
     local pages = math.max(1, math.ceil(#rows / PAGE_SIZE))
     atlas.page = math.max(1, math.min(atlas.page, pages))
@@ -893,10 +937,12 @@ local function drawList()
     atlas.next:SetShown(pages > 1)
     atlas.previous:SetEnabled(atlas.page > 1)
     atlas.next:SetEnabled(atlas.page < pages)
-    atlas.empty:SetText(#rows == 0 and (not atlas.showJournal and not atlas.showZones
+    atlas.empty:SetPoint("TOPLEFT", 10, atlas.showJournal and -68 or -43)
+    atlas.empty:SetText(#rows == 0 and (atlas.showJournal and L("В этой группе нет заданий.") or (not atlas.showZones
         and L("На этой карте пока нет целей. Открой «Журнал», чтобы найти задание в другой зоне.")
-        or L("На этой карте пока нет целей.")) or "")
+        or L("На этой карте пока нет целей."))) or "")
     for i, control in ipairs(atlas.rows) do
+        control:SetPoint("TOPLEFT", 5, (atlas.showJournal and -59 or -36) - (i - 1) * 44)
         local row = rows[(atlas.page - 1) * PAGE_SIZE + i]
         control.row = row
         control:SetShown(row ~= nil)
@@ -1420,6 +1466,29 @@ local function createAtlas()
     window.empty:SetPoint("TOPLEFT", 10, -43)
     darkText(window.empty)
     window.rows = {}
+    window.journalFilter, window.journalFilters = "all", {}
+    for i, spec in ipairs({{"all", "Все"}, {"ready", "Сдать"}, {"work", "В работе"}}) do
+        local key = spec[1]
+        local filter = button(side, i == 3 and 80 or 69, function()
+            local selected = window.selected
+            window.journalFilter, window.page = key, 1
+            local rows = displayedRows()
+            for _, row in ipairs(rows) do
+                if selected and row.id == selected.id then showSelectedPage(); drawList(); return end
+            end
+            window.selected = nil
+            drawList()
+        end, true)
+        filter.key, filter.caption = key, spec[2]
+        filter:SetPoint("TOPLEFT", 5 + (i - 1) * 72, -33)
+        filter:SetHeight(22)
+        filter.accent = filter:CreateTexture(nil, "ARTWORK")
+        filter.accent:SetPoint("BOTTOMLEFT", 5, 1)
+        filter.accent:SetPoint("BOTTOMRIGHT", -5, 1)
+        filter.accent:SetHeight(2)
+        filter.accent:SetColorTexture(unpack(teal))
+        window.journalFilters[i] = filter
+    end
     for i = 1, PAGE_SIZE do
         local control = CreateFrame("Button", nil, side)
         control:SetSize(225, 42)

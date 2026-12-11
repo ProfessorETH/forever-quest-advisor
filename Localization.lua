@@ -2,6 +2,12 @@ local _, addon = ...
 
 local translations = {
     ["Мир"] = {"World", "Welt"},
+    ["Все"] = {"All", "Alle"},
+    ["В этой группе нет заданий."] = {"No quests in this group.", "Keine Quests in dieser Gruppe."},
+    ["Куда"] = {"Destination", "Ziel"},
+    ["Подгород"] = {"Undercity", "Unterstadt"},
+    ["Оргриммар"] = {"Orgrimmar", "Orgrimmar"},
+    ["Лагерь Гром'гол"] = {"Grom'gol Base Camp", "Basislager Grom'gol"},
     ["Дирижабль"] = {"Zeppelin", "Zeppelin"},
     ["Воздушный корабль"] = {"Airship", "Luftschiff"},
     ["Портал"] = {"Portal", "Portal"},
