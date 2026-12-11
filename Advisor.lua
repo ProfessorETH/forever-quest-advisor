@@ -3030,6 +3030,22 @@ local function showQuestTooltip(owner, quest)
     GameTooltip:Show()
 end
 
+function planning.trackerDifficulty(level, playerLevel)
+    if not level or level <= 0 then return 0.87, 0.84, 0.77 end
+    local color = GetQuestDifficultyColor and GetQuestDifficultyColor(level)
+    if color and color.r and color.g and color.b then
+        -- Lift the darkest channels for contrast against the brown tracker.
+        return 0.18 + color.r * 0.82, 0.18 + color.g * 0.82, 0.18 + color.b * 0.82
+    end
+    local delta = level - playerLevel
+    if delta >= 5 then return 1, 0.34, 0.3 end
+    if delta >= 3 then return 1, 0.59, 0.21 end
+    if delta >= -2 then return 1, 0.87, 0.32 end
+    local green = GetQuestGreenRange and GetQuestGreenRange() or math.min(10, math.floor(playerLevel / 10) + 5)
+    if delta >= -green then return 0.42, 0.94, 0.42 end
+    return 0.66, 0.66, 0.66
+end
+
 drawCompact = function(rows, emptyMessage)
     visibleRows = rows
     local extra = arrival and ARRIVAL_HEIGHT or 0
@@ -3081,6 +3097,7 @@ drawCompact = function(rows, emptyMessage)
         button.fill:SetColorTexture(selected and 0.33 or 0.15, selected and 0.22 or 0.108,
             selected and 0.11 or 0.077, 1)
     end
+    local playerLevel = UnitLevel("player")
     for i, button in ipairs(compact.rows) do
         button:SetPoint("TOPLEFT", 9, -43 - (i - 1) * 36 - (arrival and i > arrivalIndex and ARRIVAL_HEIGHT or 0))
         local row = i <= limit and rows[offset + i] or nil
@@ -3094,7 +3111,7 @@ drawCompact = function(rows, emptyMessage)
             button.symbol:SetTextColor(r, g, b)
             button.title:SetText(row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
                 or ("[%d] %s"):format(row.level, row.title))
-            button.title:SetTextColor(r, g, b)
+            button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
             button.detail:SetText(planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
             local reward = questRewardCaption(row, 10)
