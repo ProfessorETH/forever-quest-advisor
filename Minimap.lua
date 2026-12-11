@@ -4,16 +4,29 @@ local SQUARE_MASK, ROUND_MASK = 130937, 186178
 local state = {}
 local function squareShape() return "SQUARE" end
 
+local function followsAnchor(frame, target, depth)
+    if frame == target then return true end
+    if not frame or frame == UIParent or frame == WorldFrame or depth == 0 then return false end
+    local count = frame:GetNumPoints()
+    if count == 0 then return false end
+    for i = 1, count do
+        local _, relative = frame:GetPoint(i)
+        if not followsAnchor(relative or frame:GetParent(), target, depth - 1) then return false end
+    end
+    return true
+end
+
 local function layoutTarget(minimap)
     local parent = minimap:GetParent()
     local ancestor = parent
     while ancestor and ancestor ~= UIParent do
-        if ancestor == MinimapCluster then return ancestor end
+        if ancestor == MinimapCluster and followsAnchor(minimap, ancestor, 8) then return ancestor end
         ancestor = ancestor:GetParent()
     end
     if parent and parent ~= UIParent and parent ~= WorldFrame and parent ~= MinimapBackdrop
         and parent:GetWidth() > 0 and parent:GetWidth() <= minimap:GetWidth() + 24
-        and parent:GetHeight() > 0 and parent:GetHeight() <= minimap:GetHeight() + 36 then
+        and parent:GetHeight() > 0 and parent:GetHeight() <= minimap:GetHeight() + 36
+        and followsAnchor(minimap, parent, 8) then
         return parent
     end
     return minimap
@@ -167,7 +180,10 @@ local function build(minimap)
     grip:SetScript("OnMouseWheel", function(_, delta) addon.ResizeMinimap(delta > 0 and 10 or -10) end)
     grip:RegisterForDrag("LeftButton")
     grip:SetScript("OnDragStart", function(self)
-        if InCombatLockdown() or not state.layout then return end
+        if InCombatLockdown() then return end
+        -- Other minimap addons can change the anchors after login.
+        if not state.layout or layoutTarget(minimap) ~= state.layout.frame then updateLayout(minimap) end
+        if not state.layout then return end
         local x, y = positionOf(state.layout.frame)
         if not x then return end
         local mouseX, mouseY = GetCursorPosition()
