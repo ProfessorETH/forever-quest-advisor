@@ -66,7 +66,7 @@ local JOURNAL, CHARACTER = 5, 6
 local modes = {"Маршрут", "Золото", "Шмот", "Аукцион", "Журнал", "Персонаж"}
 local mode, panel, render, nativeQuestPoint, startNavigation = 1
 local page, selectedID, displayed = 1, nil, {}
-local characterView, characterProfile = "gear", nil
+local characterProfile
 local questie, areaMaps, parentAreas, xpDB, provider
 local scanGeneration = 0
 local planning = {
@@ -839,32 +839,6 @@ local function auctionRows(level)
     return rows
 end
 
-local function knownSpellRows()
-    local book = C_SpellBook
-    local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
-    local spellType = Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
-    local rows, names = {}, {}
-    if not (book and bank and spellType and book.GetNumSpellBookSkillLines and book.GetSpellBookItemInfo) then return rows end
-    for line = 1, (book.GetNumSpellBookSkillLines() or 0) do
-        local group = book.GetSpellBookSkillLineInfo(line)
-        if group and not group.offSpecID then
-            for slot = group.itemIndexOffset + 1, group.itemIndexOffset + group.numSpellBookItems do
-                local spell = book.GetSpellBookItemInfo(slot, bank)
-                local kind = book.GetSpellBookItemType and book.GetSpellBookItemType(slot, bank) or (spell and spell.itemType)
-                if spell and kind == spellType and spell.name and spell.spellID
-                    and not names[spell.name]
-                    and not (book.IsSpellBookItemPassive and book.IsSpellBookItemPassive(slot, bank))
-                    and not (book.IsSpellBookItemLowRank and book.IsSpellBookItemLowRank(slot, bank)) then
-                    names[spell.name] = true
-                    rows[#rows + 1] = {id = spell.spellID, name = spell.name, rank = spell.subName, school = group.name}
-                end
-            end
-        end
-    end
-    table.sort(rows, function(a, b) return a.name < b.name end)
-    return rows
-end
-
 local function auctionActivity()
     local db = ForeverQuestAdvisorDB or {}
     local visited = db.lastAuctionVisit and date("%d.%m %H:%M", db.lastAuctionVisit) or L("ещё нет записи")
@@ -913,7 +887,7 @@ end
 
 local priorities = {
     {label = "Сейчас", color = {0.52, 0.94, 0.72}},
-    {label = "Потом", color = {0.98, 0.77, 0.42}},
+    {label = "Отложить", color = {0.98, 0.77, 0.42}},
     {label = "Пропустить", color = {0.61, 0.67, 0.73}},
 }
 
@@ -1015,18 +989,53 @@ local function sortPriority(rows)
 end
 
 function planning.localQuests(rows, context)
-    local localRows = {}
+    local candidates, route = {}, {}
     local grouped = IsInGroup and IsInGroup()
     for _, row in ipairs(rows) do
         local spot = row.spot
-        local nearby = spot and (spot.map == context.map or (spot.measured and spot.yards <= 5000))
-        if nearby and (row.ready or (row.level <= context.level + 3 and (not row.group or grouped))) then
-            rankQuest(row, context.level)
-            if row.priority < 3 then localRows[#localRows + 1] = row end
+        if spot and spot.map and spot.x and spot.y
+            and (row.ready or (row.level <= context.level + 3 and (not row.group or grouped))) then
+            local current = mapPoint(spot.map, spot.x, spot.y, context)
+            if spot.map == context.map or (current.measured and current.yards <= 5000) then
+                local candidate = {}
+                for key, value in pairs(row) do candidate[key] = value end
+                current.npc, current.npcID, current.approximate = spot.npc, spot.npcID, spot.approximate
+                candidate.spot = current
+                candidate.minutes = math.max(0.35, row.minutes + (current.yards - spot.yards) / 540)
+                rankQuest(candidate, context.level)
+                if candidate.priority < 3 then candidates[#candidates + 1] = candidate end
+            end
         end
     end
-    sortPriority(localRows)
-    return localRows
+    local start = context.point
+    local last
+    if start then
+        local x, y = start:GetXY()
+        last = {map = context.map, x = x * 100, y = y * 100, world = context.world, continent = context.continent}
+    end
+    while #candidates > 0 do
+        local bestIndex, best, bestCost, bestLeg
+        for i, row in ipairs(candidates) do
+            local leg = last and planning.travelMinutes(last, row.spot)
+            local cost = (leg or row.spot.yards / 540) + (row.ready and 0 or 0.15)
+            if not best or cost < bestCost or (cost == bestCost and (row.priorityScore > best.priorityScore
+                or (row.priorityScore == best.priorityScore and row.id < best.id))) then
+                bestIndex, best, bestCost, bestLeg = i, row, cost, leg
+            end
+        end
+        table.remove(candidates, bestIndex)
+        best.routeStep, best.routeTravel = #route + 1, bestLeg
+        route[#route + 1] = best
+        last = (best.active and not best.ready and best.handIn) or best.spot
+    end
+    return route
+end
+
+function planning.routeAction(row)
+    if not row.routeStep then return end
+    local action = L(row.ready and "Сдать" or (row.active and "Выполнить" or "Взять"))
+    local distance = row.routeTravel and math.floor(row.routeTravel * 540 * 0.9144 + 0.5)
+    return distance and (action .. "  ·  ~" .. L("%d м"):format(distance)) or action
 end
 
 local function draw(rows, note)
@@ -1050,13 +1059,7 @@ local function draw(rows, note)
         button:SetShown(row ~= nil)
         button.rewardBox:Hide()
         if row and row.id == selectedID then selection = row end
-        if row and mode == CHARACTER and characterView == "spells" then
-            button.title:SetText(row.name)
-            button.detail:SetText(row.school or row.rank or "")
-            button.detail:SetWidth(315)
-            button.detail:SetTextColor(0.61, 0.72, 0.81)
-            button.rail:SetColorTexture(0.52, 0.79, 0.92, 1)
-        elseif row and (mode == 4 or mode == CHARACTER) then
+        if row and (mode == 4 or mode == CHARACTER) then
             button.title:SetText(row.name)
             local price = row.price and rewardCoins(row.price) or L("нет цены")
             local freshness = row.price and planning.priceAge(row) or L("нет цены")
@@ -1075,11 +1078,12 @@ local function draw(rows, note)
             local map = row.spot and C_Map.GetMapInfo(row.spot.map)
             local where = mode == JOURNAL and row.section or (map and map.name) or L("Без метки")
             local reward = questRewardCaption(row, 10)
-            button.title:SetText(row.category == "zone" and row.title or ("[%d] %s"):format(row.level, row.title))
+            button.title:SetText(row.category == "zone" and row.title
+                or (row.routeStep and ("%d. %s"):format(row.routeStep, row.title) or ("[%d] %s"):format(row.level, row.title)))
             button.detail:SetWidth(reward == "" and 315 or 207)
             button.detail:SetTextColor(unpack(priority.color))
             button.detail:SetText(row.category == "zone" and row.summary
-                or ((row.summary or row.priorityShort) .. "  •  |cff9aaebb" .. where .. "|r"))
+                or (planning.routeAction(row) or ((row.summary or row.priorityShort) .. "  •  |cff9aaebb" .. where .. "|r")))
             button.rewardBox.amount:SetText(reward)
             button.rewardBox:SetShown(reward ~= "")
             button.rail:SetColorTexture(priority.color[1], priority.color[2], priority.color[3], 1)
@@ -1414,15 +1418,11 @@ render = function()
     loadProviders()
     local level = UnitLevel("player")
     if mode == CHARACTER then
-        if characterView == "spells" then
-            draw(knownSpellRows(), L("Изученные активные заклинания. Показан наивысший известный ранг."))
-        else
-            local gear = {}
-            for _, item in ipairs(auctionRows(level)) do
-                if item.level <= level then gear[#gear + 1] = item end
-            end
-            draw(gear, auctionActivity())
+        local gear = {}
+        for _, item in ipairs(auctionRows(level)) do
+            if item.level <= level then gear[#gear + 1] = item end
         end
+        draw(gear, auctionActivity())
         return
     elseif mode == 4 then
         draw(auctionRows(level), L("Цены из просмотренных лотов. Выбери вещь и запусти поиск у аукциониста."))
@@ -1498,12 +1498,16 @@ render = function()
         end, "world")
         return
     end
+    for _, row in ipairs(rows) do planning.rateQuest(row, context) end
     draw(planning.localQuests(rows, context), L("Проверяю доступные квесты поблизости…"))
     local generation = scanGeneration
     scanNearby(context, active, function() return generation == scanGeneration and panel:IsShown() end, function(found)
-        for _, row in ipairs(found) do rows[#rows + 1] = row end
+        for _, row in ipairs(found) do
+            planning.rateQuest(row, context)
+            rows[#rows + 1] = row
+        end
         local nearby = planning.localQuests(rows, context)
-        draw(nearby, #nearby > 0 and L("Опыт с учётом дороги и оставшихся целей.")
+        draw(nearby, #nearby > 0 and L("Маршрут от твоей позиции. Ближайшие шаги сверху.")
             or L("Подходящих заданий рядом нет. Открой «По миру»."))
     end)
 end
@@ -1646,19 +1650,49 @@ local function showDefaultJournal()
     end
 end
 
+function planning.dockAuctionPanel(auction)
+    if planning.auctionPanelPosition then return end
+    local left, right, bottom, top = auction:GetLeft(), auction:GetRight(), auction:GetBottom(), auction:GetTop()
+    if not (left and right and bottom and top) then return end
+    local ratio = auction:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    left, right, bottom, top = left * ratio, right * ratio, bottom * ratio, top * ratio
+    local width, height, gap = UIParent:GetWidth(), UIParent:GetHeight(), 10
+    local panelWidth, panelHeight = panel:GetWidth(), panel:GetHeight()
+    local choices = {
+        {space = (width - right - 2 * gap) / panelWidth, x = right + gap, y = top},
+        {space = (left - 2 * gap) / panelWidth, x = left - gap, y = top, alignRight = true},
+        {space = (height - top - 2 * gap) / panelHeight, x = left, y = height - gap},
+        {space = (bottom - 2 * gap) / panelHeight, x = left, y = bottom - gap},
+    }
+    local best
+    for _, choice in ipairs(choices) do
+        if not best or math.min(1, choice.space) > math.min(1, best.space) then best = choice end
+    end
+    if best.space < 0.60 then return end
+    planning.auctionPanelPosition = {point = {panel:GetPoint()}, scale = panel:GetScale()}
+    local scale = math.min(1, best.space, (height - 2 * gap) / panelHeight, (width - 2 * gap) / panelWidth)
+    local x = best.x - (best.alignRight and panelWidth * scale or 0)
+    x = math.max(gap, math.min(x, width - gap - panelWidth * scale))
+    local y = math.max(gap + panelHeight * scale, math.min(best.y, height - gap))
+    panel:ClearAllPoints()
+    panel:SetScale(scale)
+    panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+end
+
 local function auctionSearch(row)
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if AuctionFrame and AuctionFrame:IsShown() and BrowseName and AuctionFrameTab1 and AuctionFrameBrowse_Search then
         AuctionFrameTab1:Click()
         BrowseName:SetText(row.name)
         AuctionFrameBrowse_Search()
-        panel:Hide()
-    elseif api and AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+        planning.dockAuctionPanel(AuctionFrame)
+    elseif api and api.MultiSearchExact and AuctionHouseFrame and AuctionHouseFrame:IsShown() then
         api.MultiSearchExact(ADDON, {row.name})
-        panel:Hide()
+        planning.dockAuctionPanel(AuctionHouseFrame)
     elseif AuctionHouseFrame and AuctionHouseFrame:IsShown() and C_AuctionHouse
         and C_AuctionHouse.MakeItemKey and C_AuctionHouse.SendSearchQuery then
         C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(row.id), {}, true)
+        planning.dockAuctionPanel(AuctionHouseFrame)
     else
         print(L("Куда дальше: открой аукцион и повтори поиск."))
     end
@@ -1751,16 +1785,13 @@ drawDetails = function(row)
     card.reward:SetFontObject(questView and GameFontNormalLarge or GameFontHighlight)
     card.reward:SetTextColor(0.74, 0.86, 0.96)
     card.accent:SetColorTexture(0.35, 0.58, 0.56, 1)
-    if mode == CHARACTER and characterView == "spells" then
-        showCardPreview(card, nil, false)
-    elseif mode == 3 and row and row.upgrade then
+    if mode == 3 and row and row.upgrade then
         showCardPreview(card, row.upgrade, true)
     elseif row and row.category == "zone" then
         showCardPreview(card, nil, false)
     else
         showCardPreview(card, row, mode == CHARACTER or mode == 4)
     end
-    card.characterToggle:SetShown(mode == CHARACTER)
     card.primary:SetShown(row ~= nil)
     card.track:SetShown(row and row.active or false)
     card.reward:SetShown(row and (mode == 4 or (row.upgrade or row.xp or row.price) ~= nil) or false)
@@ -1776,17 +1807,11 @@ drawDetails = function(row)
         card.kicker:SetTextColor(0.63, 0.93, 0.76)
         local roleLabel = L(roleNames[role] or role)
         card.summary:SetText(build .. "\n" .. L("Оценка для роли: %s"):format(roleLabel))
-        card.characterToggle.label:SetText(characterView == "spells" and L("Экипировка") or L("Заклинания"))
         card.track:Hide()
         card.reward:Show()
         card.primary:SetShown(row ~= nil)
         card.primary:SetEnabled(row ~= nil)
-        if characterView == "spells" then
-            card.reward:SetText(row and row.rank or "")
-            card.objectives:SetText(row and row.school or L("Книга заклинаний пока не вернула список."))
-            card.note:SetText(L("Ранги читаются из твоей книги заклинаний."))
-            card.primary.label:SetText(L("Подсказка заклинания"))
-        elseif row then
+        if row then
             card.reward:SetText(priceCaption(row) .. "\n" .. L("+%.1f к оценке"):format(row.gain))
             card.objectives:SetText(planning.gearComparison(row))
             card.note:SetText(row.price and not row.priceFresh and L("Цена из старого снимка. Проверь лоты у аукциониста.")
@@ -2389,11 +2414,7 @@ local function createPanel()
             end
             return
         end
-        if mode == CHARACTER and characterView == "spells" then
-            GameTooltip:SetOwner(card.primary, "ANCHOR_TOP")
-            GameTooltip:SetSpellByID(panel.selected.id)
-            GameTooltip:Show()
-        elseif mode == 4 or mode == CHARACTER then
+        if mode == 4 or mode == CHARACTER then
             auctionSearch(panel.selected)
         else
             startNavigation(panel.selected.routeQuest or panel.selected)
@@ -2411,13 +2432,6 @@ local function createPanel()
     end)
     card.track:SetPoint("BOTTOMRIGHT", -16, 16)
     buttonEdge(card.track, 0.27, 0.40, 0.49)
-    card.characterToggle = control(card, L("Заклинания"), 132, function()
-        characterView = characterView == "gear" and "spells" or "gear"
-        setMode(CHARACTER)
-    end)
-    card.characterToggle:SetPoint("BOTTOMRIGHT", -16, 16)
-    buttonEdge(card.characterToggle, 0.27, 0.40, 0.49)
-    card.characterToggle:Hide()
     panel.updateLanguage = function()
         title:SetText(L("Куда дальше"))
         languageButton.label:SetText(addon.GetLanguage().badge)
@@ -2890,6 +2904,7 @@ planning.atlasActions = {
     end,
     describe = function(row) return row.cellarGuide or table.concat(questInstructions(row), "\n") end,
     story = planning.questStory,
+    listXP = function(row) return xpCaption(row, 10, true) end,
     rewards = function(row) return questRewardCaption(row, 13, true) end,
     navigate = startNavigation,
     mark = function(map, x, y)
@@ -3047,10 +3062,11 @@ drawCompact = function(rows, emptyMessage)
             button.rail:SetColorTexture(r, g, b, 0.95)
             button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and not row.liveOffer and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
-            button.title:SetText(("[%d] %s"):format(row.level, row.title))
+            button.title:SetText(row.routeStep and ("%d. %s"):format(row.routeStep, row.title)
+                or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(r, g, b)
             button.detail:SetTextColor(r, g, b)
-            button.detail:SetText(row.priorityShort)
+            button.detail:SetText(planning.routeAction(row) or row.priorityShort)
             local reward = questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
@@ -3101,6 +3117,7 @@ local function refreshCompact()
         local generation = miniGeneration
         local recommended = tab == "now"
         if recommended then
+            compact.routeCandidates, compact.routeContext = rows, context
             drawCompact(planning.localQuests(rows, context), L("Ищу подходящие задания…"))
         else
             local previous, done = {}, completeSet()
@@ -3115,7 +3132,7 @@ local function refreshCompact()
             for _, row in ipairs(found) do prepare(row) end
             if recommended then
                 for _, row in ipairs(found) do rows[#rows + 1] = row end
-                rows = planning.localQuests(rows, context)
+                rows = planning.localQuests(rows, compact.routeContext)
             else
                 rows = found
                 sortPriority(rows)
@@ -3129,6 +3146,21 @@ local function refreshCompact()
     local list = tab == "ready" and ready or work
     sortPriority(list)
     drawCompact(list, tab == "ready" and L("Нет заданий к сдаче.") or L("Нет активных заданий."))
+end
+
+function planning.updateLocalRoutePosition()
+    if tab ~= "now" or not compact or not compact:IsShown() or not compact.body:IsShown()
+        or not compact.routeCandidates or compact.body:IsMouseOver() or InCombatLockdown() then return end
+    local previous = compact.routeContext
+    local map, continent, world = playerLocation()
+    if map ~= previous.map or continent ~= previous.continent or not world or not previous.world then return end
+    local x, y = world:GetXY()
+    local fromX, fromY = previous.world:GetXY()
+    if (x - fromX)^2 + (y - fromY)^2 < 125^2 then return end
+    local context = questContext(false)
+    compact.routeContext = context
+    offset = 0
+    drawCompact(planning.localQuests(compact.routeCandidates, context), L("Заданий рядом нет. Маршрут — в обзоре на L."))
 end
 
 local function scrollCompact(amount)
@@ -3574,7 +3606,7 @@ mapBinding:RegisterForClicks("AnyUp")
 mapBinding:SetScript("OnClick", addon.OpenCurrentMap)
 
 local events = CreateFrame("Frame")
-local routeElapsed, coordinatesElapsed = 0, 0
+local routeElapsed, coordinatesElapsed, localRouteElapsed = 0, 0, 0
 events:SetScript("OnUpdate", function(_, delta)
     if not destination and not (compact and compact:IsShown()) then return end
     if destination then
@@ -3590,11 +3622,16 @@ events:SetScript("OnUpdate", function(_, delta)
         coordinatesElapsed = coordinatesElapsed % 0.2
         updateCoordinates()
     end
+    localRouteElapsed = localRouteElapsed + delta
+    if localRouteElapsed >= 1 then
+        localRouteElapsed = localRouteElapsed % 1
+        planning.updateLocalRoutePosition()
+    end
 end)
 for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
     "QUEST_DETAIL", "QUEST_FINISHED", "QUEST_GREETING", "QUEST_PROGRESS", "QUEST_COMPLETE",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
-    "AUCTION_HOUSE_SHOW", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
+    "AUCTION_HOUSE_SHOW", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
     "GROUP_ROSTER_UPDATE", "ADDON_LOADED"}) do events:RegisterEvent(event) end
 if C_QuestLine and C_QuestLine.RequestQuestLinesForMap then events:RegisterEvent("QUESTLINE_UPDATE") end
 local refreshQueued, auctionListener
@@ -3673,7 +3710,17 @@ events:SetScript("OnEvent", function(_, event, item)
         if auctionOpen then captureAuctionPage(event, item) end
         return
     end
-    if event == "AUCTION_HOUSE_CLOSED" then auctionOpen = false; return end
+    if event == "AUCTION_HOUSE_CLOSED" then
+        auctionOpen = false
+        local position = planning.auctionPanelPosition
+        if position then
+            planning.auctionPanelPosition = nil
+            panel:ClearAllPoints()
+            panel:SetScale(position.scale)
+            panel:SetPoint(unpack(position.point, 1, 5))
+        end
+        return
+    end
     if event == "PLAYER_LOGIN" or event == "AUCTION_HOUSE_SHOW" then trackAuctionUpdates() end
     if event == "AUCTION_HOUSE_SHOW" then
         auctionOpen = true
@@ -3684,7 +3731,6 @@ events:SetScript("OnEvent", function(_, event, item)
         or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD" then
         characterProfile = nil
     end
-    if event == "SPELLS_CHANGED" and not (panel and panel:IsShown() and mode == CHARACTER) then return end
     if event == "PLAYER_LOGIN" or event == "UPDATE_BINDINGS" or event == "PLAYER_REGEN_ENABLED" then
         applyJournalBinding()
         planning.applyMapBinding()

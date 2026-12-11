@@ -907,17 +907,24 @@ local function drawList()
             control.text:SetText(atlas.showZones and row.name or row.title)
             local mapID = row.spot and row.spot.map or row.mapID
             local map = atlas.showJournal and mapID and C_Map.GetMapInfo(mapID)
-            local summary = not atlas.showZones and (map and map.name or row.priorityShort
-                or atlas.actions.describe(row):match("^[^\n]+"))
-            control.summary:SetText(atlas.showZones and "" or (row.priorityLabel and (row.priorityLabel .. " · " .. summary) or summary))
-            if row.priority and priorityInk[row.priority] and not atlas.showZones then
-                control.summary:SetTextColor(unpack(priorityInk[row.priority]))
-            else
-                darkText(control.summary)
-            end
+            local xp = not atlas.showZones and atlas.actions.listXP and atlas.actions.listXP(row) or ""
+            local tone = not atlas.showZones and priorityInk[row.priority]
+            local action = not atlas.showZones and (row.ready and L("Сдать") or (row.active and L("В работе"))
+                or (not row.liveOffer and L("Проверить цель"))
+                or (row.priority ~= 1 and row.priorityLabel) or L("Взять"))
+            local summary = not atlas.showZones and (map and map.name or row.priorityShort)
+            if summary == action then summary = nil end
+            control.summary:SetText(action and (action .. (summary and (" · " .. summary) or "")) or "")
+            control.summary:SetWidth(xp ~= "" and 132 or 193)
+            control.reward:SetText(xp)
+            if tone then control.summary:SetTextColor(unpack(tone)) else darkText(control.summary) end
             local selected = not atlas.showZones and atlas.selected and atlas.selected.id == row.id
             control.active:SetShown(not not selected)
-            control.rail:SetShown(not not selected)
+            control.rail:SetShown(not not (selected or tone))
+            if tone then control.rail:SetColorTexture(tone[1], tone[2], tone[3], selected and 1 or 0.63)
+            else control.rail:SetColorTexture(unpack(teal)) end
+            control.text:SetFontObject(selected and GameFontNormal or GameFontHighlight)
+            darkText(control.text)
         end
     end
     local row = not atlas.showZones and atlas.selected
@@ -1421,25 +1428,30 @@ local function createAtlas()
         control:SetHeight(42)
         control:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         control.text:ClearAllPoints()
-        control.text:SetPoint("TOPLEFT", 24, -4)
-        control.text:SetWidth(196)
+        control.text:SetPoint("TOPLEFT", 29, -7)
+        control.text:SetWidth(190)
         control.text:SetJustifyH("LEFT")
-        control.text:SetWordWrap(true)
-        control.text:SetMaxLines(2)
+        control.text:SetWordWrap(false)
+        control.text:SetMaxLines(1)
         control.mark = caption(control, "GameFontNormal", 15)
         control.mark:SetPoint("LEFT", 7, 0)
         control.mark:SetText("›")
         control.mark:SetTextColor(0.39, 0.25, 0.12)
         control.icon = control:CreateTexture(nil, "ARTWORK")
-        control.icon:SetPoint("LEFT", 5, 0)
-        control.icon:SetSize(17, 17)
-        control.summary = caption(control, "GameFontHighlightSmall", 194)
-        control.summary:SetPoint("BOTTOMLEFT", 24, 4)
+        control.icon:SetPoint("LEFT", 6, 0)
+        control.icon:SetSize(19, 19)
+        control.summary = caption(control, "GameFontHighlightSmall", 193)
+        control.summary:SetPoint("BOTTOMLEFT", 29, 6)
         control.summary:SetWordWrap(false)
         darkText(control.summary)
+        control.reward = caption(control, "GameFontHighlightSmall", 64)
+        control.reward:SetPoint("BOTTOMRIGHT", -7, 6)
+        control.reward:SetJustifyH("RIGHT")
+        control.reward:SetWordWrap(false)
+        darkText(control.reward)
         control:SetScript("OnEnter", function(self)
             local row = self.row
-            if window.showZones or not row or not row.priorityReason then return end
+            if window.showZones or not row then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(row.title)
             addPriorityTooltip(row)
@@ -1616,7 +1628,7 @@ function addon.OpenAtlas(mapID, row, actions, playerMap)
     atlas.noArt:SetText(L("Карта этой области недоступна."))
     atlas.objectiveLegend:SetText(L("Примерная область поиска"))
     atlas.priorityLegend:SetText(("|cff216946! %s|r   |cff855014! %s|r   |cff595550! %s|r")
-        :format(L("Сейчас"), L("Потом"), L("Пропустить")))
+        :format(L("Сейчас"), L("Отложить"), L("Пропустить")))
     atlas.cover.text:SetText(L("Карта загружается…"))
     if not setMap(resume and atlas.mapID or mapID, resume and atlas.selected or row, false, false, resume) then return false end
     atlas.playerMap = playerMap
