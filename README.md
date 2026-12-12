@@ -35,7 +35,7 @@ QuestieDB расширяет покрытие меток, а Auctionator доб�
 
 - [Настройки, команды и HD-карта](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/guide.md) · [Аудит и план работ](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/release/AUDIT.md)
 - [Сообщить об ошибке или предложить идею](https://github.com/ProfessorETH/forever-quest-advisor/issues/new) · [Discord](https://discord.gg/qNVnYUPdAf)
-- В игре — **Очкобус-Парк**. Для сотрудничества — [@ProfesssorETH](https://t.me/ProfesssorETH).
+- В игре — **Очкобус Парк**. Для сотрудничества — [@ProfesssorETH](https://t.me/ProfesssorETH).
 - Код под [MIT](LICENSE). Данные Efficient Games под CC BY 4.0. [Источники и атрибуция](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/project.md)
 
 [☕ Поддержать Forever Quest Advisor · Support the project](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/support.md)

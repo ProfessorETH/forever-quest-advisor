@@ -34,6 +34,6 @@ If the guide saved you a long ride across Azeroth, you can thank the author with
 
 **Гид завёл тебя в болото?** Если квест был в другом месте, пришли название, зону и координаты. Поправим маршрут для всех.
 
-*Спасибо и удачи в Азероте! · Очкобус-Парк*
+*Спасибо и удачи в Азероте! · Очкобус Парк*
 
 [CurseForge](https://www.curseforge.com/wow/addons/forever-quest-advisor) · [Discord](https://discord.gg/qNVnYUPdAf) · [GitHub Issues](https://github.com/ProfessorETH/forever-quest-advisor/issues)

@@ -1,6 +1,8 @@
 local _, addon = ...
 
 local translations = {
+    ["Спасибо за помощь!"] = {"Thank you for helping!", "Danke für deine Hilfe!"},
+    ["Спасибо за отзывы и найденные ошибки. Хорошей дороги по Азероту! — Очкобус Парк"] = {"Thanks for your feedback and bug reports. Safe travels across Azeroth! — Очкобус Парк", "Danke für Feedback und Fehlerberichte. Gute Reise durch Azeroth! — Очкобус Парк"},
     ["Shift + ЛКМ — ссылка в чат"] = {"Shift + click to link in chat", "Umschalt + Klick für Chatlink"},
     ["Ссылка на задание недоступна"] = {"Quest link unavailable", "Questlink nicht verfügbar"},
     ["Отказаться"] = {"Abandon", "Aufgeben"},
