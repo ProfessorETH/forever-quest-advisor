@@ -2,9 +2,9 @@
 
 # A coffee for the road · На кофе в дорогу
 
-If the guide saved you a long ride across Azeroth, you can thank the author with a tip. **Every feature is free.**
+If the guide saved you a long ride across Azeroth, you can thank the author with a tip. **All features of Forever Quest Advisor are free and always will be.**
 
-Если гид сэкономил тебе пробежку через пол-Азерота, можешь угостить автора кофе. **Все функции аддона бесплатны.**
+Если гид сэкономил тебе пробежку через пол-Азерота, можешь угостить автора кофе. **Все функции Forever Quest Advisor бесплатны и всегда будут бесплатными.**
 
 <img align="right" src="receive.png" width="196" alt="Scan this address with your wallet · Адрес для кошелька">
 
