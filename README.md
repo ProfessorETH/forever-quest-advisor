@@ -4,7 +4,7 @@
 
 Аддон для **World of Warcraft Forever 1.60.1**. Он читает твой журнал, подбирает задания по уровню и расстоянию, ведёт к цели и сравнивает награды с экипировкой.
 
-[Скачать ZIP](https://github.com/ProfessorETH/forever-quest-advisor/releases) · [Руководство](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/guide.md) · [Discord](https://discord.gg/qNVnYUPdAf)
+[Скачать ZIP](https://github.com/ProfessorETH/forever-quest-advisor/releases) · [Руководство](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/guide.md) · [Discord](https://discord.gg/qNVnYUPdAf) · [☕ Поддержать проект](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/support.md)
 
 ![Атлас Бесплодных земель с метками, журналом и пергаментной карточкой задания](https://raw.githubusercontent.com/ProfessorETH/forever-quest-advisor/main/.previews/atlas.jpg)
 
@@ -38,9 +38,4 @@ QuestieDB расширяет покрытие меток, а Auctionator доб�
 - В игре — **Очкобус-Парк**. Для сотрудничества — [@ProfesssorETH](https://t.me/ProfesssorETH).
 - Код под [MIT](LICENSE). Данные Efficient Games под CC BY 4.0. [Источники и атрибуция](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/project.md)
 
-<details>
-<summary>Поддержать проект</summary>
-
-Ethereum Mainnet (ETH или ERC-20) · `0x991A769c1FB5d51181Ec82274e509724256C7021`
-
-</details>
+[☕ Поддержать Forever Quest Advisor · Support the project](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/support.md)

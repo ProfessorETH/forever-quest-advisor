@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="186" viewBox="0 0 1000 186">
+<defs>
+<linearGradient id="bg"><stop stop-color="#152e31"/><stop offset="1" stop-color="#251913"/></linearGradient>
+<linearGradient id="gold" x2="0" y2="1"><stop stop-color="#fff1bb"/><stop offset="1" stop-color="#cd9346"/></linearGradient>
+</defs>
+<rect width="1000" height="186" rx="14" fill="url(#bg)"/>
+<g fill="none" stroke="#be944f">
+<rect x="9" y="9" width="982" height="168" rx="8" opacity=".65"/>
+<circle cx="109" cy="93" r="63"/><circle cx="109" cy="93" r="57" stroke-dasharray="1 5"/>
+<path d="M66 130H147M139 82Q176 77 147 104L135 107" stroke-width="6" stroke-linecap="round"/>
+<path d="M95 69Q103 61 95 54M111 67Q122 56 113 45" stroke="#8ce2c5" stroke-width="4" stroke-linecap="round"/>
+<path d="M673 142C763 40 779 173 850 83Q890 37 932 57" stroke-dasharray="5 8" stroke-width="2" opacity=".8"/>
+</g>
+<path d="M70 77H141Q141 123 119 123H92Q70 120 70 77" fill="url(#gold)"/>
+<path d="M106 87L116 99L106 111L96 99Z" fill="#204340"/>
+<path d="M930 36L936 51L951 57L936 63L930 78L924 63L909 57L924 51Z" fill="#8ce2c5"/>
+<text x="202" y="93" fill="url(#gold)" font-family="Georgia,serif" font-size="48">Forever Quest Advisor</text>
+<text x="205" y="128" fill="#94d9c0" font-family="Arial,sans-serif" font-size="16" letter-spacing="4">A COFFEE FOR THE ROAD</text>
+</svg>
