@@ -1175,7 +1175,7 @@ local function createQuestPin()
     pin.status:SetSize(16, 16)
     pin:SetScript("OnClick", function(self, mouse)
         local row = self.row
-        if not row then return end
+        if not row or addon.LinkQuest(row, mouse) then return end
         if mouse == "LeftButton" then
             atlas.showJournal = false
             -- Every quest remains anchored to its real coordinates.
@@ -1705,6 +1705,7 @@ local function createAtlas()
             if window.showZones then
                 setMap(self.row.mapID)
             else
+                if addon.LinkQuest(self.row, mouse) then return end
                 selectQuest(self.row, mouse == "RightButton", true)
             end
         end)

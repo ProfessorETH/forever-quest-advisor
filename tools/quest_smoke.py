@@ -251,3 +251,38 @@ for _, pair in ipairs({{34,"Рано"},{35,"Сложно"},{42,"По уровн�
     assert(advice:find(pair[2]))
 end
 """)
+
+s=Path("Advisor.lua").read_text(encoding="utf-8")
+lua.execute("""
+StaticPopupDialogs={}
+local combat=false
+local cursor
+local slots={[1]=10,[180]=10,[2]=20}
+local function InCombatLockdown() return combat end
+local function noSecret(x) return x end
+local function GetCursorInfo() return cursor end
+local function ClearCursor() cursor=nil end
+local function PlaceAction(i) slots[i]=11 end
+local function GetActionInfo(i) if i==2 then return 'macro',10 end return 'spell',slots[i] end
+Enum.SpellBookSpellBank={Player=0}
+Enum.SpellBookItemType={Spell=1}
+C_SpellBook={GetNumSpellBookSkillLines=function() return 1 end,
+GetSpellBookSkillLineInfo=function() return {itemIndexOffset=0,numSpellBookItems=1} end,
+GetSpellBookItemInfo=function() return {name='Fire',spellID=11} end,GetSpellBookItemType=function() return 1 end,
+IsSpellBookItemPassive=function() return false end,IsSpellBookItemLowRank=function() return false end,IsSpellKnown=function() return true end}
+C_Spell={GetSpellName=function() return 'Fire' end,GetSpellSubtext=function(id) return 'Rank '..(id-9) end,
+PickupSpell=function(id) assert(id==11);cursor='spell' end}
+"""+part("function planning.updateRanks","function planning.createSettings")+"""
+combat=true; planning.updateRanks(); assert(slots[1]==10)
+combat=false; cursor='item'; planning.updateRanks(); assert(slots[1]==10)
+cursor=nil; planning.updateRanks(); assert(slots[1]==11 and slots[180]==11 and slots[2]==20)
+local dropped=0
+local data={id=11,title='Quest'}
+C_QuestLog={GetLogIndexForQuestID=function() return 1 end,GetInfo=function() return {questID=11,title='Quest'} end,
+SetSelectedQuest=function() end,GetSelectedQuest=function() return 11 end,SetAbandonQuest=function() end,
+AbandonQuest=function() dropped=dropped+1 end}
+local accept=StaticPopupDialogs.FQA_ABANDON.OnAccept
+combat=true; accept(nil,data); combat=false; accept(nil,{id=12,title='Quest'})
+assert(dropped==0);accept(nil,data);assert(dropped==1)
+""")
+print("Rank and abandon checks OK")

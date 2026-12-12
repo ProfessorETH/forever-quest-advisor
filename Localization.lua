@@ -1,6 +1,14 @@
 local _, addon = ...
 
 local translations = {
+    ["Shift + ЛКМ — ссылка в чат"] = {"Shift + click to link in chat", "Umschalt + Klick für Chatlink"},
+    ["Ссылка на задание недоступна"] = {"Quest link unavailable", "Questlink nicht verfügbar"},
+    ["Отказаться"] = {"Abandon", "Aufgeben"},
+    ["Отказаться от задания «%s»? Прогресс и предметы задания могут быть потеряны."] = {"Abandon %s? Quest progress and items may be lost.", "Quest %s aufgeben? Fortschritt und Gegenstände können verloren gehen."},
+    ["Данные до боя"] = {"Pre-combat snapshot", "Stand vor dem Kampf"},
+    ["Обновить ранги на панелях"] = {"Update action bar ranks", "Zauberränge aktualisieren"},
+    ["Выйди из боя и освободи курсор."] = {"Leave combat and clear your cursor.", "Verlasse den Kampf und leere den Cursor."},
+    ["Обновлено слотов: %d"] = {"Action slots updated: %d", "Aktualisierte Plätze: %d"},
     ["Колесо — масштаб. Ctrl + ПКМ — сброс позиции и масштаба"] = {"Wheel to resize. Ctrl + right-click to reset position and size", "Mausrad für Größe. Strg + Rechtsklick setzt Position und Größe zurück"},
     ["ПКМ — скрыть или вернуть рамку FQA"] = {"Right-click to toggle the FQA border", "Rechtsklick für FQA-Rahmen"},
     ["Shift + ПКМ — открепить задания"] = {"Shift + right-click to detach quests", "Umschalt + Rechtsklick zum Lösen"},

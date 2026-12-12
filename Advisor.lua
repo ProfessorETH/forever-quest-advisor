@@ -1082,7 +1082,11 @@ function planning.routeAction(row)
     return action .. "  " .. (distance < 20 and L("У цели") or "~" .. L("%d м"):format(distance))
 end
 
+planning.snapshots = {}
 local function draw(rows, note)
+    if not InCombatLockdown() then
+        planning.snapshots[mode .. "/" .. (planning.scope[mode] or 1)] = rows
+    end
     displayed = rows
     local pages = math.max(1, math.ceil(#rows / ROW_COUNT))
     page = math.max(1, math.min(page, pages))
@@ -1451,7 +1455,12 @@ render = function()
     scanGeneration = scanGeneration + 1
     planning.gearScan = nil
     panel.updateScopes()
-    if InCombatLockdown() then draw({}, L("Обновление после боя")); return end
+    if InCombatLockdown() then
+        local cached = planning.snapshots[mode .. "/" .. (planning.scope[mode] or 1)]
+        if mode == JOURNAL then cached = planning.atlasActiveSnapshot or cached end
+        draw(cached or {}, L(cached and "Данные до боя" or "Обновление после боя"))
+        return
+    end
     loadProviders()
     local level = UnitLevel("player")
     if mode == CHARACTER then
@@ -2018,9 +2027,86 @@ function planning.showHDInstaller()
     StaticPopup_Show("FOREVER_QUEST_ADVISOR_HD", L(state) .. "\n\n" .. instruction)
 end
 
+function addon.LinkQuest(row, mouse)
+    if mouse ~= "LeftButton" or not IsShiftKeyDown() or not row or not row.id or row.id <= 0
+        or row.category == "farm" or row.category == "zone" or row.manualZone then return false end
+    local get = C_QuestLog.GetQuestLink or GetQuestLink
+    local link = get and get(row.id)
+    if not link or tonumber(link:match("|Hquest:(%d+)")) ~= row.id then
+        print(L("Ссылка на задание недоступна"))
+        return true
+    end
+    local insert = ChatEdit_InsertLink or (ChatFrameUtil and ChatFrameUtil.InsertLink)
+    local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
+    if not insert or not insert(link) then
+        if open then open(link) else print(L("Ссылка на задание недоступна")) end
+    end
+    return true
+end
+
+function planning.updateRanks()
+    if InCombatLockdown() or GetCursorInfo() then print(L("Выйди из боя и освободи курсор.")); return end
+    local book, bank = C_SpellBook, Enum.SpellBookSpellBank.Player
+    local top, count = {}, 0
+    for i = 1, book.GetNumSpellBookSkillLines() or 0 do
+        local line = book.GetSpellBookSkillLineInfo(i)
+        if line and not line.offSpecID then
+            for slot = line.itemIndexOffset + 1, line.itemIndexOffset + line.numSpellBookItems do
+                local info = book.GetSpellBookItemInfo(slot, bank)
+                if info and info.spellID and info.name and book.GetSpellBookItemType(slot, bank) == Enum.SpellBookItemType.Spell
+                    and not book.IsSpellBookItemPassive(slot, bank) and not book.IsSpellBookItemLowRank(slot, bank)
+                    and book.IsSpellKnown(info.spellID) then
+                    top[info.name] = info.spellID
+                end
+            end
+        end
+    end
+    for slot = 1, 180 do
+        if InCombatLockdown() or GetCursorInfo() then break end
+        local kind, id = GetActionInfo(slot)
+        if kind == "spell" and noSecret(id) and book.IsSpellKnown(id) then
+            local best = top[C_Spell.GetSpellName(id)]
+            if best and best ~= id then
+                local old = tonumber((C_Spell.GetSpellSubtext(id) or ""):match("%d+") or "")
+                local new = tonumber((C_Spell.GetSpellSubtext(best) or ""):match("%d+") or "")
+                if old and new and new > old then
+                    C_Spell.PickupSpell(best)
+                    if GetCursorInfo() == "spell" then
+                        PlaceAction(slot)
+                        ClearCursor()
+                        if select(2, GetActionInfo(slot)) == best then count = count + 1 end
+                    end
+                end
+            end
+        end
+    end
+    print(L("Обновлено слотов: %d"):format(count))
+end
+
+StaticPopupDialogs.FQA_ABANDON = {
+    text = L("Отказаться от задания «%s»? Прогресс и предметы задания могут быть потеряны."),
+    button1 = YES, button2 = CANCEL, timeout = 0, whileDead = true, hideOnEscape = true,
+    OnAccept = function(_, data)
+        if not data or InCombatLockdown() then return end
+        local q = C_QuestLog
+        local idx = q.GetLogIndexForQuestID(data.id)
+        local entry = idx and idx > 0 and q.GetInfo(idx)
+        if not entry or entry.questID ~= data.id or entry.title ~= data.title or entry.isHeader
+            or (q.CanAbandonQuest and not q.CanAbandonQuest(data.id)) then return end
+        local mark, abandon = q.SetAbandonQuest or SetAbandonQuest, q.AbandonQuest or AbandonQuest
+        if not mark or not abandon then return end
+        q.SetSelectedQuest(data.id)
+        if q.GetSelectedQuest() ~= data.id then return end
+        mark()
+        local check = q.GetAbandonQuestName or GetAbandonQuestName
+        if check and check() ~= entry.title then return end
+        abandon()
+    end,
+}
+
 function planning.createSettings(header, anchor)
     local settings = CreateFrame("Frame", nil, header)
-    settings:SetSize(304, 338)
+    settings:SetSize(304, 374)
     settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
@@ -2115,7 +2201,10 @@ function planning.createSettings(header, anchor)
     local hint = label(settings, "GameFontHighlightSmall", 281)
     hint:SetPoint("TOPLEFT", 13, -297)
     hint:SetTextColor(0.90, 0.75, 0.53)
+    local ranks = control(settings, "", 284, planning.updateRanks)
+    ranks:SetPoint("BOTTOM", 0, 7)
     settings.refresh = function()
+        ranks.label:SetText(L("Обновить ранги на панелях"))
         local db = ForeverQuestAdvisorDB or {}
         accept:SetChecked(db.autoAccept)
         turn:SetChecked(db.autoTurnIn)
@@ -2339,6 +2428,7 @@ local function createPanel()
         button:SetScript("OnMouseWheel", function(_, delta) turnPage(delta < 0 and 1 or -1) end)
         button:SetScript("OnClick", function(self, mouse)
             if not self.data then return end
+            if mode ~= 4 and mode ~= CHARACTER and addon.LinkQuest(self.data, mouse) then return end
             drawDetails(self.data)
             if mouse == "RightButton" and mode ~= 4 and mode ~= CHARACTER then
                 local row = self.data
@@ -3088,6 +3178,7 @@ local function showQuestTooltip(owner, quest)
     if evidence then
         GameTooltip:AddLine(evidence, 0.71, 0.81, 0.86)
     end
+    if not quest.manualZone then GameTooltip:AddLine(L("Shift + ЛКМ — ссылка в чат"), 1, 0.82, 0.4) end
     GameTooltip:AddLine(L("ЛКМ — раскрыть задание. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
     GameTooltip:Show()
 end
@@ -3127,6 +3218,9 @@ drawCompact = function(rows, emptyMessage)
             end
         end
         local card = compact.arrival
+        card.drop.label:SetText(L("Отказаться"))
+        card.drop:SetShown(arrival.active and not arrival.travelZone or false)
+        card.drop:SetEnabled(not InCombatLockdown())
         local goals = questInstructions(arrival)
         card:SetPoint("TOPLEFT", 9, -43 - arrivalIndex * 36)
         card.title:SetText(arrivalIndex == 0 and arrival.title or L(compact.detailKind == "guide" and "Следующий шаг" or "Что сделать"))
@@ -3386,11 +3480,16 @@ function planning.drawGuide(context)
             end
         end
     end
+    if compact.savedTabs then compact.savedTabs.now = route end
     drawCompact(route, L("Заданий рядом нет. Маршрут — в обзоре на L."))
 end
 
 local function refreshCompact()
-    if not compact or not compact:IsShown() or not compact.body:IsShown() or InCombatLockdown() then return end
+    if not compact or not compact:IsShown() or not compact.body:IsShown() then return end
+    if InCombatLockdown() then
+        drawCompact(compact.savedTabs and compact.savedTabs[tab] or {}, L("Обновление после боя"))
+        return
+    end
     loadProviders()
     local context = questContext(false)
     local rows, active, total = activeRows(context)
@@ -3420,11 +3519,7 @@ local function refreshCompact()
         if row.ready then ready[#ready + 1] = row end
     end
     compact.count:SetText((L("%d  /  %d к сдаче")):format(total or #rows, #ready))
-    if tab == "ready" then
-        sortPriority(ready)
-        drawCompact(ready, L("Нет заданий к сдаче."))
-        return
-    end
+    sortPriority(ready)
     local offers, pins = planning.mapQuestPins(context.map, context)
     local zone = context.map and planning.localZone(context.map)
     if zone and zone ~= context.map then
@@ -3461,8 +3556,13 @@ local function refreshCompact()
             end
         end
     end
+    sortPriority(found)
+    compact.savedTabs = {ready = ready, new = found, now = tab ~= "now" and planning.localQuests(candidates, context, true) or {}}
+    if tab == "ready" then
+        drawCompact(ready, L("Нет заданий к сдаче."))
+        return
+    end
     if tab == "new" then
-        sortPriority(found)
         drawCompact(found, L("Новых заданий поблизости нет."))
         return
     end
@@ -3659,6 +3759,18 @@ local function createCompact()
     arrivalCard.title:SetTextColor(0.24, 0.13, 0.06)
     arrivalCard.title:SetShadowOffset(0, 0)
     arrivalCard.title:SetWordWrap(false)
+    arrivalCard.title:SetWidth(169)
+    arrivalCard.drop = control(arrivalCard, "", 96, function()
+        if not arrival or not arrival.active or InCombatLockdown() then return end
+        local id = arrival.id
+        local index = C_QuestLog.GetLogIndexForQuestID(id)
+        local entry = index and index > 0 and C_QuestLog.GetInfo(index)
+        if not entry or entry.questID ~= id then return end
+        StaticPopupDialogs.FQA_ABANDON.text = L("Отказаться от задания «%s»? Прогресс и предметы задания могут быть потеряны.")
+        StaticPopup_Show("FQA_ABANDON", entry.title, nil, {id=id, title=entry.title})
+    end)
+    arrivalCard.drop:SetHeight(19)
+    arrivalCard.drop:SetPoint("TOPRIGHT", -30, -3)
     arrivalCard.goal = label(arrivalCard, "GameFontHighlight", 295)
     arrivalCard.goal:SetPoint("TOPLEFT", 9, -21)
     arrivalCard.goal:SetMaxLines(3)
@@ -3753,7 +3865,7 @@ local function createCompact()
         item:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         local function clickQuest(button)
             local quest = row.data
-            if not quest then return end
+            if not quest or addon.LinkQuest(quest, button) then return end
             GameTooltip_Hide()
             if button == "RightButton" then
                 if quest.leg then planning.beginTrip(quest)
@@ -4127,6 +4239,17 @@ events:SetScript("OnEvent", function(_, event, item)
         return
     end
     if event == "PLAYER_LOGIN" or event == "AUCTION_HOUSE_SHOW" then trackAuctionUpdates() end
+    if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED" or event == "AUCTION_HOUSE_CLOSED" then
+        C_Timer.After(1, function()
+            if InCombatLockdown() then return end
+            local level = UnitLevel("player")
+            local items, usable = auctionRows(level), {}
+            for _, item in ipairs(items) do
+                if item.level <= level then usable[#usable+1] = item end
+            end
+            planning.snapshots["4/1"], planning.snapshots["6/1"] = items, usable
+        end)
+    end
     if event == "AUCTION_HOUSE_SHOW" then
         auctionOpen = true
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
