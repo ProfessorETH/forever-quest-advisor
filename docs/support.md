@@ -1,29 +1,39 @@
 ![Forever Quest Advisor](support.svg)
 
-[Download on CurseForge](https://www.curseforge.com/wow/addons/forever-quest-advisor) · [Discord](https://discord.gg/qNVnYUPdAf) · [Report a bug](https://github.com/ProfessorETH/forever-quest-advisor/issues/new)
+# A coffee for the road · На кофе в дорогу
 
-## A coffee for the road
+If the guide saved you a long ride across Azeroth, you can thank the author with a tip. **Every feature is free.**
 
-If the guide saved you a trip across Azeroth or helped you spot a better quest reward, you can send a little ETH to support development. Every feature is free for everyone.
+Если гид сэкономил тебе пробежку через пол-Азерота, можешь угостить автора кофе. **Все функции аддона бесплатны.**
 
-**ETH · Ethereum Mainnet only**  
-Copy the address below. Check the network, full address and fee in your wallet before sending. This page never asks you to connect a wallet.
+<img align="right" src="receive.png" width="196" alt="Scan this address with your wallet · Адрес для кошелька">
 
-## На кофе в дорогу
+### Choose a network · Выбери сеть
 
-Если гид сэкономил тебе пробежку через пол-Азерота или помог найти то самое кольцо, можешь угостить автора кофе. Все функции аддона остаются бесплатными.
+| Network · Сеть | Coin · Монета |
+|---|---|
+| Base | **ETH** |
+| Arbitrum One | **ETH** |
+| Ethereum Mainnet | **ETH** |
+| BNB Smart Chain | **BNB** |
+| Polygon PoS | **POL** |
 
-**ETH · только сеть Ethereum Mainnet**  
-Скопируй адрес ниже. Перед отправкой сверь сеть, весь адрес и комиссию в кошельке. Подключать кошелёк к странице не нужно.
+### One address · Один адрес
 
 ```text
 0x991A769c1FB5d51181Ec82274e509724256C7021
 ```
 
+**Scan or copy.** The QR contains only the address. Choose the network and coin in your wallet, then check the full address, amount and fee. No wallet connection or sign-in required here.
+
+**Сканируй или скопируй.** В QR только адрес. Сеть и монету выбери в кошельке. Перед отправкой сверь весь адрес, сумму и комиссию. Подключать кошелёк к странице не нужно.
+
 ---
 
-**Found a missing quest or a wrong turn?** Send the quest name, zone and coordinates in [Discord](https://discord.gg/qNVnYUPdAf). That helps the next player who comes through.
+**Found a wrong turn?** Send the quest name, zone and coordinates in [Discord](https://discord.gg/qNVnYUPdAf).
 
-**Гид завёл тебя в болото?** Если квест был в другом месте, пришли его название, зону и координаты в [Discord](https://discord.gg/qNVnYUPdAf). Так мы поправим маршрут для всех.
+**Гид завёл тебя в болото?** Если квест был в другом месте, пришли название, зону и координаты. Поправим маршрут для всех.
 
 *Спасибо и удачи в Азероте! · Очкобус-Парк*
+
+[CurseForge](https://www.curseforge.com/wow/addons/forever-quest-advisor) · [Discord](https://discord.gg/qNVnYUPdAf) · [GitHub Issues](https://github.com/ProfessorETH/forever-quest-advisor/issues)
