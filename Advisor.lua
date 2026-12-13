@@ -1,12 +1,8 @@
 local ADDON, addon = ...
 local L = addon.L
 
--- Fixed-stat BoE items. Generic auction prices cannot identify random suffixes.
-local marketItems = {7057, 10019, 10021, 10041, 4329, 10042, 14106, 14111, 14112, 14136, 14140,
-    13001, 13002, 13006, 13013, 13019, 13020, 13024, 13027, 13034, 13036, 13039, 13044, 13046,
-    13066, 13072, 13074, 13082, 13108}
-local marketItemIDs = {}
-for _, id in ipairs(marketItems) do marketItemIDs[id] = true end
+local market = addon.Market
+local auctionOpen
 -- The final reward can be worth pursuing before it appears in the quest log.
 -- Riverglades steps verified against the Forever quest records. The installed
 -- QuestieDB build does not carry these quest IDs.
@@ -102,7 +98,7 @@ for id, record in pairs(questRewards) do
         else planning.previous[nextID] = false end
     end
 end
-local classRole = {MAGE = "fire", WARLOCK = "caster", PRIEST = "caster", DRUID = "caster",
+local classRole = {MAGE = "caster", WARLOCK = "caster", PRIEST = "caster", DRUID = "caster",
     SHAMAN = "caster", PALADIN = "melee", WARRIOR = "melee", ROGUE = "agility", HUNTER = "ranged"}
 local armorLimit = {WARRIOR = 4, PALADIN = 4, SHAMAN = 3, HUNTER = 3, ROGUE = 2,
     DRUID = 2, MAGE = 1, PRIEST = 1, WARLOCK = 1}
@@ -117,9 +113,45 @@ local roleWeights = {
 }
 local roleNames = {fire = "маг огня", caster = "заклинатель", healer = "лекарь", melee = "ближний бой",
     agility = "ближний бой · ловкость", ranged = "дальний бой", tank = "танк"}
-local treeRoles = {MAGE = {"caster", "fire", "caster"}, PALADIN = {"healer", "tank", "melee"},
-    DRUID = {"caster", "agility", "healer"}, PRIEST = {"healer", "healer", "caster"},
-    SHAMAN = {"caster", "melee", "healer"}, WARRIOR = {"melee", "melee", "tank"}}
+local treeRoles = {MAGE={"caster","fire","caster"}, PALADIN={"healer","tank","melee"},
+    DRUID={"caster","agility","healer"}, PRIEST={"healer","healer","caster"},
+    SHAMAN={"caster","melee","healer"}, WARRIOR={"melee","melee","tank"},
+    WARLOCK={"caster","caster","caster"}, ROGUE={"agility","agility","agility"},
+    HUNTER={"ranged","ranged","ranged"}}
+
+-- Relative leveling priorities, not simulated DPS.
+planning.specWeights = {
+    MAGE={{arcane=.9,int=.62},{fire=.9},{frost=.9}},
+    WARLOCK={{shadow=.95,stamina=.32},{shadow=.7,stamina=.45},{fire=.75,shadow=.55,crit=.65}},
+    PRIEST={{int=.76,regen=1.1},{healing=.85,spirit=.58},{shadow=.95}},
+    DRUID={{nature=.65,arcane=.55},{dps=0,str=.85,attack=.55},{healing=.82,spirit=.6}},
+    PALADIN={{crit=.62,int=.8},{defense=1,power=.2},{holy=.3,str=1,crit=.8}},
+    SHAMAN={{nature=.9,crit=.7},{agi=.65,crit=.8},{regen=1.25,healing=.8}},
+    WARRIOR={{dps=3.5,str=1},{hit=1.1,crit=.9},{defense=1,stamina=1.15}},
+    ROGUE={{crit=.95},{hit=1.15,dps=3.4},{agi=1.15,attack=.52}},
+    HUNTER={{stamina=.45,agi=.95},{rangedDps=3.6,ranged=.6},{agi=1.15,crit=.82}},
+}
+function planning.detectTree(configID, treeID)
+    local t=C_Traits
+    if not (treeID and t.GetGroupDisplayInfoByTreeID and t.GetTreeNodes and t.GetNodeInfo) then return end
+    local groups=t.GetGroupDisplayInfoByTreeID(treeID)
+    if not groups or #groups~=3 then return end
+    table.sort(groups,function(a,b) return a.orderIndex<b.orderIndex end)
+    local totals, index={0,0,0},{}
+    for i,g in ipairs(groups) do index[g.groupID]=i end
+    for _,node in ipairs(t.GetTreeNodes(treeID) or {}) do
+        local info=t.GetNodeInfo(configID,node)
+        if info and info.isVisible then
+            for _,group in ipairs(info.groupIDs or {}) do
+                local i=index[group]
+                if i then totals[i]=totals[i]+(info.activeRank or 0); break end
+            end
+        end
+    end
+    for i,n in ipairs(totals) do
+        if n>totals[i%3+1] and n>totals[(i+1)%3+1] then return i,groups[i].displayName,n end
+    end
+end
 
 local function noSecret(value)
     if not issecretvalue or not issecretvalue(value) then return value end
@@ -140,12 +172,14 @@ local function playerRole()
             end
         end
         local loadout
-        if not talent and C_ClassTalents and C_ClassTalents.GetActiveConfigID
+        if C_ClassTalents and C_ClassTalents.GetActiveConfigID
             and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeCurrencyInfo then
             local configID = noSecret(C_ClassTalents.GetActiveConfigID())
             local config = configID and configID > 0 and C_Traits.GetConfigInfo(configID)
             if config then
                 loadout = noSecret(config.name)
+                local idx, branch, ranks = planning.detectTree(configID,(config.treeIDs or {})[1])
+                if idx then tree,talent,points=idx,branch,ranks end
                 local seen = {}
                 for _, treeID in ipairs(config.treeIDs or {}) do
                     for _, currency in ipairs(C_Traits.GetTreeCurrencyInfo(configID, treeID, true) or {}) do
@@ -153,12 +187,20 @@ local function playerRole()
                         if id and type(spent) == "number" then seen[id] = math.max(seen[id] or 0, spent) end
                     end
                 end
-                for _, spent in pairs(seen) do points = points + spent end
+                if not tree then for _, spent in pairs(seen) do points = points + spent end end
             end
         end
+        local override = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.gearTree
+        if override then tree,talent,loadout=override,nil,"/fqa spec "..override end
         local detected = tree and treeRoles[class] and treeRoles[class][tree]
         characterProfile = {className = className, class = class, talent = talent, loadout = loadout, points = points,
-            role = detected or classRole[class] or "caster"}
+            tree = tree, role = detected or classRole[class] or "caster"}
+        if detected then
+            local weights={}
+            for k,v in pairs(roleWeights[detected]) do weights[k]=v end
+            for k,v in pairs(planning.specWeights[class][tree]) do weights[k]=v end
+            characterProfile.weights=weights
+        end
     end
     local manual = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.gearRole
     return manual or characterProfile.role, characterProfile
@@ -415,6 +457,7 @@ local shieldClasses = {WARRIOR = true, PALADIN = true, SHAMAN = true}
 local rangedWeapon = {INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true}
 local scoreStats = {
     {"power", "сила заклинаний"}, {"fire", "урон огнём"}, {"healing", "сила исцеления"},
+    {"frost","лёд"},{"arcane","тайная магия"},{"shadow","тьма"},{"nature","природа"},{"holy","свет"},
     {"dps", "DPS оружия"}, {"rangedDps", "DPS дальнего оружия"},
     {"str", "сила"}, {"agi", "ловкость"}, {"int", "интеллект"}, {"spirit", "дух"},
     {"stamina", "выносливость"}, {"attack", "сила атаки"}, {"ranged", "сила дальней атаки"},
@@ -422,23 +465,57 @@ local scoreStats = {
     {"crit", "рейтинг крита"}, {"hit", "рейтинг меткости"},
 }
 
+planning.schools={
+    frost={"заклинаний льда","магии льда","Frost spells","Frostzauber"},
+    arcane={"тайной магии","Arcane spells","Arkanzauber"},
+    shadow={"темной магии","тёмной магии","Shadow spells","Schattenzauber"},
+    nature={"сил природы","Nature spells","Naturzauber"},
+    holy={"светлой магии","Holy spells","Heiligzauber"},
+}
+function planning.spellBonuses(line)
+    local text=line:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+    local heal=text:find("исцелен") or text:find("лечени") or text:find("healing") or text:find("Heil")
+    local dmg=text:find("урон") or text:find("damage") or text:find("Schaden")
+    local a,b=text:match("(%d+)%D+(%d+)")
+    if heal and dmg and a and not text:find("%%") then
+        if heal<dmg then return tonumber(b),tonumber(a) end
+        return tonumber(a),tonumber(b)
+    end
+end
+
 local function gearPoint(link, weights, equip)
     if not link then return 0, {} end
     local stat = C_Item.GetItemStats(link) or {}
-    local power = math.max(stat.ITEM_MOD_SPELL_POWER_SHORT or 0, stat.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT or 0)
+    local power = stat.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT or stat.ITEM_MOD_SPELL_POWER_SHORT or 0
+    local healing = stat.ITEM_MOD_SPELL_HEALING_DONE_SHORT
+    local splitDamage
     local fire = stat.ITEM_MOD_FIRE_DAMAGE_SHORT or 0
     if not equip and C_Item.GetItemInfoInstant then equip = select(4, C_Item.GetItemInfoInstant(link)) end
     local damageWeight = (rangedWeapon[equip] and weights.rangedDps or not rangedWeapon[equip] and weights.dps) or 0
     local tooltip = C_TooltipInfo and (weights.power or weights.fire or damageWeight > 0) and C_TooltipInfo.GetHyperlink(link)
+    local schools = {}
     local dps = 0
     for _, line in ipairs(tooltip and tooltip.lines or {}) do
         local lineText = noSecret(line.leftText) or ""
+        for key, patterns in pairs(planning.schools) do
+            if weights[key] then
+                for _,pattern in ipairs(patterns) do
+                    if lineText:find(pattern,1,true) then schools[key]=math.max(schools[key] or 0,tonumber(lineText:match("%d+")) or 0) end
+                end
+            end
+        end
         if lineText:find("заклинаний огня", 1, true) or lineText:find("Fire spells", 1, true)
             or lineText:find("Feuerzauber", 1, true) then
             fire = math.max(fire, tonumber(lineText:match("(%d+)")) or 0)
         elseif lineText:find("магических эффектов", 1, true) or lineText:find("magical spells and effects", 1, true)
             or lineText:find("magische Zauber und Effekte", 1, true) or lineText:find("magischen Zauber und Effekte", 1, true) then
-            power = math.max(power, tonumber(lineText:match("(%d+)")) or 0)
+            local damage,heal=planning.spellBonuses(lineText)
+            if damage then
+                splitDamage=math.max(splitDamage or 0,damage)
+                healing=math.max(healing or 0,heal)
+            elseif not lineText:find("%%") and (lineText:find("урон") or lineText:find("damage") or lineText:find("Schaden")) then
+                power=math.max(power,tonumber(lineText:match("%d+")) or 0)
+            end
         elseif damageWeight > 0 and (lineText:find("damage per second", 1, true)
             or lineText:find("урон в секунду", 1, true) or lineText:find("урона в секунду", 1, true)
             or lineText:find("Schaden pro Sekunde", 1, true)) then
@@ -446,15 +523,19 @@ local function gearPoint(link, weights, equip)
             if amount then dps = tonumber((amount:gsub(",", "."))) or 0 end
         end
     end
+    if splitDamage then power=splitDamage end
     local caster = weights.power ~= nil
     local metrics = {power = power, fire = fire, dps = not rangedWeapon[equip] and dps or nil,
-        rangedDps = rangedWeapon[equip] and dps or nil, healing = stat.ITEM_MOD_SPELL_HEALING_DONE_SHORT,
+        rangedDps = rangedWeapon[equip] and dps or nil, healing = healing,
         int = stat.ITEM_MOD_INTELLECT_SHORT, spirit = stat.ITEM_MOD_SPIRIT_SHORT, stamina = stat.ITEM_MOD_STAMINA_SHORT,
         str = stat.ITEM_MOD_STRENGTH_SHORT, agi = stat.ITEM_MOD_AGILITY_SHORT, attack = stat.ITEM_MOD_ATTACK_POWER_SHORT,
         ranged = stat.ITEM_MOD_RANGED_ATTACK_POWER_SHORT, armor = stat.RESISTANCE0_NAME,
         defense = stat.ITEM_MOD_DEFENSE_SKILL_RATING_SHORT, regen = stat.ITEM_MOD_MANA_REGENERATION_SHORT,
         crit = stat.ITEM_MOD_CRIT_RATING_SHORT or stat[caster and "ITEM_MOD_SPELL_CRIT_RATING_SHORT" or "ITEM_MOD_CRIT_MELEE_RATING_SHORT"],
         hit = stat.ITEM_MOD_HIT_RATING_SHORT or stat[caster and "ITEM_MOD_SPELL_HIT_RATING_SHORT" or "ITEM_MOD_HIT_MELEE_RATING_SHORT"]}
+    for key in pairs(planning.schools) do
+        metrics[key]=math.max(stat["ITEM_MOD_"..key:upper().."_DAMAGE_SHORT"] or 0,schools[key] or 0)
+    end
     local score = 0
     for key, weight in pairs(weights) do score = score + (metrics[key] or 0) * weight end
     return score, metrics
@@ -471,6 +552,12 @@ local function canUseGear(equip, class, subclass, playerClass, level)
     return equip ~= "INVTYPE_WEAPONOFFHAND" or (CanDualWield and CanDualWield())
 end
 
+function planning.marketEligible(id, level)
+    local _,_,_,equip,_,class,subclass = C_Item.GetItemInfoInstant(id)
+    local _, profile = playerRole()
+    return canUseGear(equip,class,subclass,profile.class,level)
+end
+
 local function gearUpgrade(item, level)
     local name, link, quality, minimum, equip, icon, class, subclass = readItem(item)
     if not name or not minimum or minimum > level + 4 then return end
@@ -478,14 +565,18 @@ local function gearUpgrade(item, level)
     if not canUseGear(equip, class, subclass, profile.class, level) then return end
     local mainHand = GetInventoryItemLink("player", 16)
     if slots[equip][1] == 17 and mainHand and select(9, C_Item.GetItemInfo(mainHand)) == "INVTYPE_2HWEAPON" then return end
-    local weights = roleWeights[role] or roleWeights.caster
+    local weights = (not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.gearRole) and profile.weights)
+        or roleWeights[role] or roleWeights.caster
     local value, metrics = gearPoint(link, weights, equip)
     if value <= 0 then return end
     local equipped = math.huge
     local oldMetrics, worn
     for _, slot in ipairs(slots[equip]) do
-        if GetInventoryItemID("player", slot) == item then return end
+        local itemID = type(item)=="number" and item or tonumber(item:match("item:(%d+)"))
+        if itemID and GetInventoryItemID("player", slot)==itemID and
+            (type(item)=="number" or equip=="INVTYPE_FINGER" or equip=="INVTYPE_TRINKET") then return end
         local oldLink = GetInventoryItemLink("player", slot)
+        if oldLink and oldLink == link then return end
         local old, stat = gearPoint(oldLink, weights)
         if equip == "INVTYPE_2HWEAPON" then
             if equipped == math.huge then equipped, oldMetrics, worn = 0, {}, {} end
@@ -509,7 +600,8 @@ local function gearUpgrade(item, level)
         local fireDelta = role == "fire" and ((metrics.power or 0) + (metrics.fire or 0)
             - (oldMetrics.power or 0) - (oldMetrics.fire or 0)) or nil
         return {id = item, name = name, link = link, icon = icon, equip = equip, gain = value - equipped, level = minimum,
-            quality = quality, worn = worn, deltas = deltas, fireDelta = fireDelta}
+            quality = quality, worn = worn, deltas = deltas, fireDelta = fireDelta, metrics = metrics,
+            slotKey = table.concat(slots[equip], "/") .. (equip == "INVTYPE_2HWEAPON" and "/2H" or "")}
     end
 end
 
@@ -807,38 +899,78 @@ local function activeRows(context, gearOnly)
     return rows, active, total
 end
 
+function planning.rankMarket(rows, level)
+    local value, future, current = nil, {}, {}
+    for _, row in ipairs(rows) do
+        row.future = row.level > level
+        local group = row.future and future or current
+        local old = group[row.slotKey]
+        if not old or row.gain > old.gain or (row.gain == old.gain and row.level < old.level) then
+            group[row.slotKey] = row
+        end
+        if row.affordable and (not value or row.gain / row.price > value.gain / value.price) then value = row end
+    end
+    for _, row in ipairs(rows) do
+        local target, now = future[row.slotKey], current[row.slotKey]
+        if target and target.gain > (now and now.gain or 0) + 0.3 then
+            if row == target then row.goal = true
+            elseif not row.future then row.waitFor = target end
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.future ~= b.future then return not a.future end
+        if (not not a.affordable) ~= (not not b.affordable) then return a.affordable == true end
+        if a.future and a.level ~= b.level then return a.level < b.level end
+        if a.gain ~= b.gain then return a.gain > b.gain end
+        if (a.price or math.huge) ~= (b.price or math.huge) then return (a.price or math.huge) < (b.price or math.huge) end
+        if a.id == b.id then return tostring(a.marketKey) < tostring(b.marketKey) end
+        return a.id < b.id
+    end)
+    if value then
+        rows[1].bestNow = true
+        value.bestValue = true
+    end
+    return rows
+end
+
 local function auctionRows(level)
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     local snapshot = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.marketSnapshot or {}
     local now = GetServerTime()
     local rows = {}
-    for _, id in ipairs(marketItems) do
-        local item = gearUpgrade(id, level)
+    market.start(level, planning.marketEligible, gearUpgrade, planning.marketDone)
+    if market.pending or market.completed ~= market.revision then return rows end
+    for _, cached in ipairs(market.rows) do
+        local item, id = {}, cached.id
+        for key, v in pairs(cached) do item[key] = v end
         if item then
             local price = api and api.GetAuctionPriceByItemID and api.GetAuctionPriceByItemID(ADDON, id)
             if price and price <= 0 then price = nil end
             local age = api and api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON, id)
-            local observed = snapshot[id]
+            local observed = snapshot[item.marketKey]
+            if observed and (item.marketKey ~= id or ForeverQuestAdvisorDB.fullMarketAt) then price, age = nil, nil end
             local elapsed = observed and type(observed.at) == "number" and math.max(0, now - observed.at)
             local observedAge = elapsed and math.floor(elapsed / 86400)
             if observedAge and type(observed.price) == "number" and observed.price > 0
-                and (not price or not age or observedAge <= age) then
+                and (not price or not age or observedAge < age or (observedAge == age
+                    and observed.at > (ForeverQuestAdvisorDB.lastAuctionatorUpdate or now))) then
                 price, age, item.priceSeconds = observed.price, observedAge, elapsed
                 item.ownPrice = true
             end
             item.price, item.age = price, age
             item.priceFresh = price and (item.ownPrice and elapsed < 86400 or not item.ownPrice and age == 0)
             item.affordable = item.priceFresh and price <= GetMoney() and item.level <= level
-            rows[#rows + 1] = item
+            if price then rows[#rows + 1] = item end
         end
     end
-    table.sort(rows, function(a, b)
-        if (not not a.affordable) ~= (not not b.affordable) then return a.affordable end
-        if a.affordable and a.gain / a.price ~= b.gain / b.price then return a.gain / a.price > b.gain / b.price end
-        if a.gain ~= b.gain then return a.gain > b.gain end
-        return a.id < b.id
-    end)
-    return rows
+    return planning.rankMarket(rows, level)
+end
+
+function planning.marketDone()
+    local items, usable = auctionRows(UnitLevel("player")), {}
+    for _, item in ipairs(items) do if not item.future then usable[#usable+1] = item end end
+    planning.snapshots["4/1"], planning.snapshots["6/1"] = items, usable
+    if mode == CHARACTER or mode == 4 then render() end
 end
 
 local function auctionActivity()
@@ -1116,9 +1248,21 @@ function planning.routeAction(row)
 end
 
 planning.snapshots = {}
+planning.slotNames={[1]="Голова",[2]="Шея",[3]="Плечи",[5]="Грудь",[6]="Пояс",[7]="Ноги",[8]="Ступни",[9]="Запястья",[10]="Кисти рук",[11]="Кольцо",[13]="Аксессуар",[15]="Спина · плащ",[16]="Оружие",[17]="Левая рука",[18]="Дальний бой"}
+function planning.slotLabel(item)
+    return L(planning.slotNames[slots[item.equip][1]] or "Все")
+end
+
 local function draw(rows, note)
     if not InCombatLockdown() then
         planning.snapshots[mode .. "/" .. (planning.scope[mode] or 1)] = rows
+    end
+    if mode==4 and planning.slotFilter then
+        local filtered={}
+        for _,item in ipairs(rows) do
+            if slots[item.equip][1]==planning.slotFilter then filtered[#filtered+1]=item end
+        end
+        rows=filtered
     end
     displayed = rows
     local pages = math.max(1, math.ceil(#rows / ROW_COUNT))
@@ -1139,17 +1283,20 @@ local function draw(rows, note)
         button.data = row
         button:SetShown(row ~= nil)
         button.rewardBox:Hide()
-        if row and row.id == selectedID then selection = row end
+        if row and (row.marketKey or row.id) == selectedID then selection = row end
         if row and (mode == 4 or mode == CHARACTER) then
-            button.title:SetText(row.name)
+            button.title:SetText("|cffe7bb78"..planning.slotLabel(row).."|r  "..row.name)
             local price = row.price and rewardCoins(row.price) or L("нет цены")
             local freshness = row.price and planning.priceAge(row) or L("нет цены")
             local budget = row.priceFresh and row.price - GetMoney()
             if budget and budget > 0 then freshness = L("не хватает %s"):format(rewardCoins(budget)) end
-            if row.affordable then freshness = L("по карману") .. " • " .. freshness end
+            if row.future then freshness = row.goal and L("На вырост") or L("Позже")
+            elseif row.bestNow then freshness = "|cff77efb4" .. L("Лучший сейчас") .. "|r"
+            elseif row.bestValue then freshness = L("Выгодно")
+            elseif row.affordable then freshness = L("по карману") end
             button.detail:SetWidth(207)
             button.detail:SetTextColor(0.69, 0.79, 0.87)
-            button.detail:SetText(L("ур. %d"):format(row.level) .. "  •  " .. freshness)
+            button.detail:SetText(L("ур. %d"):format(row.level) .. ("  +%.1f  "):format(row.gain) .. freshness)
             button.rewardBox.amount:SetText(price)
             button.rewardBox:Show()
             button.rail:SetColorTexture(0.9, 0.70, 0.39, 1)
@@ -1501,10 +1648,17 @@ render = function()
         for _, item in ipairs(auctionRows(level)) do
             if item.level <= level then gear[#gear + 1] = item end
         end
-        draw(gear, auctionActivity())
+        draw(gear, market.running and L("Проверяю экипировку…") or auctionActivity())
         return
     elseif mode == 4 then
-        draw(auctionRows(level), L("Цены из просмотренных лотов. Выбери вещь и запусти поиск у аукциониста."))
+        local items = auctionRows(level)
+        local status = market.running and L("Проверяю экипировку…") or L("Цены из снимков. Выбери вещь и наведи на другую того же слота для сравнения.")
+        if market.native then status=L("Не закрывай аукцион и не меняй поиск.")
+        elseif market.pending then status=L("Разбор лотов…")
+        elseif not market.running and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.fullMarketAt then
+            status=L("Полный скан").."  "..date("%d.%m %H:%M",ForeverQuestAdvisorDB.fullMarketAt).."    •    "..status
+        end
+        draw(items, status)
         return
     end
     local worldRoute = mode == 1 and planning.scope[1] == 2
@@ -1531,7 +1685,10 @@ render = function()
         end
         local generation = scanGeneration
         local isCurrent = function() return generation == scanGeneration and panel:IsShown() end
-        draw({}, L("Проверяю награды и условия…"))
+        -- Keep the selected reward and its model mounted while the next batch loads.
+        if displayed ~= planning.snapshots["3/" .. scope] then
+            draw({}, L("Проверяю награды и условия…"))
+        end
         planning.gearScan = true
         planning.gearQuests(context, active, scope, isCurrent, function(found)
             planning.gearScan = nil
@@ -1769,12 +1926,37 @@ local function auctionSearch(row)
     end
 end
 
+function planning.marketTooltip(item, base)
+    if not base or (base.marketKey or base.id) == (item.marketKey or item.id)
+        or not item.metrics or item.slotKey ~= base.slotKey then return end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(L("Вместо %s"):format(base.name), 1, .82, .39, true)
+    local function diff(label, amount)
+        if math.abs(amount) < .001 then return end
+        GameTooltip:AddDoubleLine(label, ("%+.1f"):format(amount):gsub("%.0$", ""),
+            .93, .93, .93, amount > 0 and .45 or 1, amount > 0 and 1 or .47, .55)
+    end
+    diff(L("Оценка роли"), item.gain - base.gain)
+    if item.fireDelta and base.fireDelta then diff(L("Итого к огню"), item.fireDelta - base.fireDelta) end
+    for _, entry in ipairs(scoreStats) do
+        diff(L(entry[2]), (item.metrics[entry[1]] or 0) - (base.metrics[entry[1]] or 0))
+    end
+    if item.price and base.price then
+        local delta = item.price - base.price
+        GameTooltip:AddDoubleLine(delta < 0 and L("Дешевле на") or delta > 0 and L("Дороже на") or L("Цена"),
+            rewardCoins(delta == 0 and item.price or math.abs(delta)))
+        if not (item.priceFresh and base.priceFresh) then GameTooltip:AddLine(L("Проверь старые цены"), 1,.65,.3) end
+    end
+    return true
+end
+
 local function compareItem(owner, item)
     if not item or not item.link then return end
     GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
     GameTooltip:SetHyperlink(item.link)
+    local compared = (mode == 4 or mode == CHARACTER) and planning.marketTooltip(item, panel.selected)
     GameTooltip:Show()
-    if GameTooltip_ShowCompareItem then GameTooltip_ShowCompareItem(GameTooltip) end
+    if not compared and GameTooltip_ShowCompareItem then GameTooltip_ShowCompareItem(GameTooltip) end
 end
 
 function planning.gearComparison(gear)
@@ -1841,7 +2023,7 @@ end
 
 drawDetails = function(row)
     panel.selected = row
-    selectedID = row and row.id or nil
+    selectedID = row and (row.marketKey or row.id) or nil
     for _, button in ipairs(panel.rows) do
         local chosen = row and button.data == row
         local base = button.base
@@ -1905,7 +2087,10 @@ drawDetails = function(row)
         card.reward:SetText("")
         card.objectives:SetText("")
         card.note:SetText("")
-        if emptyNearby then
+        if mode == 4 then
+            card.heading:SetText(L(market.pending and "Разбор лотов…" or market.running and "Проверяю экипировку…" or "Нет подходящих улучшений"))
+            card.summary:SetText(L("Открой аукцион и нажми «Полный скан». Можно также просмотреть лоты вручную."))
+        elseif emptyNearby then
             card.primary.label:SetText(L("Маршрут по миру"))
             card.primary:SetEnabled(true)
             card.primary:Show()
@@ -1916,12 +2101,27 @@ drawDetails = function(row)
         card.kicker:SetText(row.ownPrice and L("Последний просмотр лотов") or (row.price and L("Снимок Auctionator") or L("Цена ещё неизвестна")))
         card.kicker:SetTextColor(0.95, 0.76, 0.43)
         card.heading:SetText(row.name)
-        card.summary:SetText(L("Требуется уровень %d"):format(row.level) .. "\n" .. L("+%.1f к оценке"):format(row.gain))
+        local summary=planning.slotLabel(row).." · "..L("ур. %d"):format(row.level).."\n"..L("+%.1f к оценке"):format(row.gain)
+        if row.metrics.healing and row.metrics.healing>(row.metrics.power or 0) then
+            summary=summary.."\n"..L("Урон +%d / лечение +%d"):format(row.metrics.power or 0,row.metrics.healing)
+        end
+        card.summary:SetText(summary)
         card.reward:SetText(priceCaption(row))
         card.objectives:SetText(planning.gearComparison(row))
         card.note:SetText(row.priceFresh and row.price > GetMoney()
             and L("До покупки не хватает %s"):format(rewardCoins(row.price - GetMoney()))
             or L("В кошельке %s"):format(rewardCoins(GetMoney())))
+        local nextItem = row.waitFor
+        if nextItem then
+            local cost = nextItem.priceFresh and nextItem.price - GetMoney()
+            card.note:SetText(L("На ур. %d — %s (+%.1f)"):format(nextItem.level, nextItem.name, nextItem.gain - row.gain)
+                .. "\n" .. priceCaption(nextItem) .. (cost and cost > 0 and (" • " .. L("не хватает %s"):format(rewardCoins(cost))) or ""))
+        elseif row.bestNow or row.bestValue then
+            card.note:SetText(row.bestNow and L("Максимальный прирост в бюджете по свежим ценам.")
+                or L("Лучший прирост за золото по свежим ценам."))
+        elseif row.goal and row.priceFresh and row.price <= GetMoney() then
+            card.note:SetText(L("Отложи %s до уровня %d"):format(rewardCoins(row.price), row.level))
+        end
         card.primary.label:SetText(L("Поиск на аукционе"))
         card.primary:SetEnabled(true)
         return
@@ -2412,7 +2612,39 @@ local function createPanel()
         button.edge = buttonEdge(button, 0.82, 0.60, 0.32)
         scopes[i] = button
     end
+    local menu=CreateFrame("Frame",nil,panel)
+    menu:SetSize(304,218)
+    menu:SetFrameLevel(panel:GetFrameLevel()+25)
+    menu:EnableMouse(true)
+    surface(menu,{.085,.06,.04,1})
+    menu:Hide()
+    local filter=control(panel,"",155,function() menu:SetShown(not menu:IsShown()) end)
+    filter:SetSize(155,21)
+    filter:SetPoint("TOPLEFT",14,-80)
+    menu:SetPoint("TOPLEFT",filter,"BOTTOMLEFT",0,-2)
+    for i,slot in ipairs({0,1,2,3,15,5,9,10,6,7,8,11,13,16,17,18}) do
+        local choice=control(menu,L(planning.slotNames[slot] or "Все слоты"),147,function()
+            planning.slotFilter=slot~=0 and slot or nil
+            page,selectedID=1,nil
+            menu:Hide()
+            render()
+        end)
+        choice:SetSize(147,24)
+        choice:SetPoint("TOPLEFT",4+((i-1)%2)*149,-4-math.floor((i-1)/2)*26)
+    end
+    panel:HookScript("OnHide",function() menu:Hide() end)
+    local scan=control(panel,L("Полный скан"),132,function()
+        local problem=market.query(auctionOpen)
+        if problem then panel.status:SetText(problem);print(problem) end
+    end)
+    scan:SetSize(132,21)
+    scan:SetPoint("LEFT",filter,"RIGHT",4,0)
     panel.updateScopes = function()
+        scan:SetShown(mode==4)
+        scan:SetEnabled(not market.native and not market.pending)
+        filter:SetShown(mode==4)
+        filter.label:SetText(L(planning.slotNames[planning.slotFilter] or "Все слоты").."  v")
+        if mode~=4 then menu:Hide() end
         local captions = planning.tabs[mode]
         for i, button in ipairs(scopes) do
             local caption = captions and captions[i]
@@ -2423,7 +2655,7 @@ local function createPanel()
             button.fill:SetColorTexture(selected and 0.33 or 0.15,
                 selected and 0.21 or 0.10, selected and 0.11 or 0.067, 1)
         end
-        local left = captions and 18 + #captions * 79 or 15
+        local left = mode==4 and 314 or captions and 18 + #captions * 79 or 15
         panel.status:SetPoint("TOPLEFT", left, -86)
         panel.status:SetWidth(698 - left)
     end
@@ -2485,10 +2717,22 @@ local function createPanel()
     panel.next:SetPoint("LEFT", panel.previous, "RIGHT", 65, 0)
     panel.pageNumber = label(panel, "GameFontHighlightSmall")
     panel.pageNumber:SetPoint("CENTER", panel.previous, "CENTER", 47, 0)
-    local coffee = iconControl(panel, "INV_Drink_05", "Спасибо за помощь!", 28, function()
+    local coffee = iconControl(panel, "INV_Drink_05", "Благодарность в чате", 28, function()
         print("|cffffcf78Forever Quest Advisor|r  " .. L("Спасибо за отзывы и найденные ошибки. Хорошей дороги по Азероту! — Очкобус Парк"))
     end)
     coffee:SetPoint("LEFT", panel.next, "RIGHT", 12, 0)
+    local whispers = control(panel,"|TInterface\\Icons\\INV_Letter_15:16:16|t  "..L("Сообщения"),180,addon.Whispers.toggle)
+    whispers:SetScript("OnEnter",function(self)
+        GameTooltip:SetOwner(self,"ANCHOR_TOP")
+        GameTooltip:AddLine(L("Личные сообщения"))
+        GameTooltip:AddLine(L("Друзья WoW и переписка до перезагрузки интерфейса. Открыть — /fqa chat"),.92,.84,.69,true)
+        GameTooltip:Show()
+    end)
+    whispers:SetScript("OnLeave",GameTooltip_Hide)
+    whispers:SetPoint("LEFT",coffee,"RIGHT",8,0)
+    addon.Whispers.badge=label(whispers,"GameFontNormalSmall")
+    addon.Whispers.badge:SetPoint("LEFT",whispers,"RIGHT",5,0)
+    addon.Whispers.updateBadge()
     local original = iconControl(panel, "INV_Misc_Book_09", "Обычный журнал", 29, showDefaultJournal)
     original:SetPoint("BOTTOMRIGHT", -14, 12)
     local bind = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
@@ -4198,8 +4442,18 @@ end
 SLASH_FOREVERQUESTADVISOR1 = "/fqa"
 SlashCmdList.FOREVERQUESTADVISOR = function(command)
     local role = command:match("^role%s+(%S+)%s*$")
-    if command == "tracker" then
+    if command == "chat" then addon.Whispers.toggle()
+    elseif command == "tracker" then
         planning.setTrackerMode(replaceTracker() and "other" or "advisor")
+    elseif command:match("^spec ") then
+        local branch=command:match("^spec ([123])$")
+        if not branch and command~="spec auto" then print("/fqa spec 1 | 2 | 3 | auto"); return end
+        ForeverQuestAdvisorDB=ForeverQuestAdvisorDB or {}
+        ForeverQuestAdvisorDB.gearTree,ForeverQuestAdvisorDB.gearRole=tonumber(branch),nil
+        characterProfile=nil
+        market.invalidate()
+        print("FQA · "..command)
+        render()
     elseif role then
         if role ~= "auto" and not roleWeights[role] then
             print(L("Роли: auto, fire, caster, healer, melee, agility, ranged, tank."))
@@ -4207,6 +4461,7 @@ SlashCmdList.FOREVERQUESTADVISOR = function(command)
         end
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.gearRole = role ~= "auto" and role or nil
+        market.invalidate()
         print(L("Оценка экипировки — %s"):format(role))
         refreshCompact()
         render()
@@ -4266,7 +4521,6 @@ for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDING
     "GROUP_ROSTER_UPDATE", "ADDON_LOADED"}) do events:RegisterEvent(event) end
 if C_QuestLine and C_QuestLine.RequestQuestLinesForMap then events:RegisterEvent("QUESTLINE_UPDATE") end
 local refreshQueued, auctionListener
-local auctionOpen
 local function captureAuctionPage(event, itemKey)
     local prices = {}
     if event == "AUCTION_ITEM_LIST_UPDATE" then
@@ -4274,27 +4528,20 @@ local function captureAuctionPage(event, itemKey)
         if count > 100 then return end -- A complete scan belongs to the add-on that requested it.
         for index = 1, count do
             local _, _, quantity, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = GetAuctionItemInfo("list", index)
-            if marketItemIDs[id] and buyout and buyout > 0 and quantity and quantity > 0 then
-                local price = math.ceil(buyout / quantity)
-                if not prices[id] or price < prices[id] then prices[id] = price end
-            end
+            market.record(prices, id, GetAuctionItemLink and GetAuctionItemLink("list", index), quantity, buyout)
         end
-    elseif itemKey and marketItemIDs[itemKey.itemID] and (itemKey.itemSuffix or 0) == 0 then
+    elseif itemKey then
         for index = 1, C_AuctionHouse.GetNumItemSearchResults(itemKey) do
             local result = C_AuctionHouse.GetItemSearchResultInfo(itemKey, index)
-            local price = result and result.buyoutAmount
-            if price and price > 0 and (not prices[itemKey.itemID] or price < prices[itemKey.itemID]) then
-                prices[itemKey.itemID] = price
+            if result and (result.itemLink or (itemKey.itemSuffix or 0) == 0) then
+                market.record(prices,itemKey.itemID,result.itemLink,result.quantity or 1,result.buyoutAmount)
             end
         end
     end
-    if not next(prices) then return end
-    local now = GetServerTime()
-    ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
-    local db = ForeverQuestAdvisorDB
-    db.marketSnapshot = db.marketSnapshot or {}
-    for id, price in pairs(prices) do db.marketSnapshot[id] = {price = price, at = now} end
-    db.lastAuctionUpdate = now
+    if next(prices) then market.observe(prices, GetServerTime()) end
+end
+
+market.changed = function()
     if mode == CHARACTER or mode == 4 then render() end
 end
 
@@ -4305,11 +4552,14 @@ if C_AuctionHouse and C_AuctionHouse.GetNumItemSearchResults and C_AuctionHouse.
 end
 
 local function trackAuctionUpdates()
+    market.listen()
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if auctionListener or not (api and api.RegisterForDBUpdate) then return end
     api.RegisterForDBUpdate(ADDON, function()
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.lastAuctionUpdate = GetServerTime()
+        ForeverQuestAdvisorDB.lastAuctionatorUpdate = ForeverQuestAdvisorDB.lastAuctionUpdate
+        market.invalidate()
         if mode == CHARACTER or mode == 4 then render() end
     end)
     auctionListener = true
@@ -4401,6 +4651,7 @@ events:SetScript("OnEvent", function(_, event, item)
         planning.showQuestOffer(planning.questOfferID)
     end
     if event == "ADDON_LOADED" then
+        if item == "Auctionator" then trackAuctionUpdates(); market.invalidate() end
         if item == "Blizzard_WorldMap" then
             planning.applyMapBinding()
             planning.refreshMapPanel()
@@ -4408,11 +4659,13 @@ events:SetScript("OnEvent", function(_, event, item)
         return
     end
     if event == "AUCTION_ITEM_LIST_UPDATE" or event == "ITEM_SEARCH_RESULTS_UPDATED" then
-        if auctionOpen then captureAuctionPage(event, item) end
+        if market.native and event=="AUCTION_ITEM_LIST_UPDATE" then market.readNative()
+        elseif auctionOpen then captureAuctionPage(event, item) end
         return
     end
     if event == "AUCTION_HOUSE_CLOSED" then
         auctionOpen = false
+        market.cancelNative()
         local position = planning.auctionPanelPosition
         if position then
             planning.auctionPanelPosition = nil
@@ -4423,6 +4676,10 @@ events:SetScript("OnEvent", function(_, event, item)
         return
     end
     if event == "PLAYER_LOGIN" or event == "AUCTION_HOUSE_SHOW" then trackAuctionUpdates() end
+    if event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "ACTIVE_TALENT_GROUP_CHANGED"
+        or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED" then
+        market.invalidate()
+    end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED" or event == "AUCTION_HOUSE_CLOSED" then
         C_Timer.After(1, function()
             if InCombatLockdown() then return end
@@ -4476,7 +4733,11 @@ events:SetScript("OnEvent", function(_, event, item)
         syncTrackers()
         planning.refreshMapPanel()
     end
-    if event == "GET_ITEM_INFO_RECEIVED" and not reloadingItems[item] then return end
+    if event == "GET_ITEM_INFO_RECEIVED" then
+        if reloadingItems[item] ~= true then return end
+        -- Consume each pending request once, including failed lookups.
+        reloadingItems[item] = "handled"
+    end
     if event == "GET_ITEM_INFO_RECEIVED" or event == "PLAYER_EQUIPMENT_CHANGED" then addon.RefreshAtlasQuests() end
     if event == "GET_ITEM_INFO_RECEIVED" and planning.gearScan and panel and panel:IsShown() then
         planning.itemsDirty = true

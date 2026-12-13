@@ -1,3 +1,15 @@
+## 0.1.0-beta.53
+
+- Открой аукцион у NPC, затем выбери L → Аукцион → Полный скан. Auctionator не требуется. Дождись завершения перед новым поиском.
+- Фильтры слотов, сравнение предметов, оценка по талантам и бюджету. Бонус к исцелению учитывается отдельно от урона.
+- Сообщения, друзья WoW, текущие персонажи Battle.net и выбор каналов. Переписка хранится до перезагрузки интерфейса.
+- Убрано мерцание при обновлении будущих наград.
+
+- Open the auction house, then use L → Auction → Full scan. No Auctionator required. Wait for completion before starting another search.
+- Filter by slot and compare gear by talents and budget. Healing and spell damage are scored separately.
+- Optional messages, WoW friends, current Battle.net characters and selectable channels. History clears on UI reload.
+- Fixed flicker while refreshing future gear rewards.
+
 ## 0.1.0-beta.52
 
 - Гид показывает доступный квестовый предмет. В бою отдельная кнопка сохраняет предмет, выбранный до боя.

@@ -14,12 +14,17 @@ if (-not (Select-String -LiteralPath $toc -Pattern '^## Interface:\s+16001\s*$' 
     throw 'Check the Forever interface number before publishing this build.'
 }
 
-$files = @("$addonName.toc", 'Localization.lua', 'WorldLandmarks.lua', 'Travel.lua', 'MapOverlays.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'QuestRewards.lua', 'Farms.lua', 'Advisor.lua', 'Targets.lua',
+$files = @("$addonName.toc", 'Localization.lua', 'WorldLandmarks.lua', 'Travel.lua', 'MapOverlays.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'QuestRewards.lua', 'Farms.lua', 'Market.lua', 'Whispers.lua', 'Advisor.lua', 'Targets.lua',
     'XPBadge.tga', 'RouteArrow.tga', 'AtlasParchment.tga', 'AtlasPlayer.tga',
     'AtlasQuestTurnIn.tga', 'AtlasQuestAvailable.tga', 'AtlasQuestActive.tga', 'AtlasPlayerPulse.tga', 'AtlasRouteRing.tga',
     'AtlasSearchArea.tga', 'AtlasQuestBadge.tga', 'AtlasQuestBadgeSelected.tga',
     'README.md', 'LICENSE', 'tools/hd/generate.py', 'tools/hd/casc.py',
     'tools/hd/forever-map-files.txt', 'tools/hd/OpenMap-LICENSE.txt')
+foreach ($entry in Get-Content -LiteralPath $toc) {
+    if ($entry -match '\.lua$' -and $files -notcontains $entry.Trim()) {
+        throw "TOC module missing from release: $entry"
+    }
+}
 foreach ($name in $files) {
     if (-not (Test-Path -LiteralPath (Join-Path $addonDirectory $name) -PathType Leaf)) {
         throw "Missing release file: $name"

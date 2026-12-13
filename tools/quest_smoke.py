@@ -10,6 +10,53 @@ def part(a,b):
     i=s.index(a)
     return s[i:s.index(b,i)]
 lua.execute("""
+local planning, market = {}, {start=function() end,rows={}}
+local function GetServerTime() return 100000 end
+local function GetMoney() return 50000 end
+local ForeverQuestAdvisorDB={lastAuctionatorUpdate=99999,marketSnapshot={[1]={at=99000,price=60000}}}
+local Auctionator={API={v1={
+    GetAuctionPriceByItemID=function(_,id) return ({19098,37993,50000,50001,4000})[id] end,
+    GetAuctionAgeByItemID=function(_,id) return id==5 and 1 or 0 end
+}}}
+local function gearUpgrade(id)
+    return {id=id,name="item",level=id==3 and 43 or 40,slotKey="5",gain=({5,8,15,12,10})[id],metrics={int=id}}
+end
+for id=1,5 do market.rows[id]=gearUpgrade(id);market.rows[id].marketKey=id end
+local scoreStats={{"int","int"}}
+local function L(v) return v end
+local function rewardCoins(v) return tostring(v) end
+local lines={}
+local GameTooltip={AddLine=function() end, AddDoubleLine=function(_,k,v) lines[k]=v end}
+"""+part("function planning.rankMarket","local function auctionActivity")+part("function planning.marketTooltip","local function compareItem")+"""
+local rows=auctionRows(42)
+assert(rows[1].id==2 and rows[1].bestNow and rows[2].bestValue and rows[2].price==19098)
+assert(rows[1].waitFor.id==3 and rows[5].goal and not rows[5].affordable)
+assert(planning.marketTooltip(rows[1],rows[2]) and lines.int=="+1")
+assert(auctionRows(43)[1].id==3)
+ForeverQuestAdvisorDB.marketSnapshot[1].at=100000
+assert(auctionRows(42)[4].price==60000)
+print("Market snapshots, budget, slot comparison and level transitions OK")
+""")
+lua.execute("""
+local mode, scope, scanGeneration = 3, 3, 1
+local displayed = {{id=40},{id=41}}
+local planning = {scope={[3]=3}, snapshots={["3/3"]=displayed}}
+local function draw(rows) displayed=rows end
+local function L(v) return v end
+local panel={IsShown=function() return true end}
+local function sortQuests(rows) draw(rows) end
+local function refresh()
+"""+part('        local generation = scanGeneration\n        local isCurrent = function()', '        planning.gearQuests(context, active, scope')+"""
+end
+refresh()
+assert(displayed[2] and displayed[2].id==41, "Later cleared during background scan")
+scope=2
+planning.scope[3]=2
+refresh()
+assert(#displayed==0, "Other scope retained stale gear")
+print("Gear refresh OK")
+""")
+lua.execute("""
 planning={atlasActions={}}
 Enum={UIMapType={Zone=3}}
 function CreateVector2D(x,y) return {GetXY=function() return x,y end} end
