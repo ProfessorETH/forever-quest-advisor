@@ -103,7 +103,7 @@ for _,v in ipairs({"усиливает творимое исцеление ма�
     "Increases healing done by up to 33 and damage done by up to 11 for all magical spells and effects."}) do
     line=v
     local score,stats=gearPoint("item:2721",roleWeights.fire,"INVTYPE_HEAD")
-    assert(score==11 and stats.healing==33)
+    assert(score==11 and stats.healing==33, string.format("Holy Shroud %s score=%s heal=%s",v,tostring(score),tostring(stats.healing)))
 end
 print("Holy Shroud RU and EN damage vs healing OK")
 """)

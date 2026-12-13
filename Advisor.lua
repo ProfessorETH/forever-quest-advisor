@@ -476,7 +476,7 @@ function planning.spellBonuses(line)
     local text=line:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
     local heal=text:find("исцелен") or text:find("лечени") or text:find("healing") or text:find("Heil")
     local dmg=text:find("урон") or text:find("damage") or text:find("Schaden")
-    local a,b=text:match("(%d+)%D+(%d+)")
+    local a,b=text:match("([0-9]+)[^0-9]+([0-9]+)")
     if heal and dmg and a and not text:find("%%") then
         if heal<dmg then return tonumber(b),tonumber(a) end
         return tonumber(a),tonumber(b)
@@ -497,6 +497,7 @@ local function gearPoint(link, weights, equip)
     local dps = 0
     for _, line in ipairs(tooltip and tooltip.lines or {}) do
         local lineText = noSecret(line.leftText) or ""
+        local damage,heal=planning.spellBonuses(lineText)
         for key, patterns in pairs(planning.schools) do
             if weights[key] then
                 for _,pattern in ipairs(patterns) do
@@ -504,16 +505,15 @@ local function gearPoint(link, weights, equip)
                 end
             end
         end
-        if lineText:find("заклинаний огня", 1, true) or lineText:find("Fire spells", 1, true)
+        if damage and (lineText:find("магичес") or lineText:find("spell") or lineText:find("Zauber")) then
+            splitDamage=math.max(splitDamage or 0,damage)
+            healing=math.max(healing or 0,heal)
+        elseif lineText:find("заклинаний огня", 1, true) or lineText:find("Fire spells", 1, true)
             or lineText:find("Feuerzauber", 1, true) then
             fire = math.max(fire, tonumber(lineText:match("(%d+)")) or 0)
         elseif lineText:find("магических эффектов", 1, true) or lineText:find("magical spells and effects", 1, true)
             or lineText:find("magische Zauber und Effekte", 1, true) or lineText:find("magischen Zauber und Effekte", 1, true) then
-            local damage,heal=planning.spellBonuses(lineText)
-            if damage then
-                splitDamage=math.max(splitDamage or 0,damage)
-                healing=math.max(healing or 0,heal)
-            elseif not lineText:find("%%") and (lineText:find("урон") or lineText:find("damage") or lineText:find("Schaden")) then
+            if not lineText:find("%%") and (lineText:find("урон") or lineText:find("damage") or lineText:find("Schaden")) then
                 power=math.max(power,tonumber(lineText:match("%d+")) or 0)
             end
         elseif damageWeight > 0 and (lineText:find("damage per second", 1, true)
@@ -1248,7 +1248,7 @@ function planning.routeAction(row)
 end
 
 planning.snapshots = {}
-planning.slotNames={[1]="Голова",[2]="Шея",[3]="Плечи",[5]="Грудь",[6]="Пояс",[7]="Ноги",[8]="Ступни",[9]="Запястья",[10]="Кисти рук",[11]="Кольцо",[13]="Аксессуар",[15]="Спина · плащ",[16]="Оружие",[17]="Левая рука",[18]="Дальний бой"}
+planning.slotNames={[1]="Голова",[2]="Шея",[3]="Плечи",[5]="Грудь",[6]="Пояс",[7]="Ноги",[8]="Ступни",[9]="Запястья",[10]="Кисти рук",[11]="Кольцо",[13]="Аксессуар",[15]="Плащ",[16]="Оружие",[17]="Левая рука",[18]="Дальний бой"}
 function planning.slotLabel(item)
     return L(planning.slotNames[slots[item.equip][1]] or "Все")
 end
@@ -2613,25 +2613,66 @@ local function createPanel()
         scopes[i] = button
     end
     local menu=CreateFrame("Frame",nil,panel)
-    menu:SetSize(304,218)
+    menu:SetSize(345,305)
     menu:SetFrameLevel(panel:GetFrameLevel()+25)
     menu:EnableMouse(true)
-    surface(menu,{.085,.06,.04,1})
+    surface(menu,{.087,.064,.046,1})
+    buttonEdge(menu,.78,.55,.24)
     menu:Hide()
     local filter=control(panel,"",155,function() menu:SetShown(not menu:IsShown()) end)
-    filter:SetSize(155,21)
+    filter:SetSize(155,22)
     filter:SetPoint("TOPLEFT",14,-80)
-    menu:SetPoint("TOPLEFT",filter,"BOTTOMLEFT",0,-2)
+    menu:SetPoint("TOPLEFT",filter,"BOTTOMLEFT",0,-3)
+    local arrow=filter:CreateTexture(nil,"OVERLAY")
+    arrow:SetSize(21,21)
+    arrow:SetPoint("RIGHT",-2,0)
+    arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+    local icons={[0]="INV_Misc_Bag_08",[1]="INV_Helmet_03",[2]="INV_Jewelry_Necklace_01",[3]="INV_Shoulder_02",
+        [5]="INV_Chest_Cloth_17",[6]="INV_Belt_03",[7]="INV_Pants_03",[8]="INV_Boots_03",[9]="INV_Bracer_03",
+        [10]="INV_Gauntlets_04",[11]="INV_Jewelry_Ring_03",[13]="INV_Misc_Orb_01",[15]="INV_Misc_Cape_18",
+        [16]="INV_Sword_04",[17]="INV_Shield_04",[18]="INV_Weapon_Bow_07"}
+    local function decorate(b,slot)
+        b.label:ClearAllPoints()
+        b.label:SetPoint("LEFT",30,0)
+        b.label:SetJustifyH("LEFT")
+        b.label:SetWidth(b:GetWidth()-53)
+        b.symbol=b:CreateTexture(nil,"ARTWORK")
+        b.symbol:SetPoint("LEFT",6,0)
+        b.symbol:SetSize(18,18)
+        b.symbol:SetTexCoord(.07,.93,.07,.93)
+        b.symbol:SetTexture("Interface\\Icons\\"..icons[slot])
+    end
+    decorate(filter,0)
+    local choices={}
     for i,slot in ipairs({0,1,2,3,15,5,9,10,6,7,8,11,13,16,17,18}) do
-        local choice=control(menu,L(planning.slotNames[slot] or "Все слоты"),147,function()
+        local choice=control(menu,L(planning.slotNames[slot] or "Все слоты"),163,function()
             planning.slotFilter=slot~=0 and slot or nil
             page,selectedID=1,nil
             menu:Hide()
             render()
         end)
-        choice:SetSize(147,24)
-        choice:SetPoint("TOPLEFT",4+((i-1)%2)*149,-4-math.floor((i-1)/2)*26)
+        choice:SetSize(163,33)
+        choice:SetPoint("TOPLEFT",7+((i-1)%2)*168,-8-math.floor((i-1)/2)*36)
+        decorate(choice,slot)
+        choice.mark=choice:CreateTexture(nil,"OVERLAY")
+        choice.mark:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+        choice.mark:SetSize(21,21)
+        choice.mark:SetPoint("RIGHT",-2,0)
+        choices[slot]=choice
     end
+    menu:SetScript("OnShow",function(self)
+        self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        for slot,b in pairs(choices) do
+            local selected=slot==(planning.slotFilter or 0)
+            b.mark:SetShown(selected)
+            if selected then b.fill:SetColorTexture(.15,.295,.23,1);b.label:SetTextColor(.68,1,.84)
+            else b.fill:SetColorTexture(.177,.126,.086,1);b.label:SetTextColor(.97,.84,.65) end
+        end
+    end)
+    menu:SetScript("OnEvent",function(self)
+        if not self:IsMouseOver() and not filter:IsMouseOver() then self:Hide() end
+    end)
+    menu:SetScript("OnHide",function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
     panel:HookScript("OnHide",function() menu:Hide() end)
     local scan=control(panel,L("Полный скан"),132,function()
         local problem=market.query(auctionOpen)
@@ -2643,7 +2684,8 @@ local function createPanel()
         scan:SetShown(mode==4)
         scan:SetEnabled(not market.native and not market.pending)
         filter:SetShown(mode==4)
-        filter.label:SetText(L(planning.slotNames[planning.slotFilter] or "Все слоты").."  v")
+        filter.label:SetText(L(planning.slotNames[planning.slotFilter] or "Все слоты"))
+        filter.symbol:SetTexture("Interface\\Icons\\"..icons[planning.slotFilter or 0])
         if mode~=4 then menu:Hide() end
         local captions = planning.tabs[mode]
         for i, button in ipairs(scopes) do
