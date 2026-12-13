@@ -1,4 +1,4 @@
-# Forever Quest Advisor
+![Forever Quest Advisor](docs/cover.png)
 
 **Что сделать сейчас, куда идти и какая награда пригодится твоему персонажу.**
 
@@ -7,6 +7,10 @@
 [Скачать ZIP](https://github.com/ProfessorETH/forever-quest-advisor/releases) · [Руководство](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/guide.md) · [Discord](https://discord.gg/qNVnYUPdAf) · [☕ Поддержать проект](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/support.md)
 
 ![Атлас Бесплодных земель с метками, журналом и пергаментной карточкой задания](https://raw.githubusercontent.com/ProfessorETH/forever-quest-advisor/main/.previews/atlas.jpg)
+
+**[CurseForge](https://www.curseforge.com/wow/addons/forever-quest-advisor)** · [План версии 1.0](docs/roadmap-1.0.md)
+
+В WowUp выберите Forever → Install from URL и вставьте адрес репозитория `https://github.com/ProfessorETH/forever-quest-advisor`. Для предварительных выпусков выберите канал Beta.
 
 ## В игре
 
