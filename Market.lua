@@ -116,7 +116,24 @@ function market.readBrowse(added)
             return
         end
         market.native=nil
-        market.observe(scan.prices,scan.at,true)
+        if scan.gearOnly then
+            local db=ForeverQuestAdvisorDB or {}
+            for key,old in pairs(db.marketSnapshot or {}) do
+                local id=old.id or tonumber(key)
+                local _,_,_,_,_,class=C_Item.GetItemInfoInstant(id)
+                if (class~=2 and class~=4) or (old.at or 0)>scan.at then
+                    scan.prices[key]=scan.prices[key] or old
+                end
+            end
+            db.gearScanAt=scan.at
+            db.marketSnapshot=scan.prices
+            ForeverQuestAdvisorDB=db
+            db.lastAuctionUpdate=scan.at
+            market.invalidate()
+            if market.changed then market.changed() end
+        else
+            market.observe(scan.prices,scan.at,true)
+        end
         print(L("Получено позиций: %d"):format(scan.count))
         return
     end
@@ -137,7 +154,7 @@ function market.readBrowse(added)
     C_Timer.After(0,more)
 end
 
-local function browse(ah)
+local function browse(ah,gearOnly)
     if ah.IsThrottledMessageSystemReady and not ah.IsThrottledMessageSystemReady() then
         return L("Аукцион занят. Повтори поиск через секунду.")
     end
@@ -150,7 +167,9 @@ local function browse(ah)
     end
     local scan={at=GetServerTime(),started=clock(),last=clock(),browse=true,starting=true,count=0,prices={}}
     market.native=scan
-    local ok,result=pcall(ah.SendBrowseQuery,{searchString="",filters={},sorts={},itemClassFilters={}})
+    scan.gearOnly=gearOnly
+    local classes=gearOnly and {{classID=2},{classID=4}} or {}
+    local ok,result=pcall(ah.SendBrowseQuery,{searchString="",filters={},sorts={},itemClassFilters=classes})
     scan.starting=nil
     if not ok or result==false then market.cancelNative();return L("Аукцион отклонил запрос.") end
     if market.changed then market.changed() end
@@ -164,14 +183,15 @@ local function browse(ah)
     C_Timer.After(15,timeout)
 end
 
-function market.query(open)
+function market.query(open,gearOnly)
     if market.native or market.pending then return end
     if not open then return L("Открой аукцион у аукциониста.") end
     if InCombatLockdown() then return L("Скан доступен после боя.") end
     local ah=C_AuctionHouse
     if ah and ah.SendBrowseQuery and ah.GetBrowseResults and ah.HasFullBrowseResults and ah.RequestMoreBrowseResults then
-        return browse(ah)
+        return browse(ah,gearOnly)
     end
+    if gearOnly then return L("Используй полный скан") end
     local modern=ah and ah.ReplicateItems and ah.GetNumReplicateItems and ah.GetReplicateItemInfo and ah.GetReplicateItemLink
     local legacy=QueryAuctionItems and CanSendAuctionQuery and GetNumAuctionItems and GetAuctionItemInfo and GetAuctionItemLink
     if not legacy and not modern then return L("Клиент не предоставил полный список лотов.") end
@@ -341,7 +361,7 @@ function market.candidates()
         if not db.fullMarketAt or entry.at >= db.fullMarketAt then include(key,entry.id or tonumber(key),entry.link) end
     end
     local history = Auctionator and Auctionator.Database and Auctionator.Database.db
-    if not db.fullMarketAt and type(history) == "table" then
+    if not db.fullMarketAt and not db.gearScanAt and type(history) == "table" then
         for key in pairs(history) do
             local id = tonumber(key)
             if id and id%1==0 then include(id,id) end

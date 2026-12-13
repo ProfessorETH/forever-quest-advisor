@@ -60,3 +60,90 @@ while #jobs>0 do table.remove(jobs,1)() end
 assert(done)
 print("27 specs, equipped slots, craft sorting, multi-material quote OK",#a.crafts)
 """)
+lua.execute("""
+local a={L=function(x)return x end}
+assert(loadfile("Recipes.lua"))("",a)
+assert(loadfile("Workshop.lua"))("",a)
+local w=a.workshop
+local function noop() end
+local function frame()
+ local f={shown=true}
+ function f:CreateTexture() return frame() end
+ function f:Show() self.shown=true end
+ function f:Hide() self.shown=false end
+ function f:IsShown() return self.shown end
+ function f:GetFrameLevel() return 1 end
+ function f:SetText(s) self.value=s end
+ return setmetatable(f,{__index=function()return noop end})
+end
+CreateFrame=frame
+local panel=frame()
+local function btn(parent,caption,width,fn)
+ local b=frame();b.fill=frame();b.label=frame();b.click=fn
+ return b
+end
+function UnitLevel()return 42 end
+function GetMoney()return 50000 end
+function GetInventoryItemLink()return "item:42:0:0" end
+function GetServerTime() return 10 end
+C_Item={GetItemInfo=function()return "Item",nil,nil,40 end,GetItemInfoInstant=function()return 1,nil,nil,nil,123 end}
+C_Timer={After=function(t,f) f() end}
+ForeverQuestAdvisorDB={marketSnapshot={[10]={price=500,at=10}}}
+local plan={slotNames={[5]="Chest"},marketEligible=function()return false end}
+local g={id=10,gain=2,level=40,equip="robe",name="Robe",priceFresh=true,price=500}
+local delayed
+local t,b=w.mount(panel,btn,frame,noop,tostring,noop,plan,function()return "fire",{class="MAGE",tree=2} end,noop,frame(),
+function() return {g} end,function(done) delayed=done;done({{title="Quest",active=true,upgrade=g}}) end,{robe={5}},noop,noop)
+panel.openGear(1);panel.openGear(2);panel.openGear(3);panel.openGear(4);panel.openGear(5)
+assert(w.effect({spell=13746}):find("60"))
+local x={gear=g,known=false,kind="Проверь рецепт",slot=5,cost=100,order=1}
+local y={gear=g,known=true,slot=5,cost=120,order=2}
+assert(w.rank({x,y},42,500,5,true)[1]==y)
+assert(#w.rank({x,y},42,500,8,true)==0)
+assert(loadfile("Training.lua"))("",a)
+function GetProfessions() return nil,3 end
+function GetProfessionInfo() return "Tailoring",0,200,225,0,0,197 end
+function IsPlayerSpell(id) return id==3865 end
+for _,lesson in ipairs(w.lessons(w.skills(),42)) do assert(lesson.spell~=12070) end
+C_TradeSkillUI=nil
+local lessons=w.lessons(w.skills(),42)
+local found=false
+for _,r in ipairs(lessons) do
+ assert(r.spell~=3865 and r.profession==197)
+ if r.spell==12070 then found=r.available and r.fee==4500 end
+end
+assert(found)
+panel.openGear(6)
+delayed({{title="stale",upgrade={}}})
+panel.filterGear()
+local snap=ForeverQuestAdvisorDB.marketSnapshot
+snap[4339]={price=100,at=10}
+snap[4338]={price=9,at=10}
+local plan=w.planner()({mats={4339,6}})
+assert(plan.total==270 and plan.flat[1]==4338 and plan.flat[2]==30)
+snap[4338].price=21
+assert(not w.planner()({mats={4339,6}}))
+snap[4338].price=9
+IsPlayerSpell=nil
+assert(not w.planner()({mats={4339,6}}))
+print("Combined gear panel, trainer and material savings OK")
+""")
+
+lua.execute("""
+local planning={}
+local compact={body={IsShown=function()return true end},IsShown=function()return true end}
+local function InCombatLockdown()return false end
+local function setCompactExpanded(v) compact.body.IsShown=function()return v end end
+"""+s[s.index('function planning.gearFocus('):s.index('function planning.alignTracker(')]+s[s.index('function planning.fit('):s.index('local function draw(rows, note)')]+"""
+planning.gearFocus(true);planning.gearFocus(true);assert(not compact.body:IsShown())
+planning.gearFocus(false);assert(compact.body:IsShown())
+setCompactExpanded(false);planning.gearFocus(true);planning.gearFocus(false);assert(not compact.body:IsShown())
+local f={size=14,value="Можно взять"}
+function f:GetFont()return "font",self.size,"" end
+function f:SetFont(_,size)self.size=size end
+function f:GetText()return self.value end
+function f:GetUnboundedStringWidth() return self.size*8 end
+planning.fit(f,94);assert(f:GetUnboundedStringWidth()<=94)
+planning.fit(f,200);assert(f.size==14)
+print("Tracker restore, stale callbacks and adaptive type OK")
+""")

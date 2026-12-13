@@ -138,6 +138,23 @@ C_Timer.After(.05,function() ready=true end)
 drain()
 assert(pages==50 and not m.native and #m.candidates()==51)
 print("Paged scan, throttle and cancellation OK")
+local saved=C_Item.GetItemInfoInstant
+C_Item.GetItemInfoInstant=function(id)
+    return id,nil,nil,id==11176 and "" or "INVTYPE_CHEST",nil,id==11176 and 7 or 4
+end
+local before=ForeverQuestAdvisorDB.fullMarketAt
+ForeverQuestAdvisorDB.marketSnapshot[11176]={id=11176,price=777,at=before}
+C_AuctionHouse.SendBrowseQuery=function(q)
+    assert(#q.itemClassFilters==2 and q.itemClassFilters[1].classID==2 and q.itemClassFilters[2].classID==4)
+end
+assert(not m.query(true,true))
+m.readBrowse()
+drain()
+local snapshot=ForeverQuestAdvisorDB.marketSnapshot
+assert(snapshot[11176].price==777 and snapshot[4329].price==555 and not snapshot[5001])
+assert(ForeverQuestAdvisorDB.fullMarketAt==before)
+C_Item.GetItemInfoInstant=saved
+print("Equipment-only scan preserves reagent snapshot OK")
 local market=m
 local L=addon.L
 local planning={dockAuctionPanel=function() end}

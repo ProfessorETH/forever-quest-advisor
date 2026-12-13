@@ -11,6 +11,107 @@ local function learned(id)
     return IsPlayerSpell and IsPlayerSpell(id) or false
 end
 
+local function professionName(id)
+    return C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName and C_TradeSkillUI.GetTradeSkillDisplayName(id)
+end
+function w.skills()
+    local skills={}
+    if GetProfessions and GetProfessionInfo then
+        local indices={GetProfessions()}
+        for _,index in pairs(indices) do
+            local name,_,rank,cap,_,_,id=GetProfessionInfo(index)
+            if name and rank then
+                local entry={rank=rank,cap=cap or rank,name=name}
+                skills[name]=entry
+                if id then skills[id]=entry end
+            end
+        end
+    end
+    return skills
+end
+function w.lessons(skills,level)
+    local rows={}
+    local formulas={}
+    for _,pool in ipairs({a.crafts,a.parts or {}}) do
+        for _,recipe in ipairs(pool) do formulas[recipe[1]]=recipe end
+    end
+    for id,data in pairs(a.training or {}) do
+        local skill=skills[data[1]] or skills[professionName(data[1])]
+        if skill and not learned(id) then
+            local required=data[2]
+            local limit=level<10 and 75 or level<20 and 150 or level<35 and 225 or 300
+            if required<=math.max(limit,skill.cap) then
+                local recipe=formulas[id]
+                local mats={}
+                if recipe then for j=5,#recipe,2 do
+                    mats[#mats+1]=recipe[j];mats[#mats+1]=recipe[j+1]
+                end end
+                rows[#rows+1]={lesson=true,spell=id,profession=data[1],skill=skill,required=required,
+                    fee=data[3],output=data[4],available=required<=skill.rank,mats=mats}
+            end
+        end
+    end
+    table.sort(rows,function(x,y)
+        if x.available~=y.available then return x.available end
+        local dx,dy=math.abs(x.required-x.skill.rank),math.abs(y.required-y.skill.rank)
+        if dx~=dy then return dx<dy end
+        return x.spell<y.spell
+    end)
+    return rows
+end
+
+-- Compare the cost of one unit. Never select a craft with a missing input price.
+function w.planner()
+    local parts,cache={},{}
+    local snap=ForeverQuestAdvisorDB.marketSnapshot or {}
+    for _,r in ipairs(a.parts or {}) do
+        if learned(r[1]) then
+            parts[r[3]]=parts[r[3]] or {}
+            table.insert(parts[r[3]],r)
+        end
+    end
+    local function unit(id,seen)
+        if seen[id] then return end
+        if cache[id] then return cache[id] end
+        seen[id]=true
+        local v=snap[id]
+        local best=v and v.price and {cost=v.price,old=not v.at or GetServerTime()-v.at>86400,inputs={[id]=1}}
+        for _,r in ipairs(parts[id] or {}) do
+            local sum,old,inputs=0,false,{}
+            for i=5,#r,2 do
+                local sub=unit(r[i],seen)
+                if not sub then sum=nil;break end
+                sum=sum+sub.cost*r[i+1]
+                old=old or sub.old
+                for k,n in pairs(sub.inputs) do inputs[k]=(inputs[k] or 0)+n*r[i+1] end
+            end
+            if sum and (not best or (best.old and not old) or (best.old==old and sum<best.cost)) then
+                best={cost=sum,old=old,inputs=inputs,spell=r[1]}
+            end
+        end
+        seen[id]=nil
+        cache[id]=best
+        return best
+    end
+    return function(row)
+        local total,old,inputs,crafted=0,false,{},false
+        for i=1,#row.mats,2 do
+            local entry=unit(row.mats[i],{})
+            if not entry then return end
+            total=total+entry.cost*row.mats[i+1]
+            old=old or entry.old
+            crafted=crafted or entry.spell~=nil
+            for k,n in pairs(entry.inputs) do inputs[k]=(inputs[k] or 0)+n*row.mats[i+1] end
+        end
+        if not crafted then return end
+        local ids,flat={},{}
+        for k in pairs(inputs) do ids[#ids+1]=k end
+        table.sort(ids)
+        for _,k in ipairs(ids) do flat[#flat+1]=k;flat[#flat+1]=inputs[k] end
+        return {total=total,old=old,flat=flat}
+    end
+end
+
 function w.quote(r)
     local sum,missing,old=0,0,false
     local snap=ForeverQuestAdvisorDB.marketSnapshot or {}
@@ -120,8 +221,8 @@ function w.scan(level,eligible,upgrade,done,alive)
             C_Timer.After(.35,step);return
         end
         table.sort(list,function(x,y)
-            if (x.gear.level<=level)~=(y.gear.level<=level) then return x.gear.level<=level end
             if x.known~=y.known then return x.known end
+            if (x.gear.level<=level)~=(y.gear.level<=level) then return x.gear.level<=level end
             return x.gear.gain>y.gear.gain
         end)
         done(list,#retry)
@@ -129,143 +230,400 @@ function w.scan(level,eligible,upgrade,done,alive)
     step()
 end
 
-function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrade,menu)
+local effects={
+ [1249058]="+11 исцеление / +4 урон",[1249057]="+6 сила заклинаний",[1249060]="+5 защита",[1249059]="+5 ловкость",[1249019]="+5 сила",
+ [1219587]="+5 ловкость",[20015]="+70 броня",[13419]="+3 ловкость",[13746]="+60 броня",
+ [20028]="+10 интеллект",[20026]="+10 выносливость",[20025]="+4 все характеристики",[13607]="+4 интеллект",[13941]="+3 все характеристики",
+ [23802]="+24 исцеление / +8 урон",[1220624]="+16 сила заклинаний",[1248665]="+9 защита",[1248599]="+9 ловкость",[20010]="+9 сила",
+ [1248498]="+16 исцеление / +6 урон",[20008]="+7 интеллект",[13945]="+7 выносливость",[1248500]="+7 ловкость",[13939]="+7 сила",
+ [1213626]="+20 тайная магия",[25078]="+20 урон огнём",[25074]="+20 урон льдом",[25073]="+20 урон тьмой",[1248645]="+20 урон природой",
+ [25079]="+35 исцеление / +12 урон",[25072]="+2% угроза",[25080]="+15 ловкость",[1248640]="+15 сила",[13815]="+7 ловкость",[13887]="+7 сила",
+ [1328948]="+8% скорость движения",[20023]="+7 ловкость",[20020]="+7 выносливость",[1219581]="+12 выносливость",[20017]="+9 выносливость",
+ [1219579]="+6 интеллект / +5 дух",[1219577]="+9 интеллект",[1248636]="+100 исцеление / +34 урон",[1219580]="+65 сила заклинаний",
+ [27837]="+25 ловкость",[1248511]="+15 сила",[7793]="+5 интеллект",[1248510]="+15 ловкость",[13695]="+6 урон",
+ [22750]="+55 исцеление / +19 урон",[22749]="+30 сила заклинаний",[23800]="+15 ловкость",[23799]="+15 сила",[13693]="+3 урон",
+ [20078]="+33 исцеление",[20076]="+18 сила заклинаний",[23549]="+16 выносливость / +100 броня",[20077]="+30 сила атаки",
+}
+function w.effect(r)
+    local s=effects[r.spell or r.source]
+    if not s then return r.bonus or "" end
+    return (s:gsub("([^%d%%+ /][^/+]*)",function(stat) return L((stat:gsub(" +$",""))).." " end))
+end
+
+function w.rank(rows,level,budget,slot,craftOnly)
+    local result={}
+    for _,r in ipairs(rows) do
+        if not slot or slot==r.slot then
+            local unavailable=r.kind=="Проверь рецепт" or r.unconfirmed
+            local future=r.gear.level>level
+            local short=r.cost and r.cost>budget and not r.quest
+            r.tier=(unavailable and 8 or 0)+(future and 4 or 0)+(short and 2 or 0)+((r.old or not r.cost and not r.quest) and 1 or 0)
+            if craftOnly then r.tier=(r.known and 0 or 10)+(future and 4 or 0)+(short and 2 or 0) end
+            result[#result+1]=r
+        end
+    end
+    table.sort(result,function(x,y)
+        if x.tier~=y.tier then return x.tier<y.tier end
+        if x.gear.gain~=y.gear.gain then return x.gear.gain>y.gear.gain end
+        if x.cost~=y.cost then return (x.cost or math.huge)<(y.cost or math.huge) end
+        return x.order<y.order
+    end)
+    return result
+end
+
+function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrade,menu,auctionRows,collect,slots,setMode,point)
     local box=CreateFrame("Frame",nil,panel)
-    box:SetSize(686,355)
-    box:SetPoint("TOPLEFT",13,-105)
+    box:SetSize(686,365);box:SetPoint("TOPLEFT",13,-105)
     box:SetFrameLevel(panel:GetFrameLevel()+35)
     box:EnableMouse(true)
-    surface(box,{.075,.052,.035,1})
-    box:Hide()
+    surface(box,{.074,.052,.035,1});box:Hide()
+    local fit=planning.fit or function() end
     local function text(x,y,width,font)
         local f=label(box,font or "GameFontHighlightSmall",width)
-        f:SetPoint("TOPLEFT",x,-y)
+        f:SetPoint("TOPLEFT",x,-y);f:SetWordWrap(false)
         return f
     end
-    local function btn(parent,caption,width,x,y,fn)
-        local b=control(parent,caption,width,fn)
+    local function btn(caption,width,x,y,fn)
+        local b=control(box,caption,width,fn)
         b:SetPoint("TOPLEFT",x,-y)
+        fit(b.label,width-7)
         return b
     end
     local page,index,tab,list,buttons,ingredients,serial,waiting,unknown=1,1,1,{},{},{},0
-    local title=text(331,47,341,"GameFontNormal")
-    local info=text(331,85,340)
-    local cost=text(331,120,340)
-    local note=text(331,302,340)
-    local count=text(61,320,220)
+    local source,nav={},{}
+    local title=text(335,51,339,"GameFontNormal")
+    local effect=text(335,75,339,"GameFontNormalLarge")
+    effect:SetTextColor(.43,.92,.72)
+    local info=text(335,102,339)
+    local cost=text(335,125,339,"GameFontNormal")
+    local note=text(335,153,339)
+    local count=text(58,335,220)
+    local footer=text(335,302,338)
+    local worn=text(335,245,338)
+    local verdict=text(335,274,338,"GameFontNormal")
+    local action=btn("",337,335,325,function(self)
+        local r=list[index]
+        if r and r.quest and r.quest.spot then point(r.quest.spot)
+        elseif self.lookup then search(self.lookup) end
+    end)
+    local function icon(id)
+        local tex=id and select(5,C_Item.GetItemInfoInstant(id))
+        return "|T"..(tex or 134400)..":18:18|t "
+    end
+    local function decorate(b)
+        b.label:SetJustifyH("LEFT")
+        b:SetScript("OnEnter",function(self)
+            if self.itemID or self.spell then
+                GameTooltip:SetOwner(box,"ANCHOR_LEFT")
+                if self.itemID then GameTooltip:SetItemByID(self.itemID)
+                elseif GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(self.spell) end
+                GameTooltip:Show()
+            end
+        end)
+        b:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    end
     local function price(id)
         local p=(ForeverQuestAdvisorDB.marketSnapshot or {})[id]
         if p then return coins(p.price)..(GetServerTime()-(p.at or 0)>86400 and "*" or "") end
         return L("нет цены")
     end
-    local function tooltip(b)
-        GameTooltip:SetOwner(b,"ANCHOR_RIGHT")
-        if b.itemID then GameTooltip:SetItemByID(b.itemID)
-        elseif b.spell and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(b.spell) end
-        GameTooltip:Show()
+    local function line(r)
+        if r.quest then return L(r.quest.active and "В журнале" or "Проверь доступность") end
+        if r.auction then return L("Аукцион") end
+        if r.gear and tab==1 then return L(r.known and "Крафт" or "Крафт ?") end
+        return L(r.kind)
     end
-    local function decorate(b)
-        b.label:SetJustifyH("LEFT")
-        b.label:SetWordWrap(true)
-        b:SetScript("OnEnter",tooltip)
-        b:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    end
-    local function render()
-        local pages=math.max(1,math.ceil(#list/6))
-        count:SetText(waiting and L("Проверяю экипировку…") or page.." / "..pages.."   "..#list..(unknown and unknown>0 and "  + "..unknown.." ?" or ""))
+    local shopping=false
+    local offset=0
+    local switch=btn("",337,335,145,function() end)
+    switch:SetHeight(22)
+    local function paint()
+        local pages=math.max(1,math.ceil(#list/5))
+        count:SetText(waiting and L("Проверяю экипировку…") or page.." / "..pages.."   "..#list..(unknown>0 and "  + "..unknown.." ?" or ""))
         for i,b in ipairs(buttons) do
-            local k=(page-1)*6+i
+            local k=(page-1)*5+i
             local r=list[k]
             b:SetShown(r~=nil)
             if r then
                 local g=r.gear
-                local spell=r.spell and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(r.spell)
-                local name=g and g.name or spell or r.bonus or ("#"..tostring(r.spell))
-                local detail=g and (L("ур.").." "..g.level.."   +"..("%.1f"):format(g.gain)) or L(planning.slotNames[r.slot] or "Оружие")
-                b.itemID=g and g.id or not r.spell and r.mats[1]
+                local slot=L(planning.slotNames[r.slot] or "Оружие")
+                local name,meta,tex
+                if r.lesson then
+                    name=C_Item.GetItemInfo(r.output) or ("#"..r.output)
+                    meta=r.skill.name.."   "..r.skill.rank.." / "..r.required
+                    if r.available then meta="|cff76e4aa"..meta.."|r" end
+                elseif g then
+                    name=g.name
+                    local badge=r.known and "|cff71eeb3"..L("Изучено") or "|cffe3af67"..L("Проверить")
+                    local origin=tab==2 and badge or line(r)
+                    meta=("|cff83e8bc+%.1f|r   "):format(g.gain)..slot.."   "..origin.."|r"
+                    if g.level>UnitLevel("player") then meta=meta.."  "..L("ур.")..g.level end
+                else
+                    name=w.effect(r)
+                    meta=slot.."   "..line(r)
+                    if r.spell and C_Spell and C_Spell.GetSpellTexture then tex=C_Spell.GetSpellTexture(r.spell) end
+                end
+                b.itemID=r.output or g and g.id or not r.spell and r.mats[1]
                 b.spell=r.spell
-                b.fill:SetColorTexture(k==index and .34 or .15,k==index and .22 or .10,.07,1)
-                b.label:SetText("|cffffd27e"..name.."|r\n"..detail.."  |cff99daca"..L(r.kind).."|r")
+                b.fill:SetColorTexture(k==index and .31 or .145,k==index and .21 or .095,.065,1)
+                b.art:SetTexture(tex or select(5,C_Item.GetItemInfoInstant(b.itemID or r.mats[1])) or 134400)
+                b.name:SetText(name)
+                b.meta:SetText(meta)
+                fit(b.name,248,2)
+                fit(b.meta,248)
             end
         end
         for _,b in ipairs(ingredients) do b:Hide() end
+        switch:Hide();action:Hide();action.lookup=nil;worn:SetText("");verdict:SetText("")
+        for _,f in ipairs({title,effect,info,cost,note,footer}) do f:SetText("") end
         local r=list[index]
         if not r then
-            title:SetText(waiting and "" or L(tab==1 and "Нет подходящих вещей без чар." or "Нет улучшений"))
-            info:SetText("");cost:SetText("");note:SetText("");return
+            title:SetText(waiting and "" or L(tab==6 and (next(w.skills()) and "Нет советов для текущего навыка" or "Открой окно профессии") or tab==3 and "Нет подходящих вещей без чар." or "Нет улучшений"))
+            return
         end
+        note:SetWordWrap(false);note:SetHeight(18)
         local g=r.gear
+        local snap=ForeverQuestAdvisorDB.marketSnapshot or {}
+        local ready=g and snap[g.marketKey or g.id]
+        if r.lesson then
+            title:SetText(C_Item.GetItemInfo(r.output) or ("#"..r.output))
+            effect:SetText(r.skill.name.."   "..r.skill.rank.." / "..r.required)
+            info:SetText(L(r.available and "Проверь у учителя" or r.required>r.skill.cap and "Повысь ранг профессии" or "Нужно навыка")..
+                (r.available and "" or "  +"..(r.required-r.skill.rank)))
+            cost:SetText(L("Обучение").."  ~"..coins(r.fee))
+            note:SetText(L("Ориентир. Уточни у учителя."))
+            local direct,missing=w.quote(r)
+            footer:SetText(direct and L("Материалы").."   "..coins(direct) or L("Не хватает цен").."  "..missing)
+            for k=1,#r.mats,2 do
+                local b=ingredients[(k+1)/2]
+                local id=r.mats[k]
+                local name=C_Item.GetItemInfo(id)
+                b.itemID=id
+                b.lookup=name and {name=name,id=id}
+                b.label:SetText(icon(id).."x"..r.mats[k+1].." "..price(id))
+                b:Show()
+            end
+            return
+        end
         local total,missing,old=w.quote(r)
+        local mats=r.mats
+        if r.plan then
+            switch:Show()
+            switch.label:SetText(L(shopping and "К рецепту" or "Список покупок").."   "..(total and total>r.plan.total and L("Экономия").." "..coins(total-r.plan.total) or ""))
+            if shopping then
+                mats=r.plan.flat
+                if #mats>20 then switch.label:SetText(L("Список покупок").."  "..(offset/20+1).." / "..math.ceil(#mats/20).."  >") end
+            end
+            total,old=r.plan.total,r.plan.old
+        end
         if g then
-            local prof=C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName and C_TradeSkillUI.GetTradeSkillDisplayName(r.profession)
             title:SetText(g.link or g.name)
-            local d=g.deltas and g.deltas[1]
-            info:SetText((prof or ("#"..r.profession)).."   "..L(r.kind).."\n"..(d and ("%+d "):format(d.change)..d.label or ""))
-            local ready=(ForeverQuestAdvisorDB.marketSnapshot or {})[g.id]
-            local gap=ready and total and ready.price-total
-            local diff=gap and gap~=0 and not old and GetServerTime()-(ready.at or 0)<=86400 and
-                ("  "..L(gap>0 and "Материалы дешевле" or "Купить дешевле").." "..coins(math.abs(gap))) or ""
-            note:SetText(L("Готовая вещь").."  "..price(g.id)..diff.."\n"..L("* Старые цены. Без оплаты работы."))
+            effect:SetText((" +%.1f  "):format(g.gain)..L("к оценке").."   "..L("ур.").." "..g.level)
+            local changes={}
+            for i=1,math.min(3,#(g.deltas or {})) do
+                local d=g.deltas[i]
+                changes[i]=("%+g "):format(d.change)..d.label
+            end
+            info:SetText(table.concat(changes,"   "))
+            if r.quest then
+                cost:SetText(r.quest.title)
+                note:SetText(r.quest.note or r.quest.summary or line(r))
+                note:SetWordWrap(true);note:SetHeight(84)
+                action.label:SetText(L("Поставить метку"))
+                action:SetShown(r.quest.spot~=nil)
+            elseif r.auction then
+                cost:SetText(L("Аукцион").."   "..coins(g.price)..(g.priceFresh and "" or "*"))
+                note:SetText(g.affordable and L("По карману") or g.level>UnitLevel("player") and L("Выше уровня") or not g.priceFresh and L("Проверь цену") or L("Не хватает золота"))
+            else
+                local prof=C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName and C_TradeSkillUI.GetTradeSkillDisplayName(r.profession)
+                title:SetText((prof or ("#"..r.profession)).."   "..g.name)
+                local gap=ready and total and ready.price-total
+                if gap and gap~=0 and not old and GetServerTime()-(ready.at or 0)<=86400 then
+                    note:SetText(L(gap>0 and "Материалы дешевле" or "Купить дешевле").."   "..coins(math.abs(gap)))
+                end
+            end
+            if not r.quest then
+                action.lookup=g
+                action.label:SetText(L("Поиск на аукционе").."   "..(r.auction and coins(g.price) or price(g.id)))
+                action:Show()
+            end
         else
             title:SetText(GetInventoryItemLink("player",r.slot) or "")
-            info:SetText(L(r.kind).."\n"..(r.spell and C_Spell and C_Spell.GetSpellName(r.spell) or r.bonus or ""))
-            note:SetText(r.source and L("Проверь источник и требования в подсказке.") or L("* Старые цены. Без оплаты работы."))
+            effect:SetText(w.effect(r))
+            info:SetText(line(r))
+            note:SetText(r.source and L("Особая награда") or L("Нажми на материал для поиска"))
         end
-        cost:SetText(r.source and L("Особая награда") or total and L("Материалы").."   "..coins(total)..(old and "*" or "") or L("Не хватает цен").."  "..missing)
-        for k=1,#r.mats,2 do
-            local b=ingredients[(k+1)/2]
-            local id=r.mats[k]
-            local name=C_Item.GetItemInfo(id)
-            b.itemID=id
-            b.lookup=not r.source and name and {name=name,id=id}
-            b.label:SetText((name or ("#"..id)).." x"..r.mats[k+1]..(r.source and "" or "   "..price(id)))
-            b:Show()
+        if not r.quest then footer:SetText(L("* Старые цены. Без оплаты работы.")) end
+        if g and tab==1 then
+            local best,value={},nil
+            for _,other in ipairs(list) do
+                if other.slot==r.slot and other.gear.level<=UnitLevel("player") then
+                    local key=other.quest and 1 or other.auction and 2 or 3
+                    if not best[key] then best[key]=other end
+                    if other.tier==0 and other.cost and other.cost>0 and not other.quest and
+                        (not value or other.gear.gain/other.cost>value.gear.gain/value.cost) then value=other end
+                end
+            end
+            local parts={}
+            for i,key in ipairs({"Задания","Аукцион","Крафт"}) do
+                local b=best[i]
+                if b then
+                    local suffix=b.tier>0 and " ?" or ""
+                    parts[#parts+1]=L(key)..(" +%.1f"):format(b.gear.gain)..suffix
+                end
+            end
+            footer:SetText(table.concat(parts,"   "))
+            if r.auction or r.quest or (#mats<=4 and not r.plan) then
+                worn:SetText(L("Сейчас надето").."  "..(g.worn and g.worn[1] or GetInventoryItemLink("player",r.slot) or "-"))
+                local first
+                for _,other in ipairs(list) do
+                    if other.slot==r.slot and other.tier==0 then first=other;break end
+                end
+                if r==first then verdict:SetText(L("Максимальный прирост сейчас"))
+                elseif r==value then verdict:SetText(L("Лучший прирост за золото"))
+                elseif first then verdict:SetText(L("Больше прирост").."  "..first.gear.name) end
+            end
+        end
+        if not r.auction and not r.quest then
+            cost:SetText(r.source and L("Проверь источник и требования в подсказке.") or total and L("Материалы").."   "..coins(total)..(old and "*" or "") or L("Не хватает цен").."  "..missing)
+            if r.plan then
+                note:SetText("")
+                local raw=w.quote(r)
+                footer:SetText(raw and L("Купить всё").."  "..coins(raw) or L("С учётом своих рецептов"))
+            end
+            local first=shopping and r.plan and offset or 0
+            for k=first+1,math.min(#mats,first+20),2 do
+                local b=ingredients[(k-first+1)/2]
+                local id=mats[k]
+                local name=C_Item.GetItemInfo(id)
+                b.itemID=id
+                b.lookup=not r.source and name and {name=name,id=id}
+                b.label:SetText(icon(id).."x"..mats[k+1].." "..(r.source and (name or "") or price(id)))
+                b:Show()
+            end
         end
     end
-    for i=1,6 do
-        local b=btn(box,"",302,10,44+(i-1)*44,function() index=(page-1)*6+i;render() end)
-        b:SetHeight(41);decorate(b);buttons[i]=b
+    local function render()
+        paint()
+        for _,f in ipairs({title,effect,info,cost,footer,worn,verdict,action.label,switch.label}) do
+            fit(f,330)
+        end
+        fit(note,330,list[index] and list[index].quest and 5 or nil)
+        for _,b in ipairs(ingredients) do if b:IsShown() then fit(b.label,156) end end
+    end
+    switch:SetScript("OnClick",function()
+        if shopping and list[index].plan and offset+20<#list[index].plan.flat then offset=offset+20
+        else offset=0;shopping=not shopping end
+        render()
+    end)
+    for i=1,5 do
+        local b=btn("",307,9,44+(i-1)*55,function() index=(page-1)*5+i;shopping=false;render() end)
+        b:SetHeight(52);decorate(b);buttons[i]=b
+        b.label:Hide()
+        b.art=b:CreateTexture(nil,"ARTWORK")
+        b.art:SetSize(40,40);b.art:SetPoint("LEFT",6,0)
+        b.art:SetTexCoord(.07,.93,.07,.93)
+        b.name=label(b,"GameFontNormal",248)
+        b.name:SetPoint("TOPLEFT",53,-3);b.name:SetHeight(30)
+        b.name:SetWordWrap(true);b.name:SetJustifyV("MIDDLE")
+        b.meta=label(b,"GameFontHighlightSmall",248)
+        b.meta:SetPoint("BOTTOMLEFT",53,5);b.meta:SetWordWrap(false)
     end
     for i=1,10 do
-        local b=btn(box,"",166,330+((i-1)%2)*170,145+math.floor((i-1)/2)*31,function(self)
+        local b=btn("",164,335+((i-1)%2)*169,173+math.floor((i-1)/2)*25,function(self)
             if self.lookup then search(self.lookup) end
         end)
-        decorate(b);ingredients[i]=b
+        b:SetHeight(23);decorate(b);ingredients[i]=b
     end
-    local function show(which)
-        tab,page,index,list,serial,unknown=which,1,1,{},serial+1,0
-        local token=serial
-        waiting=tab==2
-        if waiting then
-            w.scan(UnitLevel("player"),planning.marketEligible,upgrade,function(items,n)
-                list,waiting,unknown=items,false,n;render()
-            end,function() return token==serial and box:IsShown() end)
+    function panel.filterGear()
+        if not box:IsShown() then return end
+        local slot=planning.slotFilter
+        shopping=false
+        list={}
+        if tab==6 then list=source
+        elseif tab==3 then
+            for _,r in ipairs(source) do if not slot or slot==r.slot then list[#list+1]=r end end
         else
-            local role,profile=roleFn()
-            list=w.enchants(role,profile,UnitLevel("player"))
+            local all,plan={},w.planner()
+            for _,r in ipairs(source) do
+                r.slot=slots[r.gear.equip][1]
+                if not r.quest then
+                    r.cost,r.missing,r.old=w.quote(r)
+                    r.plan=plan(r)
+                    if r.plan then r.cost,r.old=r.plan.total,r.plan.old end
+                end
+                all[#all+1]=r
+            end
+            if tab==1 then
+                for _,g in ipairs(auctionRows(UnitLevel("player"))) do
+                    all[#all+1]={gear=g,slot=slots[g.equip][1],cost=g.price,old=not g.priceFresh,auction=true,mats={}}
+                end
+            end
+            for i,r in ipairs(all) do r.order=i end
+            list=w.rank(all,UnitLevel("player"),GetMoney(),slot,tab==2)
         end
+        page,index=1,1
         render()
     end
-    btn(box,L("Чары"),142,10,8,function() show(1) end)
-    btn(box,L("Крафт"),152,160,8,function() show(2) end)
-    btn(box,"x",30,646,8,function() box:Hide() end)
-    btn(box,"<",38,10,312,function() if page>1 then page=page-1;index=page*6-5;render() end end)
-    btn(box,">",38,274,312,function() if page*6<#list then page=page+1;index=page*6-5;render() end end)
-    local toggle=control(panel,L("Чары / крафт"),114,function()
+    function panel.openGear(which)
         menu:Hide()
-        if box:IsShown() then box:Hide() else box:Show();show(tab) end
+        if which==4 or which==5 then box:Hide();setMode(which==4 and 4 or 3);return end
+        box:Show()
+        tab,page,index,list,source,serial,unknown=which,1,1,{},{},serial+1,0
+        for i,b in ipairs(nav) do b.fill:SetColorTexture(i==which and .35 or .16,i==which and .23 or .11,.07,1) end
+        local token=serial
+        waiting=tab==1 or tab==2
+        local function alive() return box:IsShown() and token==serial end
+        render()
+        if tab==6 then
+            waiting=false
+            source=w.lessons(w.skills(),UnitLevel("player"))
+        elseif tab==3 then
+            waiting=false
+            local role,profile=roleFn()
+            source=w.enchants(role,profile,UnitLevel("player"))
+        else
+            local pending=tab==1 and 2 or 1
+            waiting=true
+            local function finish()
+                if not alive() then return end
+                pending=pending-1;waiting=pending>0;panel.filterGear()
+            end
+            w.scan(UnitLevel("player"),planning.marketEligible,upgrade,function(items,n)
+                if not alive() then return end
+                unknown=n
+                for _,r in ipairs(items) do source[#source+1]=r end
+                finish()
+            end,alive)
+            if tab==1 then
+                collect(function(quests)
+                    if not alive() then return end
+                    for _,q in ipairs(quests) do
+                        if q.upgrade then source[#source+1]={gear=q.upgrade,quest=q,unconfirmed=not q.active,cost=q.id==94669 and 10000 or 0,mats={}} end
+                    end
+                    finish()
+                end,alive)
+            end
+        end
+        panel.filterGear()
+    end
+    for i,name in ipairs({"Сравнить","Крафт","Чары","Аукцион","Задания","Обучение"}) do
+        nav[i]=btn(L(name),107,9+(i-1)*112,7,function() panel.openGear(i) end)
+    end
+    btn("<",38,10,326,function() if page>1 then shopping=false;page=page-1;index=page*5-4;render() end end)
+    btn(">",38,274,326,function() if page*5<#list then shopping=false;page=page+1;index=page*5-4;render() end end)
+    local toggle=control(panel,L("Сравнить"),114,function()
+        if box:IsShown() then box:Hide();setMode(4) else setMode(4);panel.openGear(1) end
     end)
     toggle:SetHeight(22);toggle:SetPoint("TOPRIGHT",-15,-80)
-    box:SetScript("OnHide",function() serial=serial+1 end)
+    box:SetScript("OnHide",function() serial=serial+1;toggle.label:SetText(L("Сравнить"));GameTooltip:Hide() end)
+    box:SetScript("OnShow",function() toggle.label:SetText(L("К лотам")) end)
     box:SetScript("OnUpdate",function(self,dt)
         self.time=(self.time or 0)+dt
-        if self.time>=1 and not waiting then self.time=0;render() end
+        if self.time>=1 then self.time=0;if not waiting and (tab==6 or tab==3) then render() end end
     end)
-    box:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-    box:RegisterEvent("TRADE_SKILL_SHOW")
-    box:RegisterEvent("PLAYER_LEVEL_UP")
-    box:RegisterEvent("PLAYER_TALENT_UPDATE")
-    box:SetScript("OnEvent",function() if box:IsShown() then C_Timer.After(.3,function() if box:IsShown() then show(tab) end end) end end)
+    for _,event in ipairs({"PLAYER_EQUIPMENT_CHANGED","TRADE_SKILL_SHOW","PLAYER_LEVEL_UP","PLAYER_TALENT_UPDATE","PLAYER_REGEN_ENABLED"}) do box:RegisterEvent(event) end
+    box:SetScript("OnEvent",function() if box:IsShown() then C_Timer.After(.3,function() if box:IsShown() then panel.openGear(tab) end end) end end)
     panel:HookScript("OnHide",function() box:Hide() end)
     return toggle,box
 end

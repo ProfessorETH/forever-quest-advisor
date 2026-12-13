@@ -1,12 +1,13 @@
-## 0.1.0-beta.54
+## 0.1.0-beta.55
 
-- L → Шмот или Аукцион → Чары / крафт. Подбор для незачарованных слотов, реагенты и поиск по ним. Для предметов из особых наград проверяйте источник.
-- Сравнение крафта с надетыми вещами и ценами готовых предметов. Откройте профессию, чтобы подтвердить рецепты. Стоимость работы и наличие лотов не гарантируются.
-- Обновите снимок полным сканированием для цен материалов. Ускорена обработка страниц, исправлена проверка требуемого уровня.
-- Пешая навигация по сети Sku. Вне покрытия стрелка подписана «По прямой». Перезапустите WoW после обновления.
+- L → Шмот объединяет сравнение наград, лотов и крафта. Гид сворачивается на время просмотра и возвращается при выходе. Поправлены длинные подписи и смена вкладок.
+- У аукциониста выберите «Только шмот» для брони и оружия или «Полный скан» для обновления цен материалов.
+- Чары показывают бонус. Крафт учитывает изученные промежуточные рецепты и предлагает список покупок. Обучение показывает ориентировочные требования и базовую стоимость. Уточняйте доступность у учителя.
+- После обновления перезапустите WoW.
 
 ### English
 
-- Gear or Auction → Enhance / Craft. Review enchants, materials, recipes, and potential crafted upgrades. Open your profession to check learned recipes.
-- Run a new full auction scan for material prices. Estimates exclude crafting fees. Faster page handling and corrected level checks.
-- Walking directions use Sku routes where available. Direct bearings are labeled. Restart WoW after updating.
+- Gear now combines quest rewards, auction listings and crafted upgrades. The guide folds while browsing gear. Improved text sizing and tab switching.
+- Use Gear scan for armor and weapons or Full scan to refresh materials.
+- Review enchant effects, compare crafting inputs against finished parts and check estimated trainer requirements.
+- Restart WoW after updating.

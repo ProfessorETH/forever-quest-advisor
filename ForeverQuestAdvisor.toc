@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Forever Quest Advisor
 ## Notes: Quest routes, mob objectives and gear advice for WoW Forever
-## Version: 0.1.0-beta.54
+## Version: 0.1.0-beta.55
 ## OptionalDeps: QuestieDB, Questie, Auctionator, ForeverQuestAdvisorHD
 ## SavedVariablesPerCharacter: ForeverQuestAdvisorDB
 
@@ -17,6 +17,7 @@ QuestDB.lua
 QuestRewards.lua
 Farms.lua
 Recipes.lua
+Training.lua
 Workshop.lua
 Market.lua
 Whispers.lua

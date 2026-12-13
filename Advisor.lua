@@ -969,7 +969,7 @@ local function auctionRows(level)
             if price and price <= 0 then price = nil end
             local age = api and api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(ADDON, id)
             local observed = snapshot[item.marketKey]
-            if observed and (item.marketKey ~= id or ForeverQuestAdvisorDB.fullMarketAt) then price, age = nil, nil end
+            if observed and (item.marketKey ~= id or ForeverQuestAdvisorDB.fullMarketAt or ForeverQuestAdvisorDB.gearScanAt) then price, age = nil, nil end
             local elapsed = observed and type(observed.at) == "number" and math.max(0, now - observed.at)
             local observedAge = elapsed and math.floor(elapsed / 86400)
             if observedAge and type(observed.price) == "number" and observed.price > 0
@@ -992,6 +992,7 @@ function planning.marketDone()
     for _, item in ipairs(items) do if not item.future then usable[#usable+1] = item end end
     planning.snapshots["4/1"], planning.snapshots["6/1"] = items, usable
     if mode == CHARACTER or mode == 4 then render() end
+    if panel and panel.filterGear then panel.filterGear() end
 end
 
 local function auctionActivity()
@@ -1274,6 +1275,33 @@ function planning.slotLabel(item)
     return L(planning.slotNames[slots[item.equip][1]] or "Все")
 end
 
+function planning.fit(f,width,lines)
+    if not f or not f.GetFont or not f.GetUnboundedStringWidth then return end
+    local path,size,flags=f:GetFont()
+    if not path or not size then return end
+    local original=f.fqaFontSize or size
+    f.fqaFontSize=original
+    local value=f:GetText() or ""
+    local key=tostring(value).."/"..width.."/"..(lines or 1)
+    if f.fqaFit==key then return end
+    f.fqaFit=key
+    if size~=original then f:SetFont(path,original,flags) end
+    local needed=f:GetUnboundedStringWidth()
+    if needed and needed>width then
+        local floorSize=math.min(10,original)
+        if lines then
+            f:SetWordWrap(true)
+            local target=original
+            while f.IsTruncated and f:IsTruncated() and target>floorSize do
+                target=target-1
+                f:SetFont(path,target,flags)
+            end
+        else
+            f:SetFont(path,math.max(floorSize,math.floor(original*(width-2)/needed)),flags)
+        end
+    end
+end
+
 local function draw(rows, note)
     if not InCombatLockdown() then
         planning.snapshots[mode .. "/" .. (planning.scope[mode] or 1)] = rows
@@ -1289,10 +1317,12 @@ local function draw(rows, note)
     local pages = math.max(1, math.ceil(#rows / ROW_COUNT))
     page = math.max(1, math.min(page, pages))
     panel.status:SetText(note)
+    planning.fit(panel.status,panel.status:GetWidth())
     panel.pageNumber:SetText(("%d / %d"):format(page, pages))
     panel.previous:SetEnabled(page > 1)
     panel.next:SetEnabled(page < pages)
     for i, tab in ipairs(panel.tabs) do
+        local mode = mode==4 and 3 or mode
         tab.fill:SetColorTexture(i == mode and 0.38 or 0.17, i == mode and 0.24 or 0.105,
             i == mode and 0.12 or 0.065, 1)
         tab.label:SetTextColor(i == mode and 1 or 0.93, i == mode and 0.86 or 0.77, i == mode and 0.57 or 0.55)
@@ -1304,20 +1334,25 @@ local function draw(rows, note)
         button.data = row
         button:SetShown(row ~= nil)
         button.rewardBox:Hide()
+        local gear=row and ((mode==4 or mode==CHARACTER) and row or mode==3 and row.upgrade)
+        local offset=gear and 45 or 10
+        button.art:SetShown(not not gear)
+        if gear then button.art:SetTexture(gear.icon or select(5,C_Item.GetItemInfoInstant(gear.id)) or 134400) end
+        button.title:SetPoint("TOPLEFT",offset,-4)
+        button.title:SetWidth(335-offset)
+        if button.hasGear~=not not gear then
+            button.hasGear=not not gear
+            button.title:SetFontObject(gear and GameFontNormal or GameFontHighlight)
+            button.title.fqaFit,button.title.fqaFontSize=nil,nil
+        end
+        button.detail:SetPoint("TOPLEFT",offset,-21)
         if row and (row.marketKey or row.id) == selectedID then selection = row end
         if row and (mode == 4 or mode == CHARACTER) then
-            button.title:SetText("|cffe7bb78"..planning.slotLabel(row).."|r  "..row.name)
+            button.title:SetText(row.name)
             local price = row.price and rewardCoins(row.price) or L("нет цены")
-            local freshness = row.price and planning.priceAge(row) or L("нет цены")
-            local budget = row.priceFresh and row.price - GetMoney()
-            if budget and budget > 0 then freshness = L("не хватает %s"):format(rewardCoins(budget)) end
-            if row.future then freshness = row.goal and L("На вырост") or L("Позже")
-            elseif row.bestNow then freshness = "|cff77efb4" .. L("Лучший сейчас") .. "|r"
-            elseif row.bestValue then freshness = L("Выгодно")
-            elseif row.affordable then freshness = L("по карману") end
-            button.detail:SetWidth(207)
+            button.detail:SetWidth(170)
             button.detail:SetTextColor(0.69, 0.79, 0.87)
-            button.detail:SetText(L("ур. %d"):format(row.level) .. ("  +%.1f  "):format(row.gain) .. freshness)
+            button.detail:SetText(L("ур. %d"):format(row.level) .. ("  |cff77efb4+%.1f|r  "):format(row.gain) .. planning.slotLabel(row))
             button.rewardBox.amount:SetText(price)
             button.rewardBox:Show()
             button.rail:SetColorTexture(0.9, 0.70, 0.39, 1)
@@ -1329,13 +1364,17 @@ local function draw(rows, note)
             local reward = questRewardCaption(row, 10)
             button.title:SetText(row.category == "zone" and row.title
                 or (row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title) or ("[%d] %s"):format(row.level, row.title)))
-            button.detail:SetWidth(reward == "" and 315 or 207)
+            button.detail:SetWidth((reward == "" and 325 or 217)-offset)
             button.detail:SetTextColor(unpack(priority.color))
             button.detail:SetText(row.category == "zone" and row.summary
                 or (planning.routeAction(row) or ((row.summary or row.priorityShort) .. "  •  |cff9aaebb" .. where .. "|r")))
             button.rewardBox.amount:SetText(reward)
             button.rewardBox:SetShown(reward ~= "")
             button.rail:SetColorTexture(priority.color[1], priority.color[2], priority.color[3], 1)
+        end
+        if row then
+            planning.fit(button.title,button.title:GetWidth())
+            planning.fit(button.detail,button.detail:GetWidth())
         end
     end
     selection = selection or rows[(page - 1) * ROW_COUNT + 1]
@@ -1656,6 +1695,15 @@ render = function()
     scanGeneration = scanGeneration + 1
     planning.gearScan = nil
     panel.updateScopes()
+    if mode==4 and panel.workshop:IsShown() then
+        -- Keep the underlying auction/quest card out of the render path.
+        local stamp=math.max(ForeverQuestAdvisorDB.gearScanAt or 0,ForeverQuestAdvisorDB.fullMarketAt or 0)
+        panel.status:SetText(stamp>0 and date("%d.%m %H:%M",stamp) or L("Нет снимка"))
+        if not InCombatLockdown() then
+            market.start(UnitLevel("player"),planning.marketEligible,gearUpgrade,planning.marketDone)
+        end
+        return
+    end
     if InCombatLockdown() then
         local cached = planning.snapshots[mode .. "/" .. (planning.scope[mode] or 1)]
         if mode == JOURNAL then cached = planning.atlasActiveSnapshot or cached end
@@ -1679,7 +1727,8 @@ render = function()
         elseif not market.running and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.fullMarketAt then
             status=L("Полный скан").."  "..date("%d.%m %H:%M",ForeverQuestAdvisorDB.fullMarketAt).."    •    "..status
         end
-        draw(items, status)
+        local stamp=math.max(ForeverQuestAdvisorDB.gearScanAt or 0,ForeverQuestAdvisorDB.fullMarketAt or 0)
+        draw(items,stamp>0 and date("%d.%m %H:%M",stamp) or L("Нет снимка"))
         return
     end
     local worldRoute = mode == 1 and planning.scope[1] == 2
@@ -2647,8 +2696,15 @@ local function createPanel()
 
     panel.tabs = {}
     for i, name in ipairs(modes) do
-        local tab = control(panel, L(name), 110, function() setMode(i) end)
-        tab:SetPoint("TOPLEFT", 14 + (i - 1) * 114, -49)
+        local tab = control(panel, L(name), 133, function()
+            if i==3 then
+                if mode~=4 and mode~=3 then planning.slotFilter=nil end
+                setMode(4)
+                panel.openGear(1)
+            else setMode(i) end
+        end)
+        tab:SetShown(i~=4)
+        tab:SetPoint("TOPLEFT",14+(i-1-(i>4 and 1 or 0))*137,-49)
         tab.edge = buttonEdge(tab, 0.90, 0.68, 0.36)
         panel.tabs[i] = tab
     end
@@ -2658,20 +2714,20 @@ local function createPanel()
     panel.status:SetWordWrap(false)
     local scopes = {}
     for i = 1, 3 do
-        local button = control(panel, "", 75, function()
+        local button = control(panel, "", 101, function()
             if not planning.tabs[mode] then return end
             planning.scope[mode] = i
             page, selectedID = 1, nil
             render()
         end)
-        button:SetSize(75, 20)
-        button:SetPoint("TOPLEFT", 14 + (i - 1) * 79, -82)
+        button:SetSize(101, 20)
+        button:SetPoint("TOPLEFT", 14 + (i - 1) * 105, -82)
         button.edge = buttonEdge(button, 0.82, 0.60, 0.32)
         scopes[i] = button
     end
     local menu=CreateFrame("Frame",nil,panel)
     menu:SetSize(345,305)
-    menu:SetFrameLevel(panel:GetFrameLevel()+25)
+    menu:SetFrameLevel(panel:GetFrameLevel()+65)
     menu:EnableMouse(true)
     surface(menu,{.087,.064,.046,1})
     buttonEdge(menu,.78,.55,.24)
@@ -2704,6 +2760,7 @@ local function createPanel()
     for i,slot in ipairs({0,1,2,3,15,5,9,10,6,7,8,11,13,16,17,18}) do
         local choice=control(menu,L(planning.slotNames[slot] or "Все слоты"),163,function()
             planning.slotFilter=slot~=0 and slot or nil
+            if panel.filterGear then panel.filterGear() end
             page,selectedID=1,nil
             menu:Hide()
             render()
@@ -2731,7 +2788,33 @@ local function createPanel()
     end)
     menu:SetScript("OnHide",function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
     panel:HookScript("OnHide",function() menu:Hide() end)
-    local toggle,ench=addon.workshop.mount(panel,control,label,surface,rewardCoins,auctionSearch,planning,playerRole,gearUpgrade,menu)
+    local function collect(done,alive)
+        if InCombatLockdown() then done({});return end
+        local context=questContext(true)
+        local quests,active=activeRows(context,true)
+        addGearRoutes(quests,active,context)
+        planning.gearQuests(context,active,2,alive,function(found)
+            for _,q in ipairs(found) do quests[#quests+1]=q end
+            done(quests)
+        end)
+    end
+    local toggle,ench=addon.workshop.mount(panel,control,label,surface,rewardCoins,auctionSearch,planning,playerRole,gearUpgrade,menu,
+        auctionRows,collect,slots,setMode,showPoint)
+    panel.workshop=ench
+    ench:HookScript("OnShow",function()
+        panel.card:Hide()
+        for _,b in ipairs(panel.rows) do b:Hide() end
+    end)
+    ench:HookScript("OnHide",function()
+        panel.card:Show()
+    end)
+    panel:HookScript("OnHide",function() planning.gearFocus(false);planning.slotFilter=nil end)
+    local fast=control(panel,L("Только шмот"),114,function()
+        local problem=market.query(auctionOpen,true)
+        if problem then print(problem) end
+    end)
+    fast:SetHeight(21)
+    fast:SetPoint("LEFT",filter,"RIGHT",4,0)
     local scan=control(panel,L("Полный скан"),132,function()
         if market.native then market.cancelNative();return end
         local problem=market.query(auctionOpen)
@@ -2740,15 +2823,15 @@ local function createPanel()
     scan:SetSize(132,21)
     local bar=CreateFrame("Frame",nil,panel)
     bar:SetPoint("LEFT",scan,"RIGHT",9,0)
-    bar:SetSize(382,22)
+    bar:SetSize(260,22)
     surface(bar,{.045,.060,.055,1})
     local fill=bar:CreateTexture(nil,"ARTWORK")
     fill:SetPoint("LEFT",1,0)
     fill:SetHeight(20)
     fill:SetColorTexture(.105,.37,.295,1)
-    local phase=label(bar,"GameFontHighlightSmall",224)
+    local phase=label(bar,"GameFontHighlightSmall",190)
     phase:SetPoint("LEFT",9,0)
-    local timer=label(bar,"GameFontHighlightSmall",135)
+    local timer=label(bar,"GameFontHighlightSmall",52)
     timer:SetPoint("RIGHT",-9,0)
     timer:SetJustifyH("RIGHT")
     timer:SetTextColor(1,.84,.53)
@@ -2766,15 +2849,19 @@ local function createPanel()
         toggle:SetShown(fraction==nil and mode==4)
         panel.status:SetShown(fraction==nil)
         if fraction then
-            fill:SetWidth(math.max(1,380*fraction))
+            fill:SetWidth(math.max(1,258*fraction))
             phase:SetText(caption)
+            planning.fit(phase,189)
             timer:SetText(remaining)
         end
     end)
-    scan:SetPoint("LEFT",filter,"RIGHT",4,0)
+    scan:SetPoint("LEFT",fast,"RIGHT",4,0)
     panel.updateScopes = function()
+        planning.gearFocus(mode==4 or mode==3)
         toggle:SetShown(mode==4 or mode==3)
-        if mode~=4 and mode~=3 then ench:Hide() end
+        fast:SetShown(mode==4)
+        fast:SetEnabled(not market.native and not market.pending)
+        if mode~=4 then ench:Hide() end
         scan:SetShown(mode==4)
         scan:SetEnabled(not market.pending)
         scan.label:SetText(L(market.native and "Отменить" or "Полный скан"))
@@ -2789,10 +2876,11 @@ local function createPanel()
             button:SetShown(caption ~= nil)
             button.edge:SetShown(selected)
             button.label:SetText(caption and L(caption) or "")
+            planning.fit(button.label,94)
             button.fill:SetColorTexture(selected and 0.33 or 0.15,
                 selected and 0.21 or 0.10, selected and 0.11 or 0.067, 1)
         end
-        local left = mode==4 and 314 or captions and 18 + #captions * 79 or 15
+        local left = mode==4 and 430 or captions and 18 + #captions * 105 or 15
         panel.status:SetPoint("TOPLEFT", left, -86)
         panel.status:SetWidth(((mode==4 or mode==3) and 580 or 698) - left)
     end
@@ -2809,6 +2897,10 @@ local function createPanel()
         button.rail:SetPoint("TOPLEFT", 0, -6)
         button.rail:SetPoint("BOTTOMLEFT", 0, 6)
         button.rail:SetWidth(2)
+        button.art=button:CreateTexture(nil,"ARTWORK")
+        button.art:SetSize(32,32)
+        button.art:SetPoint("LEFT",7,0)
+        button.art:SetTexCoord(.07,.93,.07,.93)
         button.title = label(button, "GameFontHighlight", 325)
         button.title:SetPoint("TOPLEFT", 10, -5)
         button.title:SetWordWrap(false)
@@ -2950,7 +3042,7 @@ local function createPanel()
     card.itemButton = CreateFrame("Button", nil, card.preview)
     card.itemButton:SetFrameLevel(card.hero:GetFrameLevel() + 2)
     card.itemButton:SetPoint("BOTTOMRIGHT", -5, 6)
-    card.itemButton:SetSize(29, 29)
+    card.itemButton:SetSize(36, 36)
     card.itemButton.icon = card.itemButton:CreateTexture(nil, "ARTWORK")
     card.itemButton.icon:SetAllPoints()
     card.itemButton:SetScript("OnEnter", function(self) compareItem(self, self.item) end)
@@ -2962,7 +3054,7 @@ local function createPanel()
     for index = 1, 2 do
         local tile = CreateFrame("Button", nil, card.preview)
         tile:SetFrameLevel(card.hero:GetFrameLevel() + 2)
-        tile:SetPoint("BOTTOMRIGHT", -41 - (index - 1) * 29, 6)
+        tile:SetPoint("BOTTOMRIGHT", -49 - (index - 1) * 29, 6)
         tile:SetSize(25, 25)
         tile.icon = tile:CreateTexture(nil, "ARTWORK")
         tile.icon:SetAllPoints()
@@ -4225,6 +4317,20 @@ local function setCompactExpanded(expanded)
     if expanded then refreshCompact() end
 end
 
+function planning.gearFocus(active)
+    if not compact or not compact.body or InCombatLockdown() then return end
+    if active and not planning.inGear then
+        planning.inGear=true
+        planning.restoreTracker=compact:IsShown() and compact.body:IsShown()
+        if planning.restoreTracker then setCompactExpanded(false) end
+    elseif not active and planning.inGear then
+        planning.inGear=nil
+        local restore=planning.restoreTracker
+        planning.restoreTracker=nil
+        if restore and compact:IsShown() and not compact.body:IsShown() then setCompactExpanded(true) end
+    end
+end
+
 function planning.alignTracker()
     if not compact or not Minimap or InCombatLockdown() then return end
     compact:ClearAllPoints()
@@ -4968,6 +5074,7 @@ events:SetScript("OnEvent", function(_, event, item)
     if event == "QUEST_TURNED_IN" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_EQUIPMENT_CHANGED" then
         offset = 0
     end
+    if event=="PLAYER_REGEN_ENABLED" then planning.gearFocus(panel and panel:IsShown() and (mode==4 or mode==3)) end
     if event == "PLAYER_EQUIPMENT_CHANGED" and panel then panel.card.preview.isGear = nil end
     local questChanged = event == "QUEST_ACCEPTED" or event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED"
     local offerRefresh = questChanged or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD"

@@ -18,7 +18,7 @@ $files = @("$addonName.toc", 'Localization.lua', 'WorldLandmarks.lua', 'Travel.l
     'XPBadge.tga', 'RouteArrow.tga', 'AtlasParchment.tga', 'AtlasPlayer.tga',
     'AtlasQuestTurnIn.tga', 'AtlasQuestAvailable.tga', 'AtlasQuestActive.tga', 'AtlasPlayerPulse.tga', 'AtlasRouteRing.tga',
     'AtlasSearchArea.tga', 'AtlasQuestBadge.tga', 'AtlasQuestBadgeSelected.tga',
-    'Recipes.lua', 'Workshop.lua', 'Roads.lua', 'RoadGuide.lua', 'Roads-LICENSE.txt', 'tools/import_roads.py',
+    'Recipes.lua', 'Training.lua', 'Workshop.lua', 'Roads.lua', 'RoadGuide.lua', 'Roads-LICENSE.txt', 'tools/import_roads.py',
     'README.md', 'LICENSE', 'tools/hd/generate.py', 'tools/hd/casc.py',
     'tools/hd/forever-map-files.txt', 'tools/hd/OpenMap-LICENSE.txt')
 foreach ($entry in Get-Content -LiteralPath $toc) {
