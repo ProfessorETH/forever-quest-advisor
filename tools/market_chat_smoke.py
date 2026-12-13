@@ -23,7 +23,7 @@ function GetServerTime() return 100000 end
 function InCombatLockdown() return combat end
 C_Item={
     GetItemInfoInstant=function(id) return id,nil,nil,id==99999 and "" or "INVTYPE_CHEST" end,
-    GetItemInfo=function(id) return "Test",nil,nil,40 end
+    GetItemInfo=function(id) return "Test",nil,nil,55,40 end
 }
 Auctionator={FullScan={Events={ScanComplete="done"}},EventBus={Register=function(_,obj) receiver=obj end},
     Database={db={["9876"]={},["1321"]={},["12:foo"]={}}}}
@@ -49,6 +49,12 @@ local function start()
 end
 start();m.invalidate();start();drain()
 assert(#m.rows==3002 and finished==1)
+local version=m.revision
+m.observe({[10001]={id=10001,price=222}},100001)
+assert(m.revision==version and m.completed==version,"single lookup invalidated all gear")
+assert(db[10001].price==222)
+start();drain();assert(finished==1)
+db[10001].at=100000
 m.fullScan({raw[1]});drain();assert(#m.candidates()==1)
 print("3004 lots, suffixes, lowest buyout, cancelled scan, stale removal OK")
 Auctionator=nil
@@ -62,12 +68,95 @@ assert(not m.query(true) and queried)
 m.readNative()
 drain()
 assert(#m.candidates()==320 and ForeverQuestAdvisorDB.marketSnapshot[40320].price==125)
+GetNumAuctionItems=function() return 900,900 end
 assert(not m.query(true))
-m.readNative();m.cancelNative();drain()
+m.readNative()
+assert(m.native and m.native.progress==400)
+GetTime=function() return 100004 end
+local fraction,caption,eta=m.scanStatus()
+assert(fraction==400/900 and caption:find("400 / 900") and eta:find("0:05"))
+GetTime=nil
+m.cancelNative();drain()
 assert(#m.candidates()==320)
 CanSendAuctionQuery=function() return true,false end
 assert(m.query(true) and not m.native)
 print("Standalone full scan, cancellation and throttle OK")
+QueryAuctionItems=nil
+local requested,misses=0,0
+C_AuctionHouse={
+    ReplicateItems=function() requested=requested+1 end,
+    GetNumReplicateItems=function() return 500 end,
+    GetReplicateItemInfo=function(i)
+        assert(i>=0 and i<500)
+        return "gear",nil,1,nil,nil,nil,nil,nil,nil,125,nil,nil,nil,nil,nil,nil,50000+i
+    end,
+    GetReplicateItemLink=function(i)
+        if i==0 and misses==0 then misses=1;return nil end
+        return "item:"..(50000+i)
+    end
+}
+assert(not m.query(true) and requested==1,"modern scan unavailable")
+assert(m.scanStatus()==0)
+m.readNative()
+drain()
+assert(#m.candidates()==500 and ForeverQuestAdvisorDB.marketSnapshot[50000].price==125)
+assert(m.query(true) and requested==1)
+m.fullScan({{replicateInfo={[3]=1,[10]=124,[17]=50111},itemLink="item:50111"}})
+drain()
+assert(#m.candidates()==1 and ForeverQuestAdvisorDB.marketSnapshot[50111].price==124)
+print("Replicate scan, delayed links and cooldown OK")
+local complete=false
+local first={itemKey={itemID=4329},minPrice=555,totalQuantity=1}
+C_AuctionHouse.SendBrowseQuery=function(q) assert(q.searchString=="") end
+C_AuctionHouse.GetBrowseResults=function() return {first} end
+C_AuctionHouse.HasFullBrowseResults=function() return complete end
+C_AuctionHouse.RequestMoreBrowseResults=function()
+    complete=true
+    m.readBrowse({{itemKey={itemID=1234},minPrice=333,totalQuantity=2}})
+end
+assert(not m.query(true) and m.native.browse)
+m.readBrowse()
+drain()
+assert(not m.native and #m.candidates()==2 and ForeverQuestAdvisorDB.marketSnapshot[4329].price==555)
+assert(not m.query(true))
+m.cancelNative()
+drain()
+assert(#m.candidates()==2)
+local pages,ready=0,true
+C_AuctionHouse.IsThrottledMessageSystemReady=function() return ready end
+complete=false
+C_AuctionHouse.RequestMoreBrowseResults=function()
+    assert(ready)
+    pages=pages+1
+    complete=pages==50
+    m.readBrowse({{itemKey={itemID=5000+pages},minPrice=333,totalQuantity=2}})
+end
+assert(not m.query(true))
+ready=false
+m.readBrowse()
+C_Timer.After(.05,function() ready=true end)
+drain()
+assert(pages==50 and not m.native and #m.candidates()==51)
+print("Paged scan, throttle and cancellation OK")
+local market=m
+local L=addon.L
+local planning={dockAuctionPanel=function() end}
+local clicked,searches,value=0,0,""
+local AuctionFrame={IsShown=function() return true end}
+local AuctionFrameTab1={Click=function() clicked=clicked+1 end}
+local BrowseName={SetText=function(_,s) value=s end}
+local AuctionFrameBrowse={page=7,IsShown=function() return clicked>0 end}
+local function AuctionFrameBrowse_Search()
+    searches=searches+1
+    assert(AuctionFrameBrowse.page==0)
+end
+"""+s[s.index("local function auctionSearch(row)"):s.index("function planning.marketTooltip")]+"""
+auctionSearch({name="Cape"})
+assert(value=="Cape" and searches==1 and clicked==1)
+auctionSearch({name="Ring"})
+assert(value=="Ring" and searches==2 and clicked==1)
+assert(not m.native)
+print("Single-item search and page reset OK")
 """)
 lua.execute("""
 local planning={}
@@ -106,6 +195,35 @@ for _,v in ipairs({"усиливает творимое исцеление ма�
     assert(score==11 and stats.healing==33, string.format("Holy Shroud %s score=%s heal=%s",v,tostring(score),tostring(stats.healing)))
 end
 print("Holy Shroud RU and EN damage vs healing OK")
+local slots={INVTYPE_WAIST={6}}
+local function readItem() return "Belt","item:123",2,40,"INVTYPE_WAIST",1,4,1 end
+local function canUseGear() return true end
+local function GetInventoryItemID(_,slot) if slot==6 then return 4329 end end
+local current=nil
+local function GetInventoryItemLink(_,slot) if slot==6 then return current end end
+local scoreStats={}
+local function L(v) return v end
+class,branch,characterProfile="MAGE",2,nil
+C_Item.GetItemInfoInstant=function() return 4329,nil,nil,"INVTYPE_WAIST" end
+local power=10
+C_Item.GetItemStats=function(link)
+    if link=="item:4329" then return {ITEM_MOD_SPIRIT_SHORT=4} end
+    return {ITEM_MOD_INTELLECT_SHORT=20,ITEM_MOD_SPELL_POWER_SHORT=power}
+end
+line="Belt"
+C_TooltipInfo.GetInventoryItem=function() return {lines={{leftText="Increases damage and healing done by magical spells and effects by up to 13."}}} end
+"""+s[s.index('local function gearUpgrade('):s.index('local function questItemReward')]+"""
+local item,why=gearUpgrade(123,42)
+assert(not item and why=="loading")
+current="item:4329"
+assert(not gearUpgrade(123,42))
+power=16
+local cache={}
+local upgrade=gearUpgrade(123,42,cache)
+local belt=assert(cache[6])
+assert(gearUpgrade(123,42,cache).fireDelta==3 and cache[6]==belt)
+assert(upgrade.fireDelta==3 and upgrade.oldMetrics.power==13)
+print("Star Belt, missing equipped data and fire downgrade OK")
 """)
 lua.execute("""
 local methods={}

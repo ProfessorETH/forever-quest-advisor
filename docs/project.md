@@ -29,3 +29,11 @@ The original project code is MIT-licensed. Imported Efficient Games quest data r
 Измени `## Version` в TOC и обнови `release/CHANGELOG.md`. Отправь в GitHub тег `v<версия>` на коммите с этими изменениями. GitHub Actions проверит версию, соберёт архив с суффиксом `-forever.zip` и опубликует его с контрольной суммой. Теги с суффиксом вроде `-beta.1` создают предварительный релиз. Локальная сборка запускается через `./release/Build-Release.ps1`.
 
 Проект CurseForge использует ID `1863747`. GitHub Actions публикует ZIP в Releases, проверяет его контрольную сумму и отправляет тот же ZIP в CurseForge на модерацию. В настройках Actions используются переменная `CURSEFORGE_PROJECT_ID` и секрет `CF_API_TOKEN`. Ручной запуск задачи **Publish Forever release** из вкладки Actions проверяет подключение без публикации файла. Порядок загрузки описан в [документации CurseForge](https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api).
+
+### Пешие маршруты
+
+[Сеть Sku](https://github.com/Duugu/Sku/blob/88d85f3b7a1c6982969a80b4e7ee921ba34f6ea6/SkuDB/assets/routedata_global.lua) от участников Sku. Файл Roads.lua и его данные распространяются по [GPL-3.0](../Roads-LICENSE.txt). Скрипт tools/import_roads.py отбирает связанные точки двух континентов, округляет координаты, классифицирует названия и перенумеровывает связи. Для воспроизведения передайте ему исходный routedata_global.lua по ссылке. Изменено 13 декабря 2026 года. Данные классических зон могут отличаться от Forever. Начало и конец пути привязаны к ближайшим точкам, высота не учитывается. «По прямой» означает отсутствие подтверждённого маршрута.
+
+### Чары и ремесло
+
+Recipes.lua содержит фактические ID и количества реагентов, профессии, выходы и уровни из таблиц [DB2 Forever 1.60.1.70888](https://wago.tools/db2/SpellReagents?build=1.60.1.70888), сверенных по локальной выгрузке SkillUpForever 1.9.0. Эффекты сверены по [WoWHead Forever](https://www.wowhead.com/forever/spells/professions/enchanting). Внешние аддоны для расчёта не требуются. Полнота рекомендаций зависит от клиента, профессий и снимка рынка. Чары для уже зачарованных вещей не заменяются. Оценка рецептов не подтверждает возможность передачи предмета другому игроку.

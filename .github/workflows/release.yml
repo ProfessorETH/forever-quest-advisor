@@ -26,6 +26,10 @@ jobs:
           python tools/quest_smoke.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/market_chat_smoke.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/roads_smoke.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/workshop_smoke.py
         env:
           PYTHONUTF8: '1'
       - name: Build Windows HD installer

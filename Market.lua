@@ -8,7 +8,7 @@ addon.Market = market
 function market.record(prices, id, link, quantity, buyout)
     if type(id)~="number" or id <= 0 or not quantity or quantity <= 0 or not buyout or buyout <= 0 then return end
     local _,_,_,equip = C_Item.GetItemInfoInstant(id)
-    if not equip or equip == "" or equip=="INVTYPE_NON_EQUIP_IGNORE" then return end
+    if not (addon.materials and addon.materials[id]) and (not equip or equip == "" or equip=="INVTYPE_NON_EQUIP_IGNORE") then return end
     local suffix = link and tonumber(link:match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([%-0-9]+)")) or 0
     local key = suffix ~= 0 and (id .. "/" .. suffix) or id
     local unit = math.ceil(buyout / quantity)
@@ -20,6 +20,7 @@ end
 function market.invalidate()
     market.revision = market.revision + 1
     market.running = nil
+    market.newListings = nil
 end
 
 function market.observe(prices, at, full)
@@ -33,41 +34,178 @@ function market.observe(prices, at, full)
     end
     db.marketSnapshot = db.marketSnapshot or {}
     for key, row in pairs(prices) do
+        if not full and not db.marketSnapshot[key] then market.newListings=true end
         row.at = row.at or at
         db.marketSnapshot[key] = row
     end
     db.lastAuctionUpdate = math.max(at, db.lastAuctionUpdate or 0)
+    -- Single searches only change prices. Incorporate unseen items on close.
+    if not full and (market.total or 0)>0 and (market.completed==market.revision or market.running) then return end
     market.invalidate()
     if market.changed then market.changed() end
 end
 
 -- The native Forever auction house exposes a single shared list. Only
 -- commit a complete response to our own get-all request.
+local function clock()
+    return GetTime and GetTime() or GetServerTime()
+end
+
+function market.scanStatus()
+    local now=clock()
+    local job=market.native or market.importing or (market.running and market)
+    if not job then
+        if market.finishedAt and now-market.finishedAt<2 then
+            return 1,L("Готово").."   100%",""
+        end
+        return
+    end
+    local elapsed=math.max(0,now-(job.started or now))
+    local timer=("%d:%02d"):format(math.floor(elapsed/60),math.floor(elapsed%60))
+    if job.browse then return 0,L("Получено позиций: %d"):format(job.count),timer end
+    if not job.total or job.total==0 then return 0,L("Ждём ответ"),timer end
+    local count=math.min(job.progress or 0,job.total)
+    local fraction=count/job.total
+    local phase=L(job==market and "Оценка" or "Лоты")
+    local caption=("%s   %d / %d   %d%%"):format(phase,count,job.total,math.min(99,math.floor(fraction*100)))
+    local seconds=now-(job.processing or job.started or now)
+    if InCombatLockdown() and job~=market.native then
+        timer=L("Пауза в бою")
+    elseif seconds>=1 and fraction>.01 and fraction<1 and not job.retrying then
+        local left=math.ceil(seconds*(job.total-count)/count)
+        timer=L("Осталось ~%d:%02d"):format(math.floor(left/60),left%60)
+    end
+    return fraction,caption,timer
+end
+
 function market.cancelNative()
     if not market.native then return end
     market.native=nil
     if market.changed then market.changed() end
 end
 
+local function browseRows(prices,rows)
+    for _,row in ipairs(rows) do
+        local key=row.itemKey
+        if key and (row.totalQuantity or 0)>0 and (row.minPrice or 0)>0 then
+            local suffix=key.itemSuffix or 0
+            local ref=row.itemLink
+            if suffix==0 or ref then market.record(prices,key.itemID,ref,1,row.minPrice) end
+        end
+    end
+end
+
+function market.readBrowse(added)
+    local scan=market.native
+    if not scan or not scan.browse then return end
+    local ah=C_AuctionHouse
+    local previous=scan.count
+    local rows=added
+    if type(rows)~="table" or scan.count==0 then
+        rows=ah.GetBrowseResults()
+        if not rows or #rows<scan.count then market.cancelNative();return end
+        scan.count,scan.prices=0,{}
+    end
+    browseRows(scan.prices,rows)
+    scan.count=scan.count+#rows
+    if scan.count>previous then scan.last=clock() end
+    if ah.HasFullBrowseResults() then
+        if scan.count==0 or not next(scan.prices) then
+            market.cancelNative()
+            print(L("Скан прерван. Предыдущие цены сохранены."))
+            return
+        end
+        market.native=nil
+        market.observe(scan.prices,scan.at,true)
+        print(L("Получено позиций: %d"):format(scan.count))
+        return
+    end
+    if scan.scheduled then return end
+    scan.scheduled=true
+    local function more()
+        if market.native~=scan then return end
+        if ah.IsThrottledMessageSystemReady and not ah.IsThrottledMessageSystemReady() then
+            C_Timer.After(.08,more);return
+        end
+        scan.scheduled=nil
+        local ok,result=pcall(ah.RequestMoreBrowseResults)
+        if not ok or result==false then
+            market.cancelNative()
+            print(L("Аукцион отклонил запрос."))
+        end
+    end
+    C_Timer.After(0,more)
+end
+
+local function browse(ah)
+    if ah.IsThrottledMessageSystemReady and not ah.IsThrottledMessageSystemReady() then
+        return L("Аукцион занят. Повтори поиск через секунду.")
+    end
+    if hooksecurefunc and not market.browseHook then
+        hooksecurefunc(ah,"SendBrowseQuery",function()
+            local current=market.native
+            if current and current.browse and not current.starting then market.cancelNative() end
+        end)
+        market.browseHook=true
+    end
+    local scan={at=GetServerTime(),started=clock(),last=clock(),browse=true,starting=true,count=0,prices={}}
+    market.native=scan
+    local ok,result=pcall(ah.SendBrowseQuery,{searchString="",filters={},sorts={},itemClassFilters={}})
+    scan.starting=nil
+    if not ok or result==false then market.cancelNative();return L("Аукцион отклонил запрос.") end
+    if market.changed then market.changed() end
+    local function timeout()
+        if market.native~=scan then return end
+        local remaining=15-(clock()-scan.last)
+        if remaining>0 then C_Timer.After(remaining,timeout);return end
+        market.cancelNative()
+        print(L("Скан прерван. Предыдущие цены сохранены."))
+    end
+    C_Timer.After(15,timeout)
+end
+
 function market.query(open)
     if market.native or market.pending then return end
     if not open then return L("Открой аукцион у аукциониста.") end
-    if InCombatLockdown() or not (QueryAuctionItems and CanSendAuctionQuery and GetNumAuctionItems and GetAuctionItemInfo and GetAuctionItemLink) then
-        return L("Сканирование сейчас недоступно.")
+    if InCombatLockdown() then return L("Скан доступен после боя.") end
+    local ah=C_AuctionHouse
+    if ah and ah.SendBrowseQuery and ah.GetBrowseResults and ah.HasFullBrowseResults and ah.RequestMoreBrowseResults then
+        return browse(ah)
     end
-    local ready,all=CanSendAuctionQuery()
-    if not ready or not all then return L("Полный скан на перезарядке. Попробуй позже.") end
-    if hooksecurefunc and not market.queryHook then
+    local modern=ah and ah.ReplicateItems and ah.GetNumReplicateItems and ah.GetReplicateItemInfo and ah.GetReplicateItemLink
+    local legacy=QueryAuctionItems and CanSendAuctionQuery and GetNumAuctionItems and GetAuctionItemInfo and GetAuctionItemLink
+    if not legacy and not modern then return L("Клиент не предоставил полный список лотов.") end
+    if modern and (not legacy or AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
+        local state=Auctionator and Auctionator.SavedState
+        local last=math.max((ForeverQuestAdvisorDB or {}).lastReplicate or 0,state and state.TimeOfLastReplicateScan or 0)
+        local remaining=900-(GetServerTime()-last)
+        if remaining>0 and remaining<=900 then return L("Повторный скан через %d:%02d"):format(math.floor(remaining/60),remaining%60) end
+    else
+        modern=nil
+        local ready,all=CanSendAuctionQuery()
+        if not all then return L("Полный скан на перезарядке. Попробуй позже.") end
+        if not ready then return L("Аукцион занят. Повтори поиск через секунду.") end
+    end
+    if not modern and hooksecurefunc and not market.queryHook then
         hooksecurefunc("QueryAuctionItems",function(_,_,_,_,_,_,getAll)
             if market.native and not getAll then market.cancelNative() end
         end)
         market.queryHook=true
     end
-    local scan={at=GetServerTime()}
+    market.finishedAt=nil
+    local scan={at=GetServerTime(),modern=not not modern,started=clock()}
     market.native=scan
-    if ITEM_QUALITY_COLORS and not ITEM_QUALITY_COLORS[-1] then ITEM_QUALITY_COLORS[-1]={r=0,g=0,b=0} end
-    local ok=pcall(QueryAuctionItems,"",nil,nil,0,nil,nil,true,false,nil)
-    if not ok then market.cancelNative();return L("Сканирование сейчас недоступно.") end
+    local ok,result
+    if modern then
+        ok,result=pcall(ah.ReplicateItems)
+    else
+        if ITEM_QUALITY_COLORS and not ITEM_QUALITY_COLORS[-1] then ITEM_QUALITY_COLORS[-1]={r=0,g=0,b=0} end
+        ok,result=pcall(QueryAuctionItems,"",nil,nil,0,nil,nil,true,false,nil)
+    end
+    if not ok or result==false then
+        market.cancelNative()
+        return L("Аукцион отклонил запрос.").." "..tostring(result)
+    end
     if market.changed then market.changed() end
     C_Timer.After(90,function()
         if market.native==scan then
@@ -79,60 +217,101 @@ end
 
 function market.readNative()
     local scan=market.native
-    if not scan or scan.reading then return end
-    local count,total=GetNumAuctionItems("list")
+    if not scan or scan.browse or scan.reading then return end
+    local ah=C_AuctionHouse
+    local function counts()
+        if scan.modern then return ah.GetNumReplicateItems() end
+        return GetNumAuctionItems("list")
+    end
+    local count,total=counts()
     if not count or count<=0 or (total and total>count) then return end
     scan.reading=true
-    local prices,index,retry={},1,0
+    scan.processing=clock()
+    scan.total,scan.progress=count,0
+    local prices,index,retries,waiting={},1,0,{}
+    local function fetch(i)
+        if scan.modern then return ah.GetReplicateItemInfo(i-1) end
+        return GetAuctionItemInfo("list",i)
+    end
+    local function abort()
+        market.cancelNative()
+        print(L("Скан прерван. Предыдущие цены сохранены."))
+    end
+    local retry
     local function step()
         if scan~=market.native then return end
-        local n,t=GetNumAuctionItems("list")
-        if n~=count or t~=total or InCombatLockdown() then
-            market.cancelNative()
-            print(L("Скан прерван. Предыдущие цены сохранены."))
+        local n,t=counts()
+        if n~=count or t~=total or InCombatLockdown() then return abort() end
+        local start=debugprofilestop and debugprofilestop()
+        local limit=retry and #retry or count
+        local stop=math.min(limit,index+399)
+        while index<=stop do
+            local i=retry and retry[index] or index
+            local _,_,qty,_,_,_,_,_,_,buyout,_,_,_,_,_,_,id=fetch(i)
+            if scan.modern and (not id or id==0 or (C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(id))) then
+                -- Replication may contain empty records with no item on the server.
+                scan.skipped=(scan.skipped or 0)+1
+            elseif not id or id==0 then
+                waiting[#waiting+1]=i
+            elseif buyout and buyout>0 then
+                local _,_,_,equip=C_Item.GetItemInfoInstant(id)
+                if addon.materials and addon.materials[id] then
+                    market.record(prices,id,nil,qty,buyout)
+                elseif equip and equip~="" and equip~="INVTYPE_NON_EQUIP_IGNORE" then
+                    local link
+                    if scan.modern then link=ah.GetReplicateItemLink(i-1) else link=GetAuctionItemLink("list",i) end
+                    if link then market.record(prices,id,link,qty,buyout)
+                    else
+                        if not retry and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+                        waiting[#waiting+1]=i
+                    end
+                end
+            end
+            index=index+1
+            if start and debugprofilestop()-start>=2 then break end
+        end
+        scan.progress=count-(limit-index+1)-#waiting
+        if index<=limit then C_Timer.After(0,step);return end
+        if #waiting>0 then
+            if retries>=30 then return abort() end
+            scan.retrying=true
+            retry,waiting,index,retries=waiting,{},1,retries+1
+            C_Timer.After(.15,step)
             return
         end
-        for i=index, math.min(count,index+119) do
-            local _,_,qty,_,_,_,_,_,_,buyout,_,_,_,_,_,_,id=GetAuctionItemInfo("list",i)
-            local link=id and buyout and buyout>0 and GetAuctionItemLink("list",i)
-            if not id or id==0 or (buyout and buyout>0 and not link) then
-                if retry>=30 then
-                    market.cancelNative()
-                    print(L("Скан прерван. Предыдущие цены сохранены."))
-                    return
-                end
-                retry=retry+1
-                index=i
-                C_Timer.After(.15,step)
-                return
-            end
-            retry=0
-            market.record(prices,id,link,qty,buyout)
-        end
-        index=index+120
-        if index<=count then C_Timer.After(0,step);return end
+        if scan.skipped==count then return abort() end
         market.native=nil
         market.observe(prices,scan.at,true)
-        print(L("Полный скан завершён. Лотов: %d"):format(count))
+        if scan.modern then ForeverQuestAdvisorDB.lastReplicate=scan.at end
+        print(L("Полный скан завершён. Лотов: %d"):format(count-(scan.skipped or 0)).."  /  "..(GetServerTime()-scan.at).." s")
     end
     step()
 end
 
 function market.fullScan(raw)
-    if type(raw) ~= "table" or not raw[1] or type(raw[1].auctionInfo) ~= "table" then return end
+    if type(raw) ~= "table" or not raw[1] or market.native then return end
+    if raw[1].itemKey then
+        local rows={}
+        browseRows(rows,raw)
+        if next(rows) then market.observe(rows,GetServerTime(),true) end
+        return
+    end
+    if type(raw[1].auctionInfo or raw[1].replicateInfo) ~= "table" then return end
     local prices, at, index = {}, GetServerTime(), 1
     market.pending = prices
+    market.importing={total=#raw,progress=0,started=clock()}
     if market.changed then market.changed() end
     local function step()
         if market.pending ~= prices then return end
         if InCombatLockdown() then C_Timer.After(.5, step); return end
         for i=index, math.min(index+249,#raw) do
-            local info = raw[i].auctionInfo
+            local info = raw[i].auctionInfo or raw[i].replicateInfo
             if info then market.record(prices,info[17],raw[i].itemLink,info[3],info[10]) end
         end
         index = index + 250
+        market.importing.progress=math.min(#raw,index-1)
         if index <= #raw then C_Timer.After(0,step); return end
-        market.pending = nil
+        market.pending,market.importing = nil,nil
         market.observe(prices,at,true)
     end
     step()
@@ -141,9 +320,12 @@ end
 function market.listen()
     local a = Auctionator
     local event = a and a.FullScan and a.FullScan.Events and a.FullScan.Events.ScanComplete
-    if market.listener or not (event and a.EventBus and a.EventBus.Register) then return end
+    local incremental=a and a.IncrementalScan and a.IncrementalScan.Events and a.IncrementalScan.Events.ScanComplete
+    if market.listener or not ((event or incremental) and a.EventBus and a.EventBus.Register) then return end
     market.listener = {ReceiveEvent=function(_,_,raw) market.fullScan(raw) end}
-    a.EventBus:Register(market.listener,{event})
+    local hooks={event or incremental}
+    if event and incremental and event~=incremental then hooks[2]=incremental end
+    a.EventBus:Register(market.listener,hooks)
 end
 
 function market.candidates()
@@ -173,20 +355,22 @@ function market.start(level, eligible, upgrade, done)
     local rev = market.revision
     if market.pending or market.running == rev or market.completed == rev then return end
     local queue, rows, index = market.candidates(), {}, 1
+    market.newListings=nil
     market.running,market.total,market.progress = rev,#queue,0
-    local retry = {}
+    market.started,market.retrying=clock(),false
+    local retry, wornCache = {}, {}
     local function batch()
         if market.revision ~= rev then return end
         if InCombatLockdown() then C_Timer.After(.5,batch); return end
         local checked, loaded = 0,0
         local start = debugprofilestop and debugprofilestop()
-        while index <= #queue and checked < 100 and loaded < 8 do
+        while index <= #queue and checked < 400 and loaded < 32 do
             local entry=queue[index]
             index,checked=index+1,checked+1
             if eligible(entry.id,level) then
                 loaded=loaded+1
                 local ref=entry.link or entry.id
-                local name,_,_,required=C_Item.GetItemInfo(ref)
+                local name,_,_,_,required=C_Item.GetItemInfo(ref)
                 if not name then
                     if (entry.attempt or 0)<3 then
                         entry.attempt=(entry.attempt or 0)+1
@@ -194,8 +378,11 @@ function market.start(level, eligible, upgrade, done)
                         retry[#retry+1]=entry
                     end
                 elseif required and required<=level+4 then
-                    local item=upgrade(ref,level)
-                    if item then
+                    local item,why=upgrade(ref,level,wornCache)
+                    if why=="loading" and (entry.attempt or 0)<3 then
+                        entry.attempt=(entry.attempt or 0)+1
+                        retry[#retry+1]=entry
+                    elseif item then
                         item.id,item.marketKey=entry.id,entry.key
                         rows[#rows+1]=item
                     end
@@ -203,14 +390,16 @@ function market.start(level, eligible, upgrade, done)
             end
             if start and debugprofilestop()-start>2 then break end
         end
-        market.progress=math.min(market.total,index-1)
+        market.progress=market.total-(#queue-index+1)-#retry
         if index<=#queue then C_Timer.After(0,batch); return end
         if #retry>0 then
+            market.retrying=true
             queue,index,retry=retry,1,{}
             C_Timer.After(.6,batch)
             return
         end
         market.rows,market.completed,market.running=rows,rev,nil
+        if market.total>0 then market.finishedAt=clock() end
         done()
     end
     C_Timer.After(0,batch)

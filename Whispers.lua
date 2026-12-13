@@ -401,7 +401,7 @@ local function build()
         if not info then return "" end
         if not info.connected then return L("Не в сети") end
         local state=info.afk and "AFK" or info.dnd and "DND" or L("В сети")
-        return "|cff75dfac"..state.."|r"..(safe(info.area) and ("  ·  "..info.area) or "")
+        return "|cff75dfac"..state.."|r"..(safe(info.area) and ("  /  "..info.area) or "")
     end
     local function classInfo(info)
         if info and info.className then
@@ -471,11 +471,11 @@ local function build()
         local room=chat.rooms[chat.active]
         if roomKey(chat.active) then
             title:SetText(room and room.label or L("Канал недоступен"))
-            presence:SetText(L("Канал").." · "..(room and room.label or "—"))
+            presence:SetText(L("Канал").." / "..(room and room.label or "—"))
         elseif info then
-            title:SetText(chat.active..(info.alias and ("  ·  "..info.alias) or ""))
+            title:SetText(chat.active..(info.alias and ("  /  "..info.alias) or ""))
             local spec=info.connected and specName(chat.active)
-            presence:SetText((info.level and info.level.." " or "")..(info.className or "")..(spec and (" · "..spec) or "").."  "..status(info))
+            presence:SetText((info.level and info.level.." " or "")..(info.className or "")..(spec and (" / "..spec) or "").."  "..status(info))
         else presence:SetText(L("Личные сообщения")) end
         for i,p in ipairs(people) do
             p.who=names[i+chat.offset]
@@ -501,7 +501,7 @@ local function build()
                 if chat.showRooms then
                     p.last:SetText(chat.editRooms and (visible(p.who) and "|cff75dfac"..L("Показан").."|r" or L("Скрыт"))
                         or (last and last.text or L("Канал")))
-                elseif friend and friend.alias then p.last:SetText(friend.alias.." · "..status(friend))
+                elseif friend and friend.alias then p.last:SetText(friend.alias.." / "..status(friend))
                 else p.last:SetText((chat.onlyFriends or not last) and status(friend) or last.text) end
                 if p.who==chat.active then p.bg:SetColorTexture(.125,.255,.229,1)
                 else p.bg:SetColorTexture(.15,.117,.095,1) end

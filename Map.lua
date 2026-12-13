@@ -268,7 +268,7 @@ local function addPriorityTooltip(row)
     end
     if not row.priorityReason or not row.priorityLabel then return end
     local color = questPinColors[row.priority] or {1, 1, 1}
-    GameTooltip:AddLine(row.priorityLabel .. " · " .. row.priorityShort, unpack(color))
+    GameTooltip:AddLine(row.priorityLabel .. " / " .. row.priorityShort, unpack(color))
     GameTooltip:AddLine(row.priorityReason, 0.92, 0.92, 0.92, true)
 end
 
@@ -1132,7 +1132,7 @@ local function drawList()
         atlas.detail.title:SetText(questTitle(row))
         local mapID = row.spot and row.spot.map or row.mapID
         local map = mapID and C_Map.GetMapInfo(mapID)
-        atlas.detail.region:SetText(map and (map.name .. (not row.spot and (" · " .. L("Точная точка неизвестна")) or ""))
+        atlas.detail.region:SetText(map and (map.name .. (not row.spot and (" / " .. L("Точная точка неизвестна")) or ""))
             or L("Область неизвестна"))
         atlas.detail.goal:SetText(atlas.actions.describe(row))
         atlas.detail.story:SetStory(atlas.actions.story and atlas.actions.story(row) or "")
@@ -1613,6 +1613,14 @@ local function createAtlas()
             local clicked = not window.dragMoved and math.abs(x - window.pressX) + math.abs(y - window.pressY) <= 5 * self:GetEffectiveScale()
             window.dragX, window.pressX = nil, nil
             if clicked then
+                if IsShiftKeyDown() and addon.RouteTurns then
+                    local _,active=addon.RouteTurns()
+                    if active then
+                        local mx,my=mapCursor()
+                        addon.RouteTurn(atlas.mapID,mx,my,IsControlKeyDown())
+                        return
+                    end
+                end
                 local region = regionAt(mapCursor())
                 if region then setMap(region.mapID) end
             end
@@ -1638,6 +1646,22 @@ local function createAtlas()
     window.objectiveLegend:SetPoint("BOTTOMRIGHT", -14, 9)
     window.objectiveLegend:SetJustifyH("RIGHT")
     window.objectiveLegend:Hide()
+    window.turnHint=caption(window,"GameFontHighlightSmall",370)
+    window.turnHint:SetPoint("BOTTOM", -110,9)
+    window.turnHint:SetText(L("Shift + ЛКМ: обход    Ctrl + Shift + ЛКМ: сброс"))
+    window.turnMarks={}
+    for i=1,12 do
+        local mark=CreateFrame("Frame",nil,window.art)
+        mark:SetFrameLevel(window.art:GetFrameLevel()+12)
+        mark:SetSize(22,22)
+        local bg=mark:CreateTexture(nil,"BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(.05,.18,.2,.96)
+        mark.number=caption(mark,"GameFontNormal",22)
+        mark.number:SetPoint("CENTER")
+        mark:Hide()
+        window.turnMarks[i]=mark
+    end
 
     local side = CreateFrame("Frame", nil, window)
     side:SetWidth(235)
@@ -1816,6 +1840,35 @@ local function createAtlas()
             if self.coverElapsed >= 0.7 or atlasArtReady() then self.cover:Hide() end
         end
         updatePlayer(delta)
+        local turns,active=addon.RouteTurns()
+        self.turnHint:SetShown(active)
+        local w,h=self.art:GetWidth(),self.art:GetHeight()
+        if self.turnList~=turns or self.turnCount~=(turns and #turns) or self.turnMap~=self.mapID or self.turnWidth~=w or self.turnHeight~=h then
+            self.turnList,self.turnCount,self.turnMap,self.turnWidth,self.turnHeight=turns,turns and #turns,self.mapID,w,h
+            for i,mark in ipairs(self.turnMarks) do
+                local p=turns and turns[i]
+                mark:Hide()
+                if p and p.node and self.mapID then
+                    local c,a=C_Map.GetWorldPosFromMapPos(self.mapID,CreateVector2D(0,0))
+                    local _,b=C_Map.GetWorldPosFromMapPos(self.mapID,CreateVector2D(1,1))
+                    if c==p.continent and a and b then
+                        local n,w=a:GetXY()
+                        local s,e=b:GetXY()
+                        local pn,pw=p.world:GetXY()
+                        if n~=s and w~=e then
+                            local x,y=(pw-w)/(e-w),(pn-n)/(s-n)
+                            if x>=0 and x<=1 and y>=0 and y<=1 then p={x=x*100,y=y*100,map=self.mapID} end
+                        end
+                    end
+                end
+                if p and p.map==self.mapID then
+                    mark:ClearAllPoints()
+                    mark:SetPoint("CENTER",self.art,"TOPLEFT",p.x*w/100,-p.y*h/100)
+                    mark.number:SetText(i)
+                    mark:Show()
+                end
+            end
+        end
         if self.pulseElapsed and not self.cover:IsShown() then
             if self.player:IsShown() and self.pulseElapsed < 1.44 then
                 local phase = (self.pulseElapsed % 0.72) / 0.72

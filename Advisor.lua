@@ -112,7 +112,7 @@ local roleWeights = {
     tank = {str = 0.57, agi = 0.55, stamina = 1, attack = 0.22, armor = 0.055, defense = 0.9, dps = 1.8},
 }
 local roleNames = {fire = "маг огня", caster = "заклинатель", healer = "лекарь", melee = "ближний бой",
-    agility = "ближний бой · ловкость", ranged = "дальний бой", tank = "танк"}
+    agility = "ближний бой / ловкость", ranged = "дальний бой", tank = "танк"}
 local treeRoles = {MAGE={"caster","fire","caster"}, PALADIN={"healer","tank","melee"},
     DRUID={"caster","agility","healer"}, PRIEST={"healer","healer","caster"},
     SHAMAN={"caster","melee","healer"}, WARRIOR={"melee","melee","tank"},
@@ -483,16 +483,22 @@ function planning.spellBonuses(line)
     end
 end
 
-local function gearPoint(link, weights, equip)
+local function gearPoint(link, weights, equip, wornSlot)
     if not link then return 0, {} end
-    local stat = C_Item.GetItemStats(link) or {}
+    local stat = C_Item.GetItemStats(link)
+    if not stat then return nil end
     local power = stat.ITEM_MOD_SPELL_DAMAGE_DONE_SHORT or stat.ITEM_MOD_SPELL_POWER_SHORT or 0
     local healing = stat.ITEM_MOD_SPELL_HEALING_DONE_SHORT
     local splitDamage
     local fire = stat.ITEM_MOD_FIRE_DAMAGE_SHORT or 0
     if not equip and C_Item.GetItemInfoInstant then equip = select(4, C_Item.GetItemInfoInstant(link)) end
     local damageWeight = (rangedWeapon[equip] and weights.rangedDps or not rangedWeapon[equip] and weights.dps) or 0
-    local tooltip = C_TooltipInfo and (weights.power or weights.fire or damageWeight > 0) and C_TooltipInfo.GetHyperlink(link)
+    local tooltip
+    if C_TooltipInfo and (weights.power or weights.fire or damageWeight>0) then
+        tooltip=wornSlot and C_TooltipInfo.GetInventoryItem and C_TooltipInfo.GetInventoryItem("player",wornSlot)
+            or C_TooltipInfo.GetHyperlink(link)
+        if not tooltip or not tooltip.lines or #tooltip.lines==0 then return nil end
+    end
     local schools = {}
     local dps = 0
     for _, line in ipairs(tooltip and tooltip.lines or {}) do
@@ -558,7 +564,7 @@ function planning.marketEligible(id, level)
     return canUseGear(equip,class,subclass,profile.class,level)
 end
 
-local function gearUpgrade(item, level)
+local function gearUpgrade(item, level, wornCache)
     local name, link, quality, minimum, equip, icon, class, subclass = readItem(item)
     if not name or not minimum or minimum > level + 4 then return end
     local role, profile = playerRole()
@@ -568,6 +574,7 @@ local function gearUpgrade(item, level)
     local weights = (not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.gearRole) and profile.weights)
         or roleWeights[role] or roleWeights.caster
     local value, metrics = gearPoint(link, weights, equip)
+    if not value then return nil,"loading" end
     if value <= 0 then return end
     local equipped = math.huge
     local oldMetrics, worn
@@ -577,7 +584,18 @@ local function gearUpgrade(item, level)
             (type(item)=="number" or equip=="INVTYPE_FINGER" or equip=="INVTYPE_TRINKET") then return end
         local oldLink = GetInventoryItemLink("player", slot)
         if oldLink and oldLink == link then return end
-        local old, stat = gearPoint(oldLink, weights)
+        if not oldLink and GetInventoryItemID("player",slot) then return nil,"loading" end
+        local cached = wornCache and wornCache[slot]
+        local old, stat
+        if cached and cached.link == oldLink and cached.weights == weights then
+            old, stat = cached.value, cached.stat
+        else
+            old, stat = gearPoint(oldLink, weights,nil,slot)
+            if not old then return nil,"loading" end
+            if wornCache then
+                wornCache[slot] = {link=oldLink, weights=weights, value=old, stat=stat}
+            end
+        end
         if equip == "INVTYPE_2HWEAPON" then
             if equipped == math.huge then equipped, oldMetrics, worn = 0, {}, {} end
             equipped = equipped + old
@@ -599,7 +617,10 @@ local function gearUpgrade(item, level)
         table.sort(deltas, function(a, b) return a.impact > b.impact end)
         local fireDelta = role == "fire" and ((metrics.power or 0) + (metrics.fire or 0)
             - (oldMetrics.power or 0) - (oldMetrics.fire or 0)) or nil
+        if fireDelta and fireDelta<0 and (metrics.crit or 0)<=(oldMetrics.crit or 0)
+            and (metrics.hit or 0)<=(oldMetrics.hit or 0) then return end
         return {id = item, name = name, link = link, icon = icon, equip = equip, gain = value - equipped, level = minimum,
+            oldMetrics=oldMetrics,
             quality = quality, worn = worn, deltas = deltas, fireDelta = fireDelta, metrics = metrics,
             slotKey = table.concat(slots[equip], "/") .. (equip == "INVTYPE_2HWEAPON" and "/2H" or "")}
     end
@@ -1908,10 +1929,16 @@ function planning.dockAuctionPanel(auction)
 end
 
 local function auctionSearch(row)
+    if not row then return end
+    if market.native or market.pending then print(L("Дождись завершения сканирования."));return end
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if AuctionFrame and AuctionFrame:IsShown() and BrowseName and AuctionFrameTab1 and AuctionFrameBrowse_Search then
-        AuctionFrameTab1:Click()
+        if CanSendAuctionQuery and not CanSendAuctionQuery() then print(L("Аукцион занят. Повтори поиск через секунду."));return end
+        if BrowseResetButton then BrowseResetButton:Click() end
         BrowseName:SetText(row.name)
+        if not AuctionFrameBrowse or not AuctionFrameBrowse:IsShown() then AuctionFrameTab1:Click() end
+        BrowseName:SetText(row.name)
+        if AuctionFrameBrowse then AuctionFrameBrowse.page=0 end
         AuctionFrameBrowse_Search()
         planning.dockAuctionPanel(AuctionFrame)
     elseif api and api.MultiSearchExact and AuctionHouseFrame and AuctionHouseFrame:IsShown() then
@@ -1968,7 +1995,9 @@ function planning.gearComparison(gear)
     if gear.fireDelta and gear.fireDelta ~= 0 then
         local value = ("%+.1f"):format(gear.fireDelta):gsub("%.0$", "")
         local color = gear.fireDelta > 0 and "|cff9ce7c7" or "|cffffa27b"
-        lines[#lines + 1] = L("Итого к огню %s"):format(color .. value .. "|r")
+        local before=gear.oldMetrics and ((gear.oldMetrics.power or 0)+(gear.oldMetrics.fire or 0))
+        lines[#lines + 1] = before and (L("Огонь %d -> %d"):format(before,before+gear.fireDelta).."  "..color..value.."|r")
+            or L("Итого к огню %s"):format(color .. value .. "|r")
     end
     for index, delta in ipairs(gear.deltas) do
         if index > 4 then break end
@@ -2034,6 +2063,14 @@ drawDetails = function(row)
         end
     end
     local card = panel.card
+    local shopping = mode==4 and row~=nil
+    card.priceBand:SetShown(shopping)
+    card.wallet:SetShown(shopping)
+    card.primary:SetWidth(shopping and 163 or 148)
+    card.primary.label:SetWidth(shopping and 157 or 142)
+    card.reward:ClearAllPoints()
+    card.reward:SetPoint("TOPLEFT",card.summary,"BOTTOMLEFT",shopping and 6 or 0,shopping and -13 or -10)
+    card.objectives:SetSpacing(shopping and 4 or 3)
     local questView = mode ~= CHARACTER and mode ~= 4
     card.reward:SetFontObject(questView and GameFontNormalLarge or GameFontHighlight)
     card.reward:SetTextColor(0.74, 0.86, 0.96)
@@ -2050,7 +2087,7 @@ drawDetails = function(row)
     card.reward:SetShown(row and (mode == 4 or (row.upgrade or row.xp or row.price) ~= nil) or false)
     if mode == CHARACTER then
         local role, profile = playerRole()
-        local build = profile.talent and (L("%s · %d очк.")):format(profile.talent, profile.points)
+        local build = profile.talent and (L("%s / %d очк.")):format(profile.talent, profile.points)
             or (profile.loadout and L("Раскладка «%s», %d очк."):format(profile.loadout, profile.points))
             or L("Ветка пока не определена")
         card.heading:SetText(row and row.name or L("Текущий персонаж"))
@@ -2088,8 +2125,24 @@ drawDetails = function(row)
         card.objectives:SetText("")
         card.note:SetText("")
         if mode == 4 then
-            card.heading:SetText(L(market.pending and "Разбор лотов…" or market.running and "Проверяю экипировку…" or "Нет подходящих улучшений"))
-            card.summary:SetText(L("Открой аукцион и нажми «Полный скан». Можно также просмотреть лоты вручную."))
+            local db=ForeverQuestAdvisorDB or {}
+            local slot=planning.slotFilter
+            local busy=market.pending or market.native or market.running
+            local hasData=db.fullMarketAt or next(db.marketSnapshot or {}) or (market.total or 0)>0
+            card.heading:SetText(L(market.native and "Полный скан" or market.pending and "Разбор лотов…" or market.running and "Проверяю экипировку…"
+                or slot and planning.slotNames[slot] or "Нет подходящих улучшений"))
+            if slot and not InCombatLockdown() then
+                local worn=GetInventoryItemLink("player",slot)
+                if worn then card.objectives:SetText(L("Сейчас надето").."\n"..worn) end
+            end
+            if busy then
+                card.summary:SetText(L("Дождись завершения сканирования."))
+            elseif hasData or InCombatLockdown() then
+                card.summary:SetText(L("В сохранённых лотах нет подходящих улучшений для выбранного фильтра."))
+                if slot then card.note:SetText(L("Выбери «Все слоты», чтобы увидеть остальные вещи.")) end
+            else
+                card.summary:SetText(L("Открой аукцион и нажми «Полный скан». Можно также просмотреть лоты вручную."))
+            end
         elseif emptyNearby then
             card.primary.label:SetText(L("Маршрут по миру"))
             card.primary:SetEnabled(true)
@@ -2098,19 +2151,23 @@ drawDetails = function(row)
         return
     end
     if mode == 4 then
-        card.kicker:SetText(row.ownPrice and L("Последний просмотр лотов") or (row.price and L("Снимок Auctionator") or L("Цена ещё неизвестна")))
-        card.kicker:SetTextColor(0.95, 0.76, 0.43)
+        local verdict=row.bestNow and L("Лучший сейчас") or row.bestValue and L("Выгодно")
+            or row.future and L("На вырост") or row.affordable and L("по карману") or L("Аукцион")
+        card.kicker:SetText(verdict.."   |cff93a6b0"..planning.priceAge(row).."|r")
+        card.kicker:SetTextColor(.55,.89,.76)
         card.heading:SetText(row.name)
-        local summary=planning.slotLabel(row).." · "..L("ур. %d"):format(row.level).."\n"..L("+%.1f к оценке"):format(row.gain)
+        local summary=planning.slotLabel(row).."  /  "..L("ур. %d"):format(row.level)
         if row.metrics.healing and row.metrics.healing>(row.metrics.power or 0) then
             summary=summary.."\n"..L("Урон +%d / лечение +%d"):format(row.metrics.power or 0,row.metrics.healing)
         end
-        card.summary:SetText(summary)
-        card.reward:SetText(priceCaption(row))
+        card.summary:SetText(summary.."\n|cff80e4b5"..L("+%.1f к оценке"):format(row.gain).."|r")
+        card.reward:SetTextColor(1,.84,.49)
+        card.reward:SetText(L("Цена").."   "..rewardCoins(row.price))
+        card.wallet:SetText("|TInterface\\Icons\\INV_Misc_Coin_01:15:15|t  "..rewardCoins(GetMoney()))
         card.objectives:SetText(planning.gearComparison(row))
         card.note:SetText(row.priceFresh and row.price > GetMoney()
             and L("До покупки не хватает %s"):format(rewardCoins(row.price - GetMoney()))
-            or L("В кошельке %s"):format(rewardCoins(GetMoney())))
+            or (row.ownPrice and L("Последний просмотр лотов") or L("Снимок Auctionator")))
         local nextItem = row.waitFor
         if nextItem then
             local cost = nextItem.priceFresh and nextItem.price - GetMoney()
@@ -2122,8 +2179,8 @@ drawDetails = function(row)
         elseif row.goal and row.priceFresh and row.price <= GetMoney() then
             card.note:SetText(L("Отложи %s до уровня %d"):format(rewardCoins(row.price), row.level))
         end
-        card.primary.label:SetText(L("Поиск на аукционе"))
-        card.primary:SetEnabled(true)
+        card.primary.label:SetText("|TInterface\\Icons\\INV_Misc_Spyglass_03:15:15|t "..L("Поиск на аукционе"))
+        card.primary:SetEnabled(not market.native and not market.pending)
         return
     end
     if row.category then
@@ -2674,15 +2731,53 @@ local function createPanel()
     end)
     menu:SetScript("OnHide",function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
     panel:HookScript("OnHide",function() menu:Hide() end)
+    local toggle,ench=addon.workshop.mount(panel,control,label,surface,rewardCoins,auctionSearch,planning,playerRole,gearUpgrade,menu)
     local scan=control(panel,L("Полный скан"),132,function()
+        if market.native then market.cancelNative();return end
         local problem=market.query(auctionOpen)
         if problem then panel.status:SetText(problem);print(problem) end
     end)
     scan:SetSize(132,21)
+    local bar=CreateFrame("Frame",nil,panel)
+    bar:SetPoint("LEFT",scan,"RIGHT",9,0)
+    bar:SetSize(382,22)
+    surface(bar,{.045,.060,.055,1})
+    local fill=bar:CreateTexture(nil,"ARTWORK")
+    fill:SetPoint("LEFT",1,0)
+    fill:SetHeight(20)
+    fill:SetColorTexture(.105,.37,.295,1)
+    local phase=label(bar,"GameFontHighlightSmall",224)
+    phase:SetPoint("LEFT",9,0)
+    local timer=label(bar,"GameFontHighlightSmall",135)
+    timer:SetPoint("RIGHT",-9,0)
+    timer:SetJustifyH("RIGHT")
+    timer:SetTextColor(1,.84,.53)
+    bar:Hide()
+    scan:SetScript("OnHide",function()
+        bar:Hide()
+        panel.status:Show()
+    end)
+    scan:SetScript("OnUpdate",function(self,elapsed)
+        self.tick=(self.tick or 0)+elapsed
+        if self.tick<.1 then return end
+        self.tick=0
+        local fraction,caption,remaining=market.scanStatus()
+        bar:SetShown(fraction~=nil)
+        toggle:SetShown(fraction==nil and mode==4)
+        panel.status:SetShown(fraction==nil)
+        if fraction then
+            fill:SetWidth(math.max(1,380*fraction))
+            phase:SetText(caption)
+            timer:SetText(remaining)
+        end
+    end)
     scan:SetPoint("LEFT",filter,"RIGHT",4,0)
     panel.updateScopes = function()
+        toggle:SetShown(mode==4 or mode==3)
+        if mode~=4 and mode~=3 then ench:Hide() end
         scan:SetShown(mode==4)
-        scan:SetEnabled(not market.native and not market.pending)
+        scan:SetEnabled(not market.pending)
+        scan.label:SetText(L(market.native and "Отменить" or "Полный скан"))
         filter:SetShown(mode==4)
         filter.label:SetText(L(planning.slotNames[planning.slotFilter] or "Все слоты"))
         filter.symbol:SetTexture("Interface\\Icons\\"..icons[planning.slotFilter or 0])
@@ -2699,7 +2794,7 @@ local function createPanel()
         end
         local left = mode==4 and 314 or captions and 18 + #captions * 79 or 15
         panel.status:SetPoint("TOPLEFT", left, -86)
-        panel.status:SetWidth(698 - left)
+        panel.status:SetWidth(((mode==4 or mode==3) and 580 or 698) - left)
     end
 
     panel.rows = {}
@@ -2819,6 +2914,13 @@ local function createPanel()
     card.reward = label(card, "GameFontHighlight", 297)
     card.reward:SetPoint("TOPLEFT", card.summary, "BOTTOMLEFT", 0, -10)
     card.reward:SetTextColor(0.63, 0.93, 0.76)
+    card.priceBand=card:CreateTexture(nil,"BORDER")
+    card.priceBand:SetColorTexture(.26,.18,.086,.85)
+    card.priceBand:SetPoint("TOPLEFT",card.reward,"TOPLEFT",-6,6)
+    card.priceBand:SetSize(182,25)
+    card.wallet=label(card,"GameFontHighlightSmall",119)
+    card.wallet:SetJustifyH("RIGHT")
+    card.wallet:SetPoint("BOTTOMRIGHT",-16,24)
     card.objectives = label(card, "GameFontHighlightSmall", 297)
     card.objectives:SetPoint("TOPLEFT", card.reward, "BOTTOMLEFT", 0, -12)
     card.objectives:SetMaxLines(8)
@@ -3111,10 +3213,34 @@ local function updateCoordinates()
     end
 end
 
+function addon.CurrentRoad(d) return d==destination end
+
+function addon.RouteTurns()
+    return destination and destination.turns, destination ~= nil
+end
+
+function addon.RouteTurn(map,x,y,reset)
+    if not destination then return end
+    if destination.auto then destination.turns=nil;destination.auto=nil end
+    destination.manual=not reset
+    destination.tried=nil
+    if reset then
+        destination.turns=nil
+    elseif x and y then
+        local turns=destination.turns or {}
+        if #turns>=12 then return end
+        turns[#turns+1]=mapPoint(map,x*100,y*100,{map=map})
+        destination.turns=turns
+    end
+    navigation.displayBearing=nil
+end
+
 local function updateNavigation()
     if not destination then return end
     local map, continent, world, mapPosition = playerLocation()
-    local spot = destination.spot
+    if addon.AutoRoad then addon.AutoRoad(destination,continent,world) end
+    local turns=destination.turns
+    local spot = turns and turns[1] or destination.spot
     local mapInfo = C_Map.GetMapInfo(destination.map)
     local text = mapInfo and mapInfo.name or ""
     local current
@@ -3134,7 +3260,24 @@ local function updateNavigation()
             current = {east = east, north = north, yards = math.sqrt(east^2 + north^2)}
         end
     end
-    if current and current.yards <= ARRIVAL_RADIUS then
+    if destination.auto and current then
+        spot.closest=math.min(spot.closest or math.huge,current.yards)
+        if current.yards>spot.closest+55 then
+            destination.auto,destination.turns,destination.tried=nil,nil,nil
+            navigation.displayBearing=nil
+            return updateNavigation()
+        end
+    end
+    if turns and current and current.yards <= (destination.auto and 7 or 12) then
+        table.remove(turns,1)
+        if #turns==0 then
+            destination.turns=nil
+            if destination.auto then destination.auto=nil;destination.manual=true end
+        end
+        navigation.displayBearing=nil
+        return updateNavigation()
+    end
+    if not turns and current and current.yards <= ARRIVAL_RADIUS then
         local reached = destination
         destination = nil
         hideNavigation()
@@ -3173,6 +3316,11 @@ local function updateNavigation()
         if spot.approximate then text = "~" .. text end
     elseif navigation.point then
         text = ("%.1f, %.1f"):format(spot.x, spot.y)
+    end
+    if turns then
+        text=L(destination.auto and (spot.feature==1 and "Пещера" or "По дороге") or "Обход").."  "..text
+    elseif addon.AutoRoad and current and current.yards>38 then
+        text=L(destination.searching and "Ищу путь" or "По прямой").."  "..text
     end
     if navigation.detail:GetText() ~= text then navigation.detail:SetText(text) end
 end
@@ -3476,7 +3624,7 @@ local function showQuestTooltip(owner, quest)
     GameTooltip:AddLine(L("Что сделать"), 0.62, 0.93, 0.81)
     if quest.cellarGuide then
         GameTooltip:AddLine(quest.cellarGuide, 0.93, 0.96, 1, true)
-        GameTooltip:AddLine(L("Вход в подвал — 49,9 · 46,0"), 0.71, 0.81, 0.86)
+        GameTooltip:AddLine(L("Вход в подвал — 49,9 / 46,0"), 0.71, 0.81, 0.86)
     end
     for _, line in ipairs(questInstructions(quest)) do
         GameTooltip:AddLine("• " .. line, 0.93, 0.96, 1, true)
@@ -3490,7 +3638,7 @@ local function showQuestTooltip(owner, quest)
     if quest.spot and not quest.leg then
         local map = C_Map.GetMapInfo(quest.spot.map)
         local place = quest.spot.npc or (map and map.name) or ""
-        if quest.spot.npc and map then place = place .. " · " .. map.name end
+        if quest.spot.npc and map then place = place .. " / " .. map.name end
         GameTooltip:AddLine(("%s  %.1f, %.1f"):format(place, quest.spot.x, quest.spot.y), 0.71, 0.81, 0.86, true)
     end
     if quest.priorityReason then
@@ -4494,7 +4642,7 @@ SlashCmdList.FOREVERQUESTADVISOR = function(command)
         ForeverQuestAdvisorDB.gearTree,ForeverQuestAdvisorDB.gearRole=tonumber(branch),nil
         characterProfile=nil
         market.invalidate()
-        print("FQA · "..command)
+        print("FQA / "..command)
         render()
     elseif role then
         if role ~= "auto" and not roleWeights[role] then
@@ -4588,6 +4736,11 @@ market.changed = function()
 end
 
 events:RegisterEvent("AUCTION_HOUSE_CLOSED")
+if C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
+    events:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    events:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+end
+if C_AuctionHouse and C_AuctionHouse.ReplicateItems then events:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE") end
 if GetNumAuctionItems and GetAuctionItemInfo then events:RegisterEvent("AUCTION_ITEM_LIST_UPDATE") end
 if C_AuctionHouse and C_AuctionHouse.GetNumItemSearchResults and C_AuctionHouse.GetItemSearchResultInfo then
     events:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
@@ -4601,6 +4754,8 @@ local function trackAuctionUpdates()
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.lastAuctionUpdate = GetServerTime()
         ForeverQuestAdvisorDB.lastAuctionatorUpdate = ForeverQuestAdvisorDB.lastAuctionUpdate
+        -- Full scans have their own event. Price notifications also fire for every search.
+        if auctionOpen or ForeverQuestAdvisorDB.fullMarketAt then return end
         market.invalidate()
         if mode == CHARACTER or mode == 4 then render() end
     end)
@@ -4700,14 +4855,23 @@ events:SetScript("OnEvent", function(_, event, item)
         end
         return
     end
+    if event=="AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event=="AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+        market.readBrowse(event=="AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and item or nil)
+        return
+    end
+    if event=="REPLICATE_ITEM_LIST_UPDATE" then
+        if market.native and market.native.modern then market.readNative() end
+        return
+    end
     if event == "AUCTION_ITEM_LIST_UPDATE" or event == "ITEM_SEARCH_RESULTS_UPDATED" then
-        if market.native and event=="AUCTION_ITEM_LIST_UPDATE" then market.readNative()
+        if market.native and not market.native.modern and event=="AUCTION_ITEM_LIST_UPDATE" then market.readNative()
         elseif auctionOpen then captureAuctionPage(event, item) end
         return
     end
     if event == "AUCTION_HOUSE_CLOSED" then
         auctionOpen = false
         market.cancelNative()
+        if market.newListings then market.invalidate() end
         local position = planning.auctionPanelPosition
         if position then
             planning.auctionPanelPosition = nil

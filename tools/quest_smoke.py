@@ -357,7 +357,23 @@ local label,hidden
 local navigation={IsShown=function() return true end,detail={GetText=function() return label end,
 SetText=function(_,value) label=value end}}
 local function hideNavigation() hidden=true end
-"""+part("local function updateNavigation()", "function planning.openGameMap")+"""
+local addon={}
+local function mapPoint(map,x,y) return {map=map,continent=1,world=CreateVector2D(x,y)} end
+"""+part("function addon.RouteTurns()", "function planning.openGameMap")+"""
+addon.RouteTurn(1,.8,0)
+addon.RouteTurn(1,.5,0)
+updateNavigation()
+assert(navigation.point.yards==120)
+distance=80
+updateNavigation()
+assert(navigation.point.yards==30 and #addon.RouteTurns()==1)
+distance=50
+updateNavigation()
+assert(navigation.point.yards==50 and not addon.RouteTurns() and not hidden)
+addon.RouteTurn(1,.4,0)
+addon.RouteTurn(1,nil,nil,true)
+assert(not addon.RouteTurns())
+distance=200
 updateNavigation()
 assert(label=="183 м")
 distance=100
