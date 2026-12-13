@@ -20,6 +20,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Check Lua and quest scenarios
+        run: |
+          python -m pip install lupa==2.6
+          python tools/quest_smoke.py
+        env:
+          PYTHONUTF8: '1'
       - name: Build Windows HD installer
         shell: pwsh
         run: |

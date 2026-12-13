@@ -1015,6 +1015,24 @@ function planning.isNearby(spot, context)
     return not not (spot.measured and spot.yards <= 900)
 end
 
+planning.acceptedMaps = {}
+function planning.isEscort(row)
+    if not row.active or row.ready then return false end
+    if C_QuestLog.IsFailed and noSecret(C_QuestLog.IsFailed(row.id)) then return false end
+    local text = table.concat(row.pending or {}, " ")
+    local index = C_QuestLog.GetLogIndexForQuestID(row.id)
+    if index and index > 0 and GetQuestLogQuestText then
+        local _, objective = GetQuestLogQuestText(index)
+        text = text .. " " .. (noSecret(objective) or "")
+    end
+    text = (text .. " " .. (row.fieldGuide or "")):gsub("[A-Z]", string.lower)
+    for _, word in ipairs({"Сопрово", "сопрово", "Сопровож", "сопровож", "Эскортиру", "эскортиру",
+        "Проводите ", "проводите ", "Доведите ", "доведите ", "escort ", "escorted", "begleitet ", "eskortiert "}) do
+        if text:find(word, 1, true) then return true end
+    end
+    return false
+end
+
 function planning.localQuests(rows, context, guide)
     local candidates, route = {}, {}
     for _, row in ipairs(rows) do
@@ -1023,7 +1041,7 @@ function planning.localQuests(rows, context, guide)
             local current = mapPoint(spot.map, spot.x, spot.y, context)
             local difficult = not row.ready and (row.level >= context.level + 4
                 or (row.group and not (IsInGroup and IsInGroup())))
-            if planning.isNearby(current, context) and (not guide or not difficult
+            if planning.isNearby(current, context) and (not guide or row.escort or not difficult
                 or (current.measured and current.yards <= 135)) then
                 local candidate = {}
                 for key, value in pairs(row) do candidate[key] = value end
@@ -1057,6 +1075,9 @@ function planning.localQuests(rows, context, guide)
             end
             if row.ready and cost < 0.08 then cost = cost - 0.1 end
             if row.followUp and cost < 0.15 then cost = cost - 0.08 end
+            if guide and row.escort then
+                cost = row.id == planning.guideID and -101 or -100
+            end
             if not best or cost < bestCost or (cost == bestCost and (row.priorityScore > best.priorityScore
                 or (row.priorityScore == best.priorityScore and row.id < best.id))) then
                 bestIndex, best, bestCost = i, row, cost
@@ -1067,11 +1088,23 @@ function planning.localQuests(rows, context, guide)
         route[#route + 1] = best
         last = best.spot
     end
+    if guide and context.map and not (route[1] and route[1].escort) then
+        for _, row in ipairs(rows) do
+            if row.escort and not row.spot and planning.acceptedMaps[row.id] == context.map then
+                local copy = {}
+                for k, v in pairs(row) do copy[k] = v end
+                table.insert(route, 1, copy)
+                for i, step in ipairs(route) do step.routeStep = i end
+                break
+            end
+        end
+    end
     return route
 end
 
 function planning.routeAction(row)
     if not row.routeStep then return end
+    if row.escort then return L("Сопровождение") end
     local action = L(row.ready and "Сдать" or (row.active and "Выполнить" or "Взять"))
     local distance = row.spot.measured and math.floor(row.spot.yards * 0.9144 + 0.5)
     local objective = row.spot.objective or (row.pending and row.pending[1])
@@ -2793,7 +2826,7 @@ local function updateCoordinates()
 end
 
 local function updateNavigation()
-    if not destination or InCombatLockdown() then return end
+    if not destination then return end
     local map, continent, world, mapPosition = playerLocation()
     local spot = destination.spot
     local mapInfo = C_Map.GetMapInfo(destination.map)
@@ -2802,6 +2835,7 @@ local function updateNavigation()
     if spot.world and world and continent == spot.continent then
         local positionNorth, positionWest = world:GetXY()
         local targetNorth, targetWest = spot.world:GetXY()
+        if not (noSecret(positionNorth) and noSecret(positionWest) and noSecret(targetNorth) and noSecret(targetWest)) then return end
         local north, east = targetNorth - positionNorth, positionWest - targetWest
         current = {north = north, east = east, yards = math.sqrt(north ^ 2 + east ^ 2)}
     end
@@ -2818,7 +2852,12 @@ local function updateNavigation()
         local reached = destination
         destination = nil
         hideNavigation()
-        if reached.waypoint and ownsWaypoint(spot) then
+        if InCombatLockdown() then
+            if reached.waypoint then planning.deferredRouteWaypoint = spot end
+            if reached.tracksQuest then planning.deferredQuest = reached.id end
+            planning.deferredArrival = reached
+            return
+        elseif reached.waypoint and ownsWaypoint(spot) then
             C_Map.ClearUserWaypoint()
         elseif reached.tracksQuest and C_SuperTrack.GetSuperTrackedQuestID() == reached.id then
             C_SuperTrack.SetSuperTrackedQuestID(0)
@@ -3203,7 +3242,141 @@ function planning.trackerDifficulty(level, playerLevel)
     return 0.66, 0.66, 0.66
 end
 
+do
+    local button, combatButton, dirty
+    local function resolve(row)
+        if not row or not row.active or row.travelZone or row.leg or not row.id then return end
+        local index = C_QuestLog.GetLogIndexForQuestID(row.id)
+        if not index or index <= 0 then return end
+        local count = C_Item.GetItemCount or GetItemCount
+        local special = GetQuestLogSpecialItemInfo or C_QuestLog.GetQuestLogSpecialItemInfo
+        if special then
+            local link, texture, _, complete = special(index)
+            if link then
+                local id = tonumber(link:match("item:(%d+)"))
+                if id and (not row.ready or complete) and count(id) > 0 then return id, texture end
+                return
+            end
+        end
+        local db = provider and provider.Quest
+        local spell = C_Item.GetItemSpell or GetItemSpell
+        if row.ready or not spell or not db or not db.sourceItemId or not db.Exists(row.id) then return end
+        local id = db.sourceItemId(row.id)
+        if id and id > 0 and count(id) > 0 and spell(id) then return id end
+    end
+
+    -- Keep protected anchors off the movable tracker so combat cannot lock its layout.
+    local function update()
+        if InCombatLockdown() then return end
+        local card = compact.arrival
+        if not arrival then
+            button:Hide()
+            combatButton:Hide()
+            dirty = true
+            return
+        end
+        if dirty or button.row ~= arrival then
+            dirty, button.row = false, arrival
+            local id, texture = resolve(arrival)
+            button.id = id
+            card.goal:SetWidth(id and 264 or 295)
+            button:SetAttribute("item1", id and ("item:" .. id) or nil)
+            combatButton.id = id
+            combatButton:SetAttribute("item1", id and ("item:" .. id) or nil)
+            if id then
+                local icon = C_Item.GetItemIconByID or GetItemIcon
+                local art = texture or (icon and icon(id)) or 134400
+                button.icon:SetTexture(art)
+                combatButton.icon:SetTexture(art)
+                combatButton.caption:SetText(arrival.title)
+            end
+            combatButton:SetShown(id ~= nil)
+        end
+        local x, y = card:GetRight(), card:GetTop()
+        if not card.goal:IsVisible() or not button.id or not x or not y then button:Hide() return end
+        local scale = card:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        if x ~= button.x or y ~= button.y or scale ~= button.scale then
+            button.x, button.y, button.scale = x, y, scale
+            button:SetScale(scale)
+            button:ClearAllPoints()
+            button:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", x - 10, y - 25)
+        end
+        button:Show()
+    end
+
+    function planning.setupGuideItem(card)
+        if InCombatLockdown() then
+            card:RegisterEvent("PLAYER_REGEN_ENABLED")
+            card:SetScript("OnEvent", function(self)
+                self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+                planning.setupGuideItem(self)
+            end)
+            return
+        end
+        local function makeItemButton(parent)
+            local button = CreateFrame("Button", nil, parent, "SecureActionButtonTemplate")
+            button:Hide()
+            button:SetSize(32, 32)
+            button:SetFrameStrata(compact:GetFrameStrata())
+            button:SetFrameLevel(card:GetFrameLevel() + 5)
+            button:RegisterForClicks("AnyUp", "AnyDown")
+            button:SetAttribute("type1", "item")
+            button.icon = button:CreateTexture(nil, "ARTWORK")
+            button.icon:SetAllPoints()
+            button.icon:SetTexCoord(.07, .93, .07, .93)
+            button:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
+            local rim = button:GetNormalTexture()
+            rim:ClearAllPoints()
+            rim:SetPoint("CENTER")
+            rim:SetSize(54, 54)
+            button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+            button:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+                GameTooltip:SetHyperlink("item:" .. self.id)
+                GameTooltip:AddLine(L("ЛКМ — применить предмет"), 1, .82, 0)
+                GameTooltip:Show()
+            end)
+            button:SetScript("OnLeave", GameTooltip_Hide)
+            return button
+        end
+        -- Only the secure parents switch in combat. Both actions are armed beforehand.
+        local function layer(condition)
+            local frame = CreateFrame("Frame", nil, UIParent, "SecureHandlerStateTemplate")
+            frame:SetAllPoints(UIParent)
+            RegisterStateDriver(frame, "visibility", condition)
+            return frame
+        end
+        button = makeItemButton(layer("[combat] hide; show"))
+        combatButton = makeItemButton(layer("[combat] show; hide"))
+        combatButton:SetPoint("CENTER", UIParent, "CENTER", 168, -92)
+        combatButton:SetScale(1.25)
+        local caption = combatButton:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        caption:SetPoint("TOP", combatButton, "BOTTOM", 0, -5)
+        caption:SetWidth(154)
+        caption:SetMaxLines(2)
+        caption:SetShadowOffset(1, -1)
+        combatButton.caption = caption
+        card:HookScript("OnHide", function()
+            dirty = true
+            if not InCombatLockdown() then button:Hide() combatButton:Hide() end
+        end)
+        card:RegisterEvent("BAG_UPDATE_DELAYED")
+        card:RegisterEvent("PLAYER_REGEN_ENABLED")
+        card:SetScript("OnEvent", function(self)
+            dirty = true
+            if not InCombatLockdown() and not self:IsVisible() then
+                button:Hide()
+                combatButton:Hide()
+            end
+        end)
+        card:SetScript("OnUpdate", update)
+        dirty = true
+    end
+    function planning.refreshGuideItem() dirty = true end
+end
+
 drawCompact = function(rows, emptyMessage)
+    planning.refreshGuideItem()
     visibleRows = rows
     local extra = arrival and ARRIVAL_HEIGHT or 0
     local top, bottom = compact:GetTop(), UIParent:GetBottom()
@@ -3443,7 +3616,7 @@ function planning.drawGuide(context)
     local key = first and (first.id .. "/" .. (first.ready and "ready" or first.active and "work" or "new"))
     if first and first.travelZone then key = key .. "/travel" end
     if first and first.active and not first.ready then
-        key = key .. "/" .. (first.spot.objective or (first.pending and first.pending[1]) or ""):gsub("%d+%s*/%s*%d+", "")
+        key = key .. "/" .. (first.spot and first.spot.objective or (first.pending and first.pending[1]) or ""):gsub("%d+%s*/%s*%d+", "")
     end
     planning.guideID = first and first.id
     local advance = planning.followGuide and compact.guideStep ~= key
@@ -3476,7 +3649,7 @@ function planning.drawGuide(context)
             end
             destination = nil
             hideNavigation()
-            if first and not first.travelZone then
+            if first and first.spot and not first.travelZone then
                 destination = {id = first.id, row = first, map = first.spot.map, spot = first.spot}
                 navigation.displayBearing, navigation.point = nil, nil
                 navigation:Show()
@@ -3536,6 +3709,7 @@ local function refreshCompact()
     local done, found = completeSet(), {}
     local candidates = {}
     for _, row in ipairs(rows) do
+        row.escort = planning.isEscort(row)
         local pin = pins[row.id]
         if pin and (not row.spot or (not row.ready and not planning.isNearby(row.spot, context))) then
             local copy = {}
@@ -3817,6 +3991,7 @@ local function createCompact()
     arrivalCard.storyButton:SetPoint("RIGHT", questMap, "LEFT", -5, 0)
     arrivalCard:Hide()
     compact.arrival = arrivalCard
+    planning.setupGuideItem(arrivalCard)
     for i = 1, MINI_ROWS do
         local row = CreateFrame("Button", nil, compact.body)
         row:SetSize(MINI_WIDTH - 18, 34)
@@ -4198,6 +4373,11 @@ function planning.autoQuest(event)
 end
 
 events:SetScript("OnEvent", function(_, event, item)
+    if event == "QUEST_ACCEPTED" and item then
+        planning.acceptedMaps[item] = C_Map.GetBestMapForUnit("player")
+    elseif (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and item then
+        planning.acceptedMaps[item] = nil
+    end
     if event == "GOSSIP_SHOW" then planning.autoQuest(event); return end
     if event == "QUEST_DETAIL" then
         local id = GetQuestID and noSecret(GetQuestID())
@@ -4280,6 +4460,15 @@ events:SetScript("OnEvent", function(_, event, item)
         syncTrackers()
         C_Timer.After(1, syncTrackers)
     elseif event == "PLAYER_REGEN_ENABLED" then
+        if planning.deferredQuest and not destination and C_SuperTrack.GetSuperTrackedQuestID() == planning.deferredQuest then
+            C_SuperTrack.SetSuperTrackedQuestID(0)
+        end
+        planning.deferredQuest = nil
+        local reached = planning.deferredArrival
+        planning.deferredArrival = nil
+        if reached and not destination and reached.row.active and (C_QuestLog.GetLogIndexForQuestID(reached.id) or 0) > 0 then
+            arrival, compact.detailKind = reached.row, "arrived"
+        end
         if planning.deferredRouteWaypoint then
             if not destination and ownsWaypoint(planning.deferredRouteWaypoint) then C_Map.ClearUserWaypoint() end
             planning.deferredRouteWaypoint = nil

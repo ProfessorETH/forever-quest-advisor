@@ -21,6 +21,20 @@ local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0)
 local function row(id,map,x,active,live)
 return {id=id,level=12,active=active,liveOffer=live,spot=mapPoint(map,x,1,ctx),minutes=3} end
 local rows={row(1,1420,1,true),row(2,1411,35,true),row(3,1411,2,false,false),row(4,1411,1,false,true)}
+local escort=row(5,1411,45,true)
+escort.pending={"Сопроводите пленника"}
+C_QuestLog={GetLogIndexForQuestID=function() return 0 end}
+escort.escort=planning.isEscort(escort)
+assert(escort.escort and planning.localQuests({rows[2],escort},ctx,true)[1].id==5)
+escort.spot=nil
+planning.acceptedMaps[5]=ctx.map
+assert(planning.localQuests({rows[2],escort},ctx,true)[1].id==5)
+escort.ready=true
+assert(not planning.isEscort(escort))
+escort.ready=false
+C_QuestLog.IsFailed=function() return true end
+function noSecret(v) return v end
+assert(not planning.isEscort(escort))
 local r=planning.localQuests(rows,ctx,true)
 assert(#r==2 and r[1].id==4 and r[2].id==2)
 r=planning.localQuests(rows,ctx,false)
@@ -286,3 +300,41 @@ combat=true; accept(nil,data); combat=false; accept(nil,{id=12,title='Quest'})
 assert(dropped==0);accept(nil,data);assert(dropped==1)
 """)
 print("Rank and abandon checks OK")
+lua.execute("""
+local function InCombatLockdown() return true end
+local ARRIVAL_RADIUS=10
+local distance=200
+local function playerLocation() return 1,1,CreateVector2D(distance,0) end
+local destination={id=5,row={active=true},spot={world=CreateVector2D(0,0),continent=1},map=1,waypoint=true}
+local label,hidden
+local navigation={IsShown=function() return true end,detail={GetText=function() return label end,
+SetText=function(_,value) label=value end}}
+local function hideNavigation() hidden=true end
+"""+part("local function updateNavigation()", "function planning.openGameMap")+"""
+updateNavigation()
+assert(label=="183 м")
+distance=100
+updateNavigation()
+assert(label=="91 м" and navigation.point.yards==100)
+distance=3
+updateNavigation()
+assert(hidden and not destination and planning.deferredArrival.id==5 and planning.deferredRouteWaypoint)
+""")
+lua.execute("""
+local owned=1
+C_Item={GetItemCount=function() return owned end,GetItemSpell=function() return 'Use' end}
+local provider={Quest={Exists=function() return true end,sourceItemId=function() return 33 end}}
+function GetQuestLogSpecialItemInfo() return 'item:22',123 end
+"""+part("local function resolve(row)", "-- Keep protected anchors")+"""
+local q={active=true,id=1}
+assert(resolve(q)==22)
+q.ready=true
+assert(not resolve(q))
+q.ready=false
+owned=0
+assert(not resolve(q))
+GetQuestLogSpecialItemInfo=nil
+owned=1
+assert(resolve(q)==33)
+""")
+print("Combat navigation, escort priority and quest items OK")

@@ -1,3 +1,10 @@
+## 0.1.0-beta.52
+
+- Гид показывает доступный квестовый предмет. В бою отдельная кнопка сохраняет предмет, выбранный до боя.
+- Стрелка обновляет расстояние в бою. Распознанные задания сопровождения получают приоритет в местном маршруте.
+- Use quest items from the Guide. A separate combat button keeps the item selected before combat.
+- Navigation updates distance during combat. Recognized escort objectives take priority on local routes.
+
 ## 0.1.0-beta.51
 
 - Shift + ЛКМ по заданию вставляет ссылку в чат. Shift-click a quest to link it in chat.
