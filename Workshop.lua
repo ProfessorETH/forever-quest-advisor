@@ -125,6 +125,17 @@ function w.quote(r)
     return missing==0 and sum or nil,missing,old
 end
 
+-- Forever kits: character level, target item level, spell/AP items and bonuses, armor.
+local kits={
+    {50,35,252487,6,252488,10,40},
+    {40,25,252462,5,252463,8,32},
+    {30,15,252452,4,252453,6,24},
+    {15,0,252436,2,252437,4,16},
+}
+for _,k in ipairs(kits) do
+    a.materials[k[3]],a.materials[k[5]]=true,true
+end
+
 function w.enchants(role,profile,level)
     local result={}
     local cast=role=="fire" or role=="caster" or role=="healer"
@@ -186,6 +197,21 @@ function w.enchants(role,profile,level)
                 add(slot,high and 10548 or 4407,high and "+7 "..L("урон") or "+3 "..L("урон"),"Самостоятельно")
             end
             if (slot==5 or slot==7 or slot==8 or slot==10) and ilvl and level>=15 then
+                local count=C_Item.GetItemCount or GetItemCount
+                local shown=false
+                for _,kit in ipairs(kits) do
+                    if not tank and level>=kit[1] and ilvl>=kit[2] then
+                        local id=kit[cast and 3 or 5]
+                        local owned=count and (count(id) or 0)>0
+                        if not shown or owned then
+                            local stat=L(cast and "сила заклинаний" or "сила атаки")
+                            add(slot,id,"+"..kit[cast and 4 or 6].." "..stat.."   +"..kit[7].." "..L("броня"),"Самостоятельно")
+                            result[#result].kit=id
+                            result[#result].owned=owned
+                            shown=true
+                        end
+                    end
+                end
                 local k=level>=40 and ilvl>=35 and 5 or level>=30 and ilvl>=25 and 4 or level>=20 and ilvl>=15 and 3 or 2
                 add(slot,({[2]=2313,[3]=4265,[4]=8173,[5]=15564})[k],"+"..k.." "..L("выносливость").."   +"..(8*k).." "..L("броня"),"Самостоятельно")
             end
@@ -328,6 +354,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
         return L("нет цены")
     end
     local function line(r)
+        if r.owned then return "|cff76e4aa"..L("В сумке").."|r" end
         if r.quest then return L(r.quest.active and "В журнале" or "Проверь доступность") end
         if r.auction then return L("Аукцион") end
         if r.gear and tab==1 then return L(r.known and "Крафт" or "Крафт ?") end
@@ -450,7 +477,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
         else
             title:SetText(GetInventoryItemLink("player",r.slot) or "")
             effect:SetText(w.effect(r))
-            info:SetText(line(r))
+            info:SetText(r.kit and C_Item.GetItemInfo(r.kit) or line(r))
             note:SetText(r.source and L("Особая награда") or L("Нажми на материал для поиска"))
         end
         if not r.quest then footer:SetText(L("* Старые цены. Без оплаты работы.")) end

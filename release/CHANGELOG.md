@@ -1,13 +1,11 @@
-## 0.1.0-beta.55
+## 0.1.0-beta.56
 
-- L → Шмот объединяет сравнение наград, лотов и крафта. Гид сворачивается на время просмотра и возвращается при выходе. Поправлены длинные подписи и смена вкладок.
-- У аукциониста выберите «Только шмот» для брони и оружия или «Полный скан» для обновления цен материалов.
-- Чары показывают бонус. Крафт учитывает изученные промежуточные рецепты и предлагает список покупок. Обучение показывает ориентировочные требования и базовую стоимость. Уточняйте доступность у учителя.
-- После обновления перезапустите WoW.
+- В разделе «Шмот» → «Чары» появились восемь накладок на силу заклинаний и силу атаки. Подбор учитывает роль, уровень героя и уровень вещи. Накладки на выносливость остались в списке.
+- Для груди, ног, рук и ступней без чар показаны бонусы подходящей накладки. Более слабые подходящие варианты из сумок отмечены «В сумке».
+- Для обновления цен накладок запустите полный скан у аукциониста.
 
 ### English
 
-- Gear now combines quest rewards, auction listings and crafted upgrades. The guide folds while browsing gear. Improved text sizing and tab switching.
-- Use Gear scan for armor and weapons or Full scan to refresh materials.
-- Review enchant effects, compare crafting inputs against finished parts and check estimated trainer requirements.
-- Restart WoW after updating.
+- Gear → Enchants now includes eight spell power and attack power armor kits. Suggestions account for role, character level and item level. Stamina kits remain available.
+- Check bonuses for unenchanted chest, legs, hands and feet. Lower-tier options you already carry are marked “In bags”.
+- Run a full auction scan to refresh kit prices.

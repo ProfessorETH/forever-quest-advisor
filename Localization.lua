@@ -548,6 +548,7 @@ local translations = {
     ["интеллект"] = {"intellect", "Intelligenz"},
     ["дух"] = {"spirit", "Willenskraft"},
     ["выносливость"] = {"stamina", "Ausdauer"},
+    ["В сумке"] = {"In bags", "In der Tasche"},
     ["сила атаки"] = {"attack power", "Angriffskraft"},
     ["сила дальней атаки"] = {"ranged attack power", "Distanzangriffskraft"},
     ["броня"] = {"armor", "Rüstung"},

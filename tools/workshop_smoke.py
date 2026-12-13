@@ -41,6 +41,31 @@ for _,r in ipairs(w.enchants("fire",{class="MAGE",tree=2},42)) do
  spells[r.spell or 0]=true
 end
 assert(spells[1219580] and spells[1219581])
+local function kitList(role,lvl)
+ local ids={}
+ for _,r in ipairs(w.enchants(role,{},lvl)) do
+  if r.kit then
+   assert(r.slot==5 or r.slot==7 or r.slot==8 or r.slot==10)
+   ids[r.kit]=r
+  end
+ end
+ return ids
+end
+assert(kitList("fire",42)[252462] and not kitList("fire",42)[252487])
+assert(kitList("caster",30)[252452] and kitList("ranged",42)[252463])
+assert(not next(kitList("tank",42)))
+for _,tier in ipairs({{15,252436,252437},{30,252452,252453},{40,252462,252463},{50,252487,252488}}) do
+ local lvl,magic,physical=unpack(tier)
+ assert(kitList("fire",lvl)[magic] and not kitList("fire",lvl-1)[magic])
+ assert(kitList("agility",lvl)[physical] and not kitList("agility",lvl-1)[physical])
+end
+C_Item.GetItemCount=function(id) return id==252452 and 1 or 0 end
+assert(kitList("fire",42)[252452].owned)
+local savedInfo=C_Item.GetItemInfo
+C_Item.GetItemInfo=function() return "Test",nil,nil,20 end
+assert(not kitList("fire",42)[252462] and kitList("fire",42)[252452])
+C_Item.GetItemInfo=savedInfo
+C_Item.GetItemCount=nil
 ench=22; assert(#w.enchants("fire",{},42)==0)
 local v={mats=a.formulas[1249057]}
 assert(not w.quote(v))
