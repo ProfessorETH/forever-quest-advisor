@@ -23,10 +23,35 @@ function market.invalidate()
     market.newListings = nil
 end
 
+-- Old builds could save a "full" timestamp without any rows from that scan.
+function market.snapshotCount()
+    local db=ForeverQuestAdvisorDB or {}
+    local stamp=math.max(db.fullMarketAt or 0, db.gearScanAt or 0)
+    if stamp==0 then return 0 end
+    if db.marketVerifiedAt==stamp and db.marketVerifiedCount then return db.marketVerifiedCount end
+    local count=0
+    for _,row in pairs(db.marketSnapshot or {}) do
+        -- Older gear-only scans omitted the row timestamp. Restore only if
+        -- this scan superseded the full scan, never invent a newer price.
+        if not row.at and (db.gearScanAt or 0)>(db.fullMarketAt or 0) then row.at=db.gearScanAt end
+        if row.at==stamp and (row.price or 0)>0 then count=count+1 end
+    end
+    db.marketVerifiedAt,db.marketVerifiedCount=stamp,count
+    return count
+end
+
 function market.observe(prices, at, full)
     ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
     local db = ForeverQuestAdvisorDB
     if full then
+        local count=0
+        for _ in pairs(prices) do count=count+1 end
+        if count==0 then
+            print(L("Скан прерван. Предыдущие цены сохранены."))
+            if market.changed then market.changed() end
+            return
+        end
+        db.marketVerifiedAt,db.marketVerifiedCount=at,count
         for key, old in pairs(db.marketSnapshot or {}) do
             if old.at and old.at > at then prices[key] = old end
         end
@@ -118,6 +143,12 @@ function market.readBrowse(added)
         market.native=nil
         if scan.gearOnly then
             local db=ForeverQuestAdvisorDB or {}
+            local count=0
+            for _,row in pairs(scan.prices) do
+                row.at=scan.at
+                count=count+1
+            end
+            db.marketVerifiedAt,db.marketVerifiedCount=scan.at,count
             for key,old in pairs(db.marketSnapshot or {}) do
                 local id=old.id or tonumber(key)
                 local _,_,_,_,_,class=C_Item.GetItemInfoInstant(id)
@@ -299,7 +330,7 @@ function market.readNative()
             C_Timer.After(.15,step)
             return
         end
-        if scan.skipped==count then return abort() end
+        if scan.skipped==count or not next(prices) then return abort() end
         market.native=nil
         market.observe(prices,scan.at,true)
         if scan.modern then ForeverQuestAdvisorDB.lastReplicate=scan.at end
@@ -313,7 +344,7 @@ function market.fullScan(raw)
     if raw[1].itemKey then
         local rows={}
         browseRows(rows,raw)
-        if next(rows) then market.observe(rows,GetServerTime(),true) end
+        market.observe(rows,GetServerTime(),true)
         return
     end
     if type(raw[1].auctionInfo or raw[1].replicateInfo) ~= "table" then return end
@@ -326,7 +357,11 @@ function market.fullScan(raw)
         if InCombatLockdown() then C_Timer.After(.5, step); return end
         for i=index, math.min(index+249,#raw) do
             local info = raw[i].auctionInfo or raw[i].replicateInfo
-            if info then market.record(prices,info[17],raw[i].itemLink,info[3],info[10]) end
+            if info then
+                local link=raw[i].itemLink
+                local id=type(link)=="string" and tonumber(link:match("item:(%d+)")) or info[17]
+                market.record(prices,id,link,info[3],info[10])
+            end
         end
         index = index + 250
         market.importing.progress=math.min(#raw,index-1)
@@ -357,11 +392,12 @@ function market.candidates()
             seen[key] = true
         end
     end
+    local valid=market.snapshotCount()>0
     for key, entry in pairs(db.marketSnapshot or {}) do
-        if not db.fullMarketAt or entry.at >= db.fullMarketAt then include(key,entry.id or tonumber(key),entry.link) end
+        if not valid or not db.fullMarketAt or (entry.at or 0) >= db.fullMarketAt then include(key,entry.id or tonumber(key),entry.link) end
     end
     local history = Auctionator and Auctionator.Database and Auctionator.Database.db
-    if not db.fullMarketAt and not db.gearScanAt and type(history) == "table" then
+    if not valid and type(history) == "table" then
         for key in pairs(history) do
             local id = tonumber(key)
             if id and id%1==0 then include(id,id) end

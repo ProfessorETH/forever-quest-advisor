@@ -1,13 +1,11 @@
-## 0.1.0-beta.59
+## 0.1.0-beta.60
 
-- В настройках и по команде `/fqa buffs` появились мировые бафы. Можно объявить сдачу через 5, 10 или 15 минут, отменить свой план и получать предупреждения за 5 и 1 минуту.
-- Аддон распознаёт сообщения вроде «Оня через 5 мин» в общем чате. Время в формате ЧЧ:ММ трактуется как серверное. Планы из чата помечены как неподтверждённые.
-- Обмен с группой, рейдом и гильдией передаёт тип и время события без текста и имени автора исходного сообщения. Распознавание, обмен и уведомления отключаются отдельно.
-- Гид учитывает готовность камня возвращения, известные привязки, изученные телепорты и порталы мага, а также наличие рун.
+- Исправлен режим «Только шмот». Вещи получают время сканирования и снова участвуют в сравнении после полного скана. Цены материалов сохраняются.
+- Пустой ответ больше не заменяет предыдущие цены. Если полный снимок отсутствует, аддон показывает «Нет полного скана» и может использовать историю Auctionator.
+- При импорте из Auctionator ID вещи можно получить из ссылки. Рядом с датой сканирования показано количество сохранённых позиций.
 
 ### English
 
-- Open World Buffs in settings or type `/fqa buffs`. Schedule your own turn-in in 5, 10 or 15 minutes, cancel it and get 5-minute and 1-minute reminders.
-- General chat announcements such as “Ony head drop in 5 mins” appear as unconfirmed plans. HH:MM uses realm time.
-- Party, raid and guild sync sends only the event code and time. The original message and its author's name stay private. Detection, sync and alerts can be disabled independently.
-- Travel advice now checks Hearthstone availability, recognized bind locations, learned mage teleports and portals, and runes.
+- Gear-only scans now timestamp items correctly and refresh upgrade comparisons after a full scan without clearing material prices.
+- Empty responses no longer overwrite saved prices. Missing full scans are shown explicitly and Auctionator history can be used as a fallback.
+- Auctionator imports can recover item IDs from links. The scan timestamp now includes the number of saved entries.

@@ -1901,7 +1901,7 @@ render = function()
     panel.updateScopes()
     if mode==4 and panel.workshop:IsShown() then
         -- Keep the underlying auction/quest card out of the render path.
-        local stamp=math.max(ForeverQuestAdvisorDB.gearScanAt or 0,ForeverQuestAdvisorDB.fullMarketAt or 0)
+        local stamp=market.snapshotCount()>0 and math.max(ForeverQuestAdvisorDB.gearScanAt or 0,ForeverQuestAdvisorDB.fullMarketAt or 0) or 0
         panel.status:SetText(stamp>0 and date("%d.%m %H:%M",stamp) or L("Нет снимка"))
         if not InCombatLockdown() then
             market.start(UnitLevel("player"),planning.marketEligible,gearUpgrade,planning.marketDone)
@@ -1928,11 +1928,11 @@ render = function()
         local status = market.running and L("Проверяю экипировку…") or L("Цены из снимков. Выбери вещь и наведи на другую того же слота для сравнения.")
         if market.native then status=L("Не закрывай аукцион и не меняй поиск.")
         elseif market.pending then status=L("Разбор лотов…")
-        elseif not market.running and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.fullMarketAt then
+        elseif not market.running and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.fullMarketAt and market.snapshotCount()>0 then
             status=L("Полный скан").."  "..date("%d.%m %H:%M",ForeverQuestAdvisorDB.fullMarketAt).."    •    "..status
         end
-        local stamp=math.max(ForeverQuestAdvisorDB.gearScanAt or 0,ForeverQuestAdvisorDB.fullMarketAt or 0)
-        draw(items,stamp>0 and date("%d.%m %H:%M",stamp) or L("Нет снимка"))
+        local stamp=market.snapshotCount()>0 and math.max(ForeverQuestAdvisorDB.gearScanAt or 0,ForeverQuestAdvisorDB.fullMarketAt or 0) or 0
+        draw(items,stamp>0 and (date("%d.%m %H:%M",stamp).." · "..market.snapshotCount()) or L("Нет полного скана"))
         return
     end
     local worldRoute = mode == 1 and planning.scope[1] == 2
@@ -2381,16 +2381,16 @@ drawDetails = function(row)
             local db=ForeverQuestAdvisorDB or {}
             local slot=planning.slotFilter
             local busy=market.pending or market.native or market.running
-            local hasData=db.fullMarketAt or next(db.marketSnapshot or {}) or (market.total or 0)>0
+            local hasData=market.snapshotCount()>0
             card.heading:SetText(L(market.native and "Полный скан" or market.pending and "Разбор лотов…" or market.running and "Проверяю экипировку…"
-                or slot and planning.slotNames[slot] or "Нет подходящих улучшений"))
+                or not hasData and "Нет полного скана" or slot and planning.slotNames[slot] or "Нет подходящих улучшений"))
             if slot and not InCombatLockdown() then
                 local worn=GetInventoryItemLink("player",slot)
                 if worn then card.objectives:SetText(L("Сейчас надето").."\n"..worn) end
             end
             if busy then
                 card.summary:SetText(L("Дождись завершения сканирования."))
-            elseif hasData or InCombatLockdown() then
+            elseif hasData then
                 card.summary:SetText(L("В сохранённых лотах нет подходящих улучшений для выбранного фильтра."))
                 if slot then card.note:SetText(L("Выбери «Все слоты», чтобы увидеть остальные вещи.")) end
             else
@@ -5266,7 +5266,7 @@ local function trackAuctionUpdates()
         ForeverQuestAdvisorDB.lastAuctionUpdate = GetServerTime()
         ForeverQuestAdvisorDB.lastAuctionatorUpdate = ForeverQuestAdvisorDB.lastAuctionUpdate
         -- Full scans have their own event. Price notifications also fire for every search.
-        if auctionOpen or ForeverQuestAdvisorDB.fullMarketAt then return end
+        if auctionOpen or market.snapshotCount()>0 then return end
         market.invalidate()
         if mode == CHARACTER or mode == 4 then render() end
     end)

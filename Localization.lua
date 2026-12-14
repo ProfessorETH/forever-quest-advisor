@@ -1,6 +1,7 @@
 local _, addon = ...
 
 local translations = {
+    ["Нет полного скана"] = {"No full scan", "Kein Vollscan"},
     ["Общий чат · не подтверждено"] = {"General · unconfirmed", "Allgemein · unbestätigt"},
     ["Распознавать сдачу головы в общем чате"] = {"Detect head turn-ins in General chat", "Kopfabgaben im allgemeinen Chat erkennen"},
     ["Мировые бафы"] = {"World buffs", "Weltbuffs"},

@@ -8,6 +8,7 @@ lua.execute("""
 addon={L=function(v) return v end}
 local queue={}
 local time=0
+function simulatedTime() return time end
 C_Timer={After=function(delay,f) queue[#queue+1]={at=time+delay,fn=f} end}
 function drain()
     local n=0
@@ -57,6 +58,17 @@ start();drain();assert(finished==1)
 db[10001].at=100000
 m.fullScan({raw[1]});drain();assert(#m.candidates()==1)
 print("3004 lots, suffixes, lowest buyout, cancelled scan, stale removal OK")
+local previous=ForeverQuestAdvisorDB
+local copy=previous.marketSnapshot
+m.fullScan({{auctionInfo={[3]=1,[10]=0,[17]=10001}}});drain()
+assert(previous.marketSnapshot==copy and m.snapshotCount()==1)
+ForeverQuestAdvisorDB={fullMarketAt=80000,gearScanAt=50000,marketSnapshot={
+ [4735]={id=4735,price=4371,at=80310},[2868]={id=2868,price=669,at=80002},[4047]={id=4047,price=4399,at=80313}}}
+assert(m.snapshotCount()==0 and #m.candidates()==5)
+m.fullScan({{replicateInfo={[3]=1,[10]=1000},itemLink="item:4047"}});drain()
+assert(m.snapshotCount()==1 and #m.candidates()==1)
+ForeverQuestAdvisorDB=previous
+print("Empty import protection, fallback recovery and link ID OK")
 Auctionator=nil
 CanSendAuctionQuery=function() return true,true end
 QueryAuctionItems=function(...) assert(select(7,...)==true);queried=true end
@@ -152,9 +164,81 @@ m.readBrowse()
 drain()
 local snapshot=ForeverQuestAdvisorDB.marketSnapshot
 assert(snapshot[11176].price==777 and snapshot[4329].price==555 and not snapshot[5001])
+assert(snapshot[4329].at==ForeverQuestAdvisorDB.gearScanAt and m.snapshotCount()>0)
+assert(#m.candidates()>0)
+local healthy=ForeverQuestAdvisorDB
+ForeverQuestAdvisorDB={fullMarketAt=100,gearScanAt=200,marketSnapshot={[4329]={id=4329,price=555}}}
+assert(#m.candidates()==1 and ForeverQuestAdvisorDB.marketSnapshot[4329].at==200)
+ForeverQuestAdvisorDB=healthy
 assert(ForeverQuestAdvisorDB.fullMarketAt==before)
 C_Item.GetItemInfoInstant=saved
 print("Equipment-only scan preserves reagent snapshot OK")
+-- Realistic paged volume with no Auctionator. Verify the whole pipeline,
+-- including the first subsequent gear-only refresh and an interrupted scan.
+do
+    local oldAH,oldTime,oldServer,oldDB=C_AuctionHouse,GetTime,GetServerTime,ForeverQuestAdvisorDB
+    local oldItems=addon.materials
+    local sim=100010
+    GetTime=simulatedTime
+    GetServerTime=function() return sim end
+    ForeverQuestAdvisorDB={}
+    addon.materials={[11176]=true}
+    C_Item.GetItemInfoInstant=function(id)
+        if id==11176 then return id,nil,nil,"",nil,7 end
+        return id,nil,nil,"INVTYPE_CHEST",nil,4
+    end
+    local function page(n)
+        local rows={}
+        for i=1,500 do
+            local id=70000+n*500+i
+            if n==0 and i==1 then id=11176 end
+            rows[i]={itemKey={itemID=id},minPrice=100+n,totalQuantity=1}
+        end
+        return rows
+    end
+    local last,number,stall=64,0,false
+    C_AuctionHouse={
+        SendBrowseQuery=function() number=0 end,
+        GetBrowseResults=function() return page(0) end,
+        HasFullBrowseResults=function() return number==last end,
+        RequestMoreBrowseResults=function()
+            if stall then return end
+            number=number+1
+            m.readBrowse(page(number))
+        end
+    }
+    assert(not Auctionator and not m.query(true))
+    m.readBrowse();drain()
+    assert(m.snapshotCount()==32500 and #m.candidates()==32500 and not m.native)
+    local completed=0
+    local function evaluate()
+        m.start(43,function(id) return id==70002 or id==102500 end,
+            function(id) return {gain=7} end,function() completed=completed+1 end)
+        drain()
+        assert(m.completed==m.revision and not m.running)
+    end
+    evaluate()
+    assert(#m.rows==2 and completed==1)
+    sim=sim+60
+    last=0
+    C_AuctionHouse.GetBrowseResults=function() return {{itemKey={itemID=70002},minPrice=15,totalQuantity=1}} end
+    assert(not m.query(true,true))
+    m.readBrowse();drain();evaluate()
+    local prices=ForeverQuestAdvisorDB.marketSnapshot
+    assert(completed==2 and #m.rows==1 and m.rows[1].marketKey==70002)
+    assert(prices[70002].at==sim and prices[70002].price==15 and prices[11176].at==sim-60)
+    assert(not prices[102500] and m.snapshotCount()==1)
+    last,stall=1,true
+    assert(not m.query(true))
+    m.readBrowse();drain()
+    assert(not m.native and ForeverQuestAdvisorDB.marketSnapshot==prices)
+    C_AuctionHouse,GetTime,GetServerTime,ForeverQuestAdvisorDB=oldAH,oldTime,oldServer,oldDB
+    addon.materials=oldItems
+    C_Item.GetItemInfoInstant=saved
+    m.invalidate()
+    print("32500 browse rows, re-evaluation after gear refresh and timeout recovery OK")
+end
+
 local market=m
 local L=addon.L
 local planning={dockAuctionPanel=function() end}
