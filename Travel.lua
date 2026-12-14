@@ -121,21 +121,118 @@ local function graph(side)
     return g
 end
 
+local portals = {[10059]=1453,[11416]=1455,[11419]=1457,[11417]=1454,[11420]=1456,[11418]=1458}
+local inns = {}
+local function inn(map,...)
+    for i=1,select("#",...) do inns[select(i,...)]=map end
+end
+inn(1434,"Пиратская Бухта","Пиратская бухта","Booty Bay","Beutebucht","Лагерь Гром'гол","Лагерь Гром’гол","Grom'gol Base Camp","Basislager Grom'gol")
+inn(1413,"Кабестан","Ratchet","Ratschet","Перекресток","Перекрёсток","The Crossroads","Das Wegekreuz","Camp Taurajo","Лагерь Таурахо")
+inn(1411,"Колючий Холм","Razor Hill","Klingenhügel")
+inn(1420,"Брилл","Brill")
+inn(1446,"Прибамбасск","Gadgetzan")
+inn(1429,"Златоземье","Goldshire","Goldhain")
+inn(1424,"Мельница Таррен","Tarren Mill","Tarrens Mühle","Южнобережье","Southshore","Süderstade")
+inn(1431,"Темнолесье","Darkshire","Dunkelhain")
+inn(1436,"Сторожевой холм","Sentinel Hill","Späherkuppe")
+inn(1433,"Приозерье","Lakeshire","Seenhain")
+inn(1440,"Астранаар","Astranaar","Застава Расщепленного Дерева","Splintertree Post")
+inn(1445,"Терамор","Theramore Isle","Остров Терамор","Brackenwall Village","Деревня Гиблотопь")
+inn(1452,"Круговзор","Everlook","Ewige Warte")
+inn(1421,"Гробница","The Sepulcher","Das Grabmal")
+inn(1412,"Деревня Кровавого Копыта","Bloodhoof Village","Dorf der Bluthufe")
+inn(1439,"Аубердин","Auberdine")
+inn(1437,"Гавань Менетилов","Menethil Harbor","Hafen von Menethil")
+inn(1432,"Телсамар","Thelsamar")
+inn(1426,"Каранос","Kharanos")
+
+local function ready(start,duration,enabled)
+    if not safe(start) or not safe(duration) or (issecretvalue and issecretvalue(enabled)) or enabled==false or enabled==0 then return false end
+    return duration==0 or start+duration<=GetTime()
+end
+
+local function has(id)
+    local count=C_Item and C_Item.GetItemCount or GetItemCount
+    return count and (safe(count(id)) or 0)>0
+end
+
+local function hearth(g)
+    local cooldown=C_Item and C_Item.GetItemCooldown or C_Container and C_Container.GetItemCooldown or GetItemCooldown
+    if not GetBindLocation or not cooldown or not has(6948) or not ready(cooldown(6948)) then return end
+    local name=safe(GetBindLocation())
+    if not name or name=="" then return end
+    local map=inns[name]
+    if not map then
+        for _,id in ipairs(g.nodes) do
+            local info=C_Map.GetMapInfo(id)
+            if info and info.name==name then map=id; break end
+        end
+    end
+    if not map then
+        for _,node in pairs(g.taxi) do
+            if node.name and node.name:match("^[^,]+")==name then
+                if map and map~=node.map then return end
+                map=node.map
+            end
+        end
+    end
+    if map and g.edges[map] and (not cities[map] or cities[map]==g.side) then return map,name end
+end
+
+local function spellReady(id)
+    local knows=IsPlayerSpell or IsSpellKnown or C_SpellBook and C_SpellBook.IsSpellKnown
+    if not knows or not safe(knows(id)) then return false end
+    if C_Spell and C_Spell.GetSpellCooldown then
+        local cd=C_Spell.GetSpellCooldown(id)
+        if not cd or not safe(cd.duration) or not safe(cd.startTime) then return false end
+        if not ready(cd.startTime,cd.duration,cd.isEnabled) then return false end
+    elseif GetSpellCooldown then
+        local start,duration,enabled=GetSpellCooldown(id)
+        if not ready(start,duration,enabled) then return false end
+    end
+    return true
+end
+
+-- Poll only for an active travel plan. Item cooldowns can expire without a bag event.
+function addon.checkTravelOptions(side)
+    if not side then return end
+    local map,name=hearth(graph(side))
+    local key=tostring(map).."/"..tostring(name)
+    local teleport,portal=has(17031),has(17032)
+    for spell,id in pairs(spells) do
+        if cities[id]==side and teleport and spellReady(spell) then key=key.."/"..spell end
+    end
+    for spell,id in pairs(portals) do
+        if cities[id]==side and portal and spellReady(spell) then key=key.."/"..spell end
+    end
+    if key~=addon.travelOptions then
+        addon.travelOptions=key
+        addon.travelRevision=(addon.travelRevision or 0)+1
+        return true
+    end
+end
+
 function addon.travelPath(source,target,side)
     if not source or not target or source==target then return end
     local g=graph(side)
     if not g.edges[source] or not g.edges[target] or (cities[target] and cities[target]~=side) then return end
     local distance,via,done={[source]=0},{},{}
-    local knows=IsPlayerSpell or IsSpellKnown
-    local count=C_Item and C_Item.GetItemCount or GetItemCount
-    if knows and count and count(17031)>0 then
-        for spell,id in pairs(spells) do
-            if cities[id]==side and knows(spell) and id~=source then
-                distance[id]=1
-                via[id]={from=source,to=id,kind="Телепорт"}
-            end
+    local function shortcut(id,cost,kind,name)
+        if id and g.edges[id] and id~=source and (not distance[id] or distance[id]>cost) then
+            distance[id]=cost
+            via[id]={from=source,to=id,kind=kind,name=name,cost=cost}
         end
     end
+    local home,bind=hearth(g)
+    shortcut(home,0.5,"Камень возвращения",bind)
+    local function addSpells(ids,rune,cost,kind)
+        if not has(rune) then return end
+        for spell,id in pairs(ids) do
+            if cities[id]==side and spellReady(spell) then shortcut(id,cost,kind) end
+        end
+    end
+    addSpells(spells,17031,1,"Телепорт")
+    addSpells(portals,17032,1.5,"Портал")
     while true do
         local here
         for id,d in pairs(distance) do

@@ -215,6 +215,37 @@ function GetItemCount() return 1 end
 assert(addon.travelPath(1434,1454,2)[1].kind=='Телепорт')
 function GetItemCount() return 0 end
 assert(addon.travelPath(1434,1454,2)[1].kind~='Телепорт')
+local bind,now,owned="Пиратская Бухта",100,true
+local rune,portal=true,false
+function GetTime() return now end
+function GetBindLocation() return bind end
+function GetItemCount(id) return (id==6948 and owned or id==17031 and rune or id==17032 and portal) and 1 or 0 end
+C_Item={GetItemCooldown=function(id) assert(id==6948);return 0,0,1 end}
+local hearthLeg=leg(1458,1434)
+assert(hearthLeg.action=="Камень возвращения — Пиратская Бухта" and #hearthLeg.lines==1 and not hearthLeg.spot)
+assert(addon.checkTravelOptions(2) and not addon.checkTravelOptions(2))
+C_Item.GetItemCooldown=function() return 90,3600,1 end
+assert(addon.checkTravelOptions(2) and not leg(1458,1434).action:find("Камень"))
+now=3690
+assert(addon.checkTravelOptions(2) and leg(1458,1434).action:find("Камень"))
+owned=false
+assert(not leg(1458,1434).action:find("Камень"))
+owned=true
+bind="Unknown Inn"
+assert(not leg(1458,1434).action:find("Камень"))
+bind="Booty Bay"
+assert(leg(1458,1434).action:find("Booty Bay"))
+assert(not leg(1434,1434))
+bind="Unknown Inn"
+function IsPlayerSpell(id) return id==3567 or id==11417 end
+portal=true
+assert(leg(1434,1454).action:find("Телепорт"))
+rune=false
+assert(leg(1434,1454).action:find("Портал"))
+C_Spell={GetSpellCooldown=function() return {startTime=now,duration=60,isEnabled=true} end}
+assert(not leg(1434,1454).action:find("Портал"))
+print("Undercity to Booty Bay, hearth cooldown, bind, reagents and portals OK")
+
 """)
 print("Local guide, travel, live offers, progress OK")
 lua.execute(part("function planning.autoQuest","events:SetScript(\"OnEvent\"")+"""
@@ -610,3 +641,125 @@ now=185
 assert(not next((planning.mapQuestPins(1434,ctx))))
 print("NPC offers, map isolation, expiry and nearby hints OK")
 """)
+
+# World buff plans are player announcements, never evidence of a received aura.
+lua.execute("""
+local addon={L=function(x) return x end}
+local now,calls,notices=1000000000,{},{}
+local function GetServerTime() return now end
+local function GetTime() return now end
+local function UnitFullName() return "Player","Realm" end
+local function IsInGuild() return true end
+local function IsInGroup() return true end
+local function IsInRaid() return false end
+local function InCombatLockdown() return false end
+local function print(t) notices[#notices+1]=t end
+local ForeverQuestAdvisorDB={}
+local C_ChatInfo={
+ RegisterAddonMessagePrefix=function() return true end,
+ SendAddonMessage=function(p,v,channel) calls[#calls+1]={v,channel};return true end
+}
+local aura
+local C_UnitAuras={GetAuraDataByIndex=function(_,i) if i==1 then return aura end end}
+local deferred
+local C_Timer={NewTicker=function() end,After=function(_,fn) deferred=fn end}
+local function GetGameTime() return 23,55 end
+local function noop() end
+local function CreateFrame()
+ local f=setmetatable({},{__index=function() return noop end})
+ f.SetScript=function(self,k,v) self[k]=v end
+ f.CreateTexture=CreateFrame
+ f.CreateFontString=CreateFrame
+ f.IsShown=function() return true end
+ return f
+end
+local UISpecialFrames={}
+local function button(_,_,_,fn) return {SetPoint=noop,label=CreateFrame(),click=fn,SetEnabled=noop} end
+local function run(...)
+""" + Path("WorldBuffs.lua").read_text(encoding="utf8") + """
+events:OnEvent("PLAYER_LOGIN")
+addon.toggleBuffs(button,CreateFrame,noop)
+window.rows[1].buttons[2].click()
+local plans,db=state()
+assert(#calls==2 and calls[1][2]=="GUILD" and calls[2][2]=="PARTY")
+assert(plans["self:1"].at==now+600 and not current[1])
+receive(calls[1][1],"GUILD","Player-Realm")
+assert(not plans["Player-Realm:1"])
+now=now+300;tick();tick()
+assert(#calls==4 and #notices==2)
+now=now+240;tick()
+assert(#calls==6 and #notices==3)
+now=now+60;tick()
+assert(not next(plans) and not current[1])
+local payload="2:"..(now+900)
+receive(payload,"WHISPER","Other")
+receive("2:"..(now+9000),"GUILD","Other")
+receive("4:100","PARTY","Other")
+assert(not next(plans))
+receive(payload,"PARTY","Other")
+receive(payload,"GUILD","Other")
+assert(#notices==4 and nearest(plans,2).by=="Other")
+receive("2:0","GUILD","Third")
+assert(nearest(plans,2))
+receive("2:0","GUILD","Other")
+assert(not nearest(plans,2))
+db.disableBuffSync=true
+receive(payload,"GUILD","Other")
+plan(3,10)
+assert(not nearest(plans,2) and #calls==6)
+plan(3,0)
+aura={spellId=22888,expirationTime=now+120}
+scan()
+assert(current[1]==now+120)
+aura=nil;scan();assert(not current[1])
+now=now+120
+assert(parse("СДАЮ ГОЛОВУ ОНИКСИИ через 10 мин!") == now+600)
+assert(parse("Оня через 5") == now+300)
+assert(parse("Ony head drop in 5 mins") == now+300)
+assert(parse("Onyxia um 00:05") == now-now%60+600)
+assert(parse("Ониксия в 00:05") == now-now%60+600)
+for _,msg in ipairs({"Оня через 5?", "кто сдаёт голову через 5 минут", "они через 5 минут придут",
+    "Ony raid in 10","when ony in 10","Оня через 15 сек","голова Ренда через 5 мин",
+    "Оня через 90 минут","Оня в 00:05 мск","Оня в 30:02","Ony cancelled in 5",
+    "сдаю голову через 5 минут шучу","Ониксия через 3 часа","сдаю квест через 5 минут"}) do
+    assert(not parse(msg),msg)
+end
+db.disableBuffSync=nil
+local function message(zone,base)
+    events:OnEvent("CHAT_MSG_CHANNEL","Оня через 10 мин","Speaker","","",nil,nil,zone,1,base)
+end
+message(2,"Trade")
+message(0,"Private")
+assert(not plans.general)
+message(1,"General")
+assert(plans.general.at==now+600 and plans.general.chat and not plans.general.mine)
+local first=plans.general
+message(1,"General")
+assert(plans.general==first)
+receive("C:"..(now+601),"GUILD","Other")
+local n=#calls
+deferred()
+assert(#calls==n+1 and calls[#calls][2]=="PARTY" and calls[#calls][1]=="C:"..(now+600))
+deferred=nil
+plans.general=nil
+receive("C:"..(now+450),"GUILD","Other")
+assert(plans.general and not deferred)
+receive("1:"..(now+450),"GUILD","Other")
+assert(not plans.general and plans["Other:1"])
+receive("1:0","GUILD","Other")
+db.disableBuffChat=true
+message(1,"General")
+receive("C:"..(now+450),"GUILD","Other")
+assert(not plans.general)
+db.disableBuffChat=nil
+db.disableBuffSync=true
+message(0,"Общий")
+assert(plans.general and not deferred)
+now=now+601
+tick()
+assert(not plans.general and not current[1])
+
+end
+run("FQA",addon)
+""")
+print("World buff UI, announcements, reminders, deduplication, cancellation, privacy and auras OK")

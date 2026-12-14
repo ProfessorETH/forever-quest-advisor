@@ -2649,7 +2649,7 @@ StaticPopupDialogs.FQA_ABANDON = {
 
 function planning.createSettings(header, anchor)
     local settings = CreateFrame("Frame", nil, header)
-    settings:SetSize(304, 374)
+    settings:SetSize(304, 409)
     settings:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
@@ -2745,8 +2745,14 @@ function planning.createSettings(header, anchor)
     hint:SetPoint("TOPLEFT", 13, -297)
     hint:SetTextColor(0.90, 0.75, 0.53)
     local ranks = control(settings, "", 284, planning.updateRanks)
-    ranks:SetPoint("BOTTOM", 0, 7)
+    ranks:SetPoint("BOTTOM", 0, 42)
+    local buffs = control(settings, "", 284, function()
+        settings:Hide()
+        addon.toggleBuffs(control,label,surface)
+    end)
+    buffs:SetPoint("BOTTOM",0,7)
     settings.refresh = function()
+        buffs.label:SetText(L("Мировые бафы"))
         ranks.label:SetText(L("Обновить ранги на панелях"))
         local db = ForeverQuestAdvisorDB or {}
         accept:SetChecked(db.autoAccept)
@@ -4350,6 +4356,10 @@ function planning.travelLeg(context, target)
         spot = mapPoint(source, e.x, e.y, context)
         coords = (source == 1411 and e.to == 1434 and L("Северная площадка") .. "  " or "") ..
             ("%.1f, %.1f"):format(e.x, e.y)
+    elseif e.kind == "Камень возвращения" then
+        coords = L("Используй камень из сумки")
+    elseif e.kind == "Портал" then
+        coords = L("Открой портал и войди в него")
     elseif e.kind == "Телепорт" then
         coords = L("Примени заклинание")
     end
@@ -4479,7 +4489,7 @@ function planning.drawGuide(context)
     end
     local first = route[1]
     local key = first and (first.id .. "/" .. (first.ready and "ready" or first.active and "work" or "new"))
-    if first and first.travelZone then key = key .. "/travel" end
+    if first and first.travelZone then key = key .. "/travel/" .. (first.leg and first.leg.key or "") end
     if first and first.active and not first.ready then
         key = key .. "/" .. (first.spot and first.spot.objective or (first.pending and first.pending[1]) or ""):gsub("%d+%s*/%s*%d+", "")
     end
@@ -4642,6 +4652,11 @@ function planning.updateLocalRoutePosition()
             end
         end
         return
+    end
+    if (planning.trip or (tab=="now" and arrival and arrival.leg)) and not InCombatLockdown() then
+        local side=UnitFactionGroup("player")
+        local changed=addon.checkTravelOptions(side=="Horde" and 2 or side=="Alliance" and 1 or 0)
+        if changed and not planning.trip then refreshCompact(); return end
     end
     if planning.trip and not InCombatLockdown() then
         local ctx = questContext(false)
@@ -5118,7 +5133,8 @@ end
 SLASH_FOREVERQUESTADVISOR1 = "/fqa"
 SlashCmdList.FOREVERQUESTADVISOR = function(command)
     local role = command:match("^role%s+(%S+)%s*$")
-    if command == "chat" then addon.Whispers.toggle()
+    if command == "buffs" then addon.toggleBuffs(control,label,surface)
+    elseif command == "chat" then addon.Whispers.toggle()
     elseif command == "tracker" then
         planning.setTrackerMode(replaceTracker() and "other" or "advisor")
     elseif command:match("^spec ") then
