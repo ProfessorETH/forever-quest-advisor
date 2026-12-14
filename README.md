@@ -39,7 +39,7 @@
 
 Встроенные база заданий и сканер аукциона работают самостоятельно. QuestieDB может дополнить метки, Auctionator — историю цен. Базовые функции доступны сразу после установки. На [CurseForge](https://www.curseforge.com/wow/addons/forever-quest-advisor) доступна публичная бета. Версия там может отставать от текущего кода в GitHub.
 
-В текущей базе на GitHub **5 006 заданий**, **2 026 с точками выдачи или сдачи**, **1 199 с точками целей** и **121 наблюдавшееся место фарма**. Метки взяты из игровых наблюдений. Если по заданию есть данные только об одном этапе, остальные точки появятся по мере подтверждения. [Как устроена база](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/project.md)
+В текущей базе на GitHub **5 394 заданий**, **2 571 с точками выдачи или сдачи**, **1 165 с точками целей** и **185 наблюдавшихся мест фарма**. Метки взяты из игровых наблюдений. Если по заданию есть данные только об одном этапе, остальные точки появятся по мере подтверждения. [Как устроена база](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/project.md)
 
 **English.** Quest priorities, map pins and gear comparisons for WoW Forever. Press **L** for the advisor, **M** for the atlas, and right-click a quest for directions.
 

@@ -157,6 +157,61 @@ local function noSecret(value)
     if not issecretvalue or not issecretvalue(value) then return value end
 end
 
+-- Count only identified single-creature loot windows while this goal is pending.
+-- No player or creature GUID is persisted.
+do
+    local recent, order = {}, {}
+    function planning.recordLoot()
+        if not GetLootSourceInfo or not GetLootSlotLink or not GetNumLootItems
+            or not ForeverQuestAdvisorDB or not planning.questDB.lootSources then return end
+        local guid, items = nil, {}
+        for slot = 1, noSecret(GetNumLootItems()) or 0 do
+            local source, _, extra = GetLootSourceInfo(slot)
+            source = noSecret(source)
+            if not source or extra or (guid and guid ~= source) then return end
+            guid = source
+            local link = noSecret(GetLootSlotLink(slot))
+            if link then
+                local item = tonumber(link:match("item:(%d+)"))
+                if item then items[item] = true end
+            elseif GetLootSlotType and noSecret(GetLootSlotType(slot)) == 1 then return end
+        end
+        if not guid or recent[guid] then return end
+        local npc = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+        if not npc or not planning.questDB.lootSources[npc] then return end
+        recent[guid] = true
+        order[#order+1] = guid
+        if #order > 200 then recent[table.remove(order,1)] = nil end
+        local db = ForeverQuestAdvisorDB
+        for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+            local q = C_QuestLog.GetInfo(i)
+            local id = q and not q.isHeader and noSecret(q.questID)
+            for _, e in ipairs(id and planning.questDB.objectives[id] or {}) do
+                if e[2] == "item" then
+                    for _, point in ipairs(e[5]) do
+                        if point[4] == npc then
+                            local obj = (C_QuestLog.GetQuestObjectives(id) or {})[e[1]]
+                            local live = obj and noSecret(obj.itemID)
+                            if obj and noSecret(obj.type) == "item" and not noSecret(obj.finished)
+                                and (not live or live == 0 or live == e[4]) and noSecret(obj.numRequired) == e[3]
+                                and (noSecret(obj.numFulfilled) or 0) < e[3] then
+                                db.lootCounts = db.lootCounts or {}
+                                local key = id..":"..e[4]..":"..npc
+                                local count = db.lootCounts[key] or {0,0}
+                                count[2] = count[2]+1
+                                if items[e[4]] then count[1] = count[1]+1 end
+                                db.lootCounts[key] = count
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+end
+
 local function playerRole()
     if not characterProfile then
         local className, class = UnitClass("player")
@@ -348,12 +403,19 @@ end
 function planning.objectiveLocations(id, context, db)
     local journal = C_QuestLog.GetQuestObjectives(id) or {}
     local points, cells = {}, {}
-    local function add(index, map, x, y, npcID, npc, observed)
+    local function add(index, map, x, y, npcID, npc, observed, sample, item)
         if not map or map <= 0 or not x or not y or x <= 0 or x > 100 or y <= 0 or y > 100 then return end
         local cell = ("%d:%d:%d:%d"):format(index, map, math.floor(x / 2), math.floor(y / 2))
         if cells[cell] then return end
         cells[cell] = true
         local point = mapPoint(map, x, y, context)
+        if sample and sample[4] and item then
+            point.lootKey = id..":"..item..":"..sample[4]
+            if sample[5] and sample[6] then
+                point.lootRate = ("~%d%% (%d/%d)"):format(math.floor(100*sample[5]/sample[6]+0.5),sample[5],sample[6])
+            end
+        end
+        point.itemGoal = noSecret(journal[index].type) == "item"
         point.objective = noSecret(journal[index].text)
         point.npcID, point.npc, point.approximate = npcID, npc, observed or nil
         points[#points + 1] = point
@@ -363,15 +425,29 @@ function planning.objectiveLocations(id, context, db)
         local required, fulfilled = noSecret(objective.numRequired), noSecret(objective.numFulfilled)
         return not required or required <= 0 or not fulfilled or fulfilled < required
     end
+    local itemTargets = {}
     for _, entry in ipairs(planning.questDB.objectives and planning.questDB.objectives[id] or {}) do
         local index, kind, amount, entity, positions = unpack(entry)
         local objective = journal[index]
         local actual = objective and noSecret(objective.type)
-        if pending(objective) and (actual == kind or (actual == "object" and kind == "gameObject"))
+        local live = objective and noSecret(objective.itemID)
+        if kind == "item" then itemTargets[index] = false end
+        if (kind ~= "item" or not live or live == 0 or live == entity)
+            and pending(objective) and (actual == kind or (actual == "object" and kind == "gameObject"))
             and noSecret(objective.numRequired) == amount then
+            if kind == "item" and #positions == 0 then itemTargets[index] = entity end
             for _, point in ipairs(positions) do
+                local source = kind == "item" and point[4]
+                local name = source and planning.questDB.lootSources[source] or nil
+                if name then
+                    local catalog = provider and (source > 0 and provider.Npc or source < 0 and provider.Object)
+                    local localized = catalog and catalog.name and catalog.name(math.abs(source))
+                    if source == 1907 then name = L("Нага-исследователь")
+                    elseif localized and localized ~= "" then name = localized end
+                    name = L(source > 0 and "Добыча: %s" or "Собери: %s"):format(name)
+                end
                 add(index, point[1], point[2] / 100, point[3] / 100,
-                    (kind == "monster" or kind == "talkTo") and entity or nil, nil, true)
+                    (kind == "monster" or kind == "talkTo") and entity or (source and source > 0 and source or nil), name, true, point, kind == "item" and entity)
             end
         end
     end
@@ -400,8 +476,11 @@ function planning.objectiveLocations(id, context, db)
                     local entity = entries[offset][1]
                     if pending(journal[index]) and entity then
                         if group == 3 then
-                            addEntities(index, provider.Item.npcDrops(entity), provider.Npc, true)
-                            addEntities(index, provider.Item.objectDrops(entity), provider.Object, false)
+                            local live = noSecret(journal[index].itemID)
+                            if itemTargets[index] == entity or (itemTargets[index] == nil and live == entity) then
+                                addEntities(index, provider.Item.npcDrops(entity), provider.Npc, true)
+                                addEntities(index, provider.Item.objectDrops(entity), provider.Object, false)
+                            end
                         else
                             addEntities(index, {entity}, group == 1 and provider.Npc or provider.Object, group == 1)
                         end
@@ -693,6 +772,25 @@ local function riverPoint(id, record, active, ready, context)
     return spot
 end
 
+-- Only verified deliveries. A recipe alone does not prove a quest accepts a traded item.
+planning.supplies = {
+    [716]={2868,"Аукцион или кузнец","5 бронзовых слитков","2 зернистых шлифовальных камня"},
+    [714]={4389,"Аукцион или инженер","1 железный слиток","1 золотое силовое ядро"},
+    [4244]={10561,"Аукцион или инженер","3 мифриловых слитка"},
+}
+function planning.supplyFor(id,active,ready,left)
+    if not active or ready or left<=0 then return end
+    local entry=planning.questDB.objectives and planning.questDB.objectives[id]
+    if not entry or #entry~=1 or entry[1][2]~="item" then return end
+    local item=entry[1][4]
+    if item==4304 or item==4234 or item==2318 then
+        return {item,"Аукцион или шкуры","Сними шкуры со зверей.","Или купи недостающее на ауке.",farm=true}
+    end
+    local spec=planning.supplies[id]
+    if not spec or item~=spec[1] then return end
+    return spec
+end
+
 local function makeQuest(id, info, context, allowNoSpot)
     local db = provider and provider.Quest
     if db and not db.Exists(id) then db = nil end
@@ -705,8 +803,9 @@ local function makeQuest(id, info, context, allowNoSpot)
     local ready = active and C_QuestLog.ReadyForTurnIn(id) == true
     local left, total, lines, pending = 0, 0, {}, {}
     if active then left, total, lines, pending = collectProgress(id) end
+    local supply=planning.supplyFor(id,active,ready,left)
     local spot, handIn, objectiveSpots
-    if active and not ready and left > 0 then objectiveSpots = planning.objectiveLocations(id, context, db) end
+    if active and not ready and not supply and left > 0 then objectiveSpots = planning.objectiveLocations(id, context, db) end
     if river then
         spot = riverPoint(id, river, active, ready, context)
         handIn = riverPoint(id, river, true, true, context)
@@ -728,6 +827,10 @@ local function makeQuest(id, info, context, allowNoSpot)
         end
     end
     if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
+    if supply then
+        spot,objectiveSpots=nil,nil
+        handIn=handIn or (observed and planning.observedPoint(observed[7],context))
+    end
     local guide = planning.questGuides[id]
     if active and not ready and guide and guide.patrol then
         objectiveSpots = {}
@@ -768,9 +871,9 @@ local function makeQuest(id, info, context, allowNoSpot)
     end
     return {
         id = id, title = title, level = level, active = active, ready = ready, left = left, total = total,
-        lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots,
+        lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots, supply=supply,
         xp = xp, gold = gold, group = group, minutes = minutes,
-        estimateLimited = not active and not handIn and not (objectives and #objectives > 0) or nil,
+        estimateLimited = not active and not handIn and not (objectives and objectives[1] and #objectives[1][5] > 0) or nil,
         cellarGuide = cellarGuide and not ready and L(cellarGuide), cellarRoute = cellarGuide and not ready and cellar or nil,
         fieldGuide = guide and not ready and L(active and guide.active or (not active and guide.start) or nil),
         observedStart = not active and observed and #observed[6] > 0,
@@ -1200,6 +1303,8 @@ function planning.localQuests(rows, context, guide)
                 local candidate = {}
                 for key, value in pairs(row) do candidate[key] = value end
                 current.npc, current.npcID, current.approximate = spot.npc, spot.npcID, spot.approximate
+                current.lootKey, current.lootRate = spot.lootKey, spot.lootRate
+                current.itemGoal = spot.itemGoal
                 current.objective = spot.objective
                 candidate.spot = current
                 candidate.minutes = math.max(0.35, row.minutes + (current.yards - spot.yards) / 540)
@@ -1242,6 +1347,17 @@ function planning.localQuests(rows, context, guide)
         route[#route + 1] = best
         last = best.spot
     end
+    if guide then
+        for _,row in ipairs(rows) do
+            if row.supply and (auctionOpen or planning.isNearby(row.handIn,context)
+                or (not row.handIn and planning.acceptedMaps[row.id]==context.map)) then
+                local copy={}
+                for k,v in pairs(row) do copy[k]=v end
+                copy.routeStep=#route+1
+                route[#route+1]=copy
+            end
+        end
+    end
     if guide and context.map and not (route[1] and route[1].escort) then
         for _, row in ipairs(rows) do
             if row.escort and not row.spot and planning.acceptedMaps[row.id] == context.map then
@@ -1258,6 +1374,7 @@ end
 
 function planning.routeAction(row)
     if not row.routeStep then return end
+    if row.supply then return L(row.supply[2]).."  "..(row.total-row.left).."/"..row.total end
     if row.escort then return L("Сопровождение") end
     local action = L(row.ready and "Сдать" or (row.active and "Выполнить" or "Взять"))
     local distance = row.spot.measured and math.floor(row.spot.yards * 0.9144 + 0.5)
@@ -3221,6 +3338,7 @@ nativeQuestPoint = function(id, context, includeMapPins)
 end
 
 function planning.questMapLocation(row, context)
+    if row.supply then return row.handIn and row.handIn.map end
     if not row.id then return end
     if row.active and row.cellarRoute then
         local guide = row.cellarRoute
@@ -3285,6 +3403,7 @@ local function updateCoordinates()
     if point then x, y = point:GetXY() end
     x, y = noSecret(x), noSecret(y)
     local target = destination and destination.spot
+    if planning.returning then target=planning.corpse end
     local currentText = L("Ты") .. "  " .. (x and y and coordinatePair(x * 100, y * 100) or "—")
     local targetText = target and (L("Цель") .. "  " .. coordinatePair(target.x, target.y))
     local coords = compact.coordinates
@@ -3327,9 +3446,81 @@ function addon.RouteTurn(map,x,y,reset)
     navigation.displayBearing=nil
 end
 
+-- A temporary bearing only. Never replace the player's pin or consume a guide step.
+function planning.corpsePoint()
+    local map=noSecret(C_Map.GetBestMapForUnit("player"))
+    for i=1,3 do
+        if not map or map<=0 then break end
+        local pos=noSecret(C_DeathInfo.GetCorpseMapPosition(map))
+        local player=pos and noSecret(C_Map.GetPlayerMapPosition(map,"player"))
+        if player then
+            local x,y=pos:GetXY()
+            local px,py=player:GetXY()
+            x,y,px,py=noSecret(x),noSecret(y),noSecret(px),noSecret(py)
+            if x and y and px and py and x>=0 and x<=1 and y>=0 and y<=1 and (x>0 or y>0) then
+                local width,height
+                if C_Map.GetMapWorldSize then width,height=C_Map.GetMapWorldSize(map) end
+                width,height=noSecret(width),noSecret(height)
+                local east,north,yards
+                if width and height and width>0 and height>0 then
+                    east,north=(x-px)*width,(py-y)*height
+                    yards=math.sqrt(east^2+north^2)
+                else
+                    local c,a=C_Map.GetWorldPosFromMapPos(map,player)
+                    local d,b=C_Map.GetWorldPosFromMapPos(map,pos)
+                    if a and b and c==d then
+                        local n,w=a:GetXY()
+                        local tn,tw=b:GetXY()
+                        if noSecret(n) and noSecret(w) and noSecret(tn) and noSecret(tw) then
+                            east,north=w-tw,tn-n
+                            yards=math.sqrt(east^2+north^2)
+                        end
+                    end
+                end
+                if yards then return {map=map,x=x*100,y=y*100,east=east,north=north,yards=yards} end
+            end
+        end
+        local info=C_Map.GetMapInfo(map)
+        map=info and info.parentMapID
+    end
+end
+
+-- Booty Bay and the Wild Shore are separated by a cliff. Use broad gates
+-- so leaving the tunnel off-centre never sends the player back inside.
+function planning.bayStep(row,map,pos)
+    if not row or not row.active or row.ready or row.travelZone or row.leg
+        or (row.id~=604 and row.id~=587 and row.id~=576)
+        or map~=1434 or not pos or not row.spot or row.spot.map~=1434 or row.spot.y<77 then return end
+    local x,y=pos:GetXY()
+    x,y=noSecret(x),noSecret(y)
+    if not x or not y then return end
+    x,y=x*100,y*100
+    if y>=74.1 and y<78.4 and x>=25.4 and x<28.95 then
+        return "По настилу к тоннелю",28.4,73.7
+    elseif y>=72.8 and y<74.1 and x>=26 and x<29.45 then
+        return "Через тоннель",29.3,72.4
+    elseif y>=71.8 and y<74.7 and x>=28.8 and x<31.4 then
+        return "Вправо к берегу"
+    elseif y>=74.7 and y<79.5 and x>=29 and x<33.7 then
+        return "По пляжу на юг"
+    end
+end
+
 local function updateNavigation()
+    if planning.returning then return end
     if not destination then return end
     local map, continent, world, mapPosition = playerLocation()
+    local gate,gx,gy
+    if not destination.manual and not destination.turns then
+        gate,gx,gy=planning.bayStep(destination.row,map,mapPosition)
+    end
+    if gate then
+        local x,y=mapPosition:GetXY()
+        navigation.point=gx and {east=(gx/100-x)*1.5,north=y-gy/100} or nil
+        if not gx then navigation.displayBearing=nil end
+        navigation.detail:SetText(L(gate))
+        return
+    end
     if addon.AutoRoad then addon.AutoRoad(destination,continent,world) end
     local turns=destination.turns
     local spot = turns and turns[1] or destination.spot
@@ -3417,6 +3608,29 @@ local function updateNavigation()
     if navigation.detail:GetText() ~= text then navigation.detail:SetText(text) end
 end
 
+function planning.refreshDeath()
+    if not navigation or not C_DeathInfo or not C_DeathInfo.GetCorpseMapPosition then return end
+    local dead=UnitIsDeadOrGhost and noSecret(UnitIsDeadOrGhost("player"))
+    if dead then
+        if not planning.returning then
+            planning.returning=true
+            navigation.displayBearing=nil
+        end
+        local point=not planning.corpseMuted and planning.corpsePoint() or nil
+        planning.corpse=point
+        navigation.point=point
+        if not point or point.yards<1 then navigation:Hide();return end
+        local meters=math.floor(point.yards*.9144+.5)
+        local text=L("Место смерти").."  "..L("%d м"):format(meters)
+        if navigation.detail:GetText()~=text then navigation.detail:SetText(text) end
+        navigation:Show()
+    elseif planning.returning then
+        planning.returning,planning.corpse,planning.corpseMuted=nil,nil,nil
+        navigation.point,navigation.displayBearing=nil,nil
+        if destination then navigation:Show();updateNavigation() else navigation:Hide() end
+    end
+end
+
 function planning.openGameMap(row, mapID)
     if InCombatLockdown() then
         if ToggleWorldMap then ToggleWorldMap() end
@@ -3462,7 +3676,7 @@ function planning.atlasQuests(mapID, requested)
             for _, objective in ipairs(row.objectiveSpots or {}) do
                 if objective.map == mapID then spot = objective; break end
             end
-            spot = spot or (row.active and (not row.ready or not row.handIn) and pins[row.id] or nil)
+            spot = spot or (not row.supply and row.active and (not row.ready or not row.handIn) and pins[row.id] or nil)
             local questMap = spot and mapID or row.mapID
             if not combat and not questMap and row.active and not row.spot then
                 questMap = GetQuestUiMapID and noSecret(GetQuestUiMapID(row.id))
@@ -3538,6 +3752,10 @@ startNavigation = function(row, followGuide)
         print(L("Куда дальше: открой маршрут после боя."))
         return
     end
+    if row.supply then
+        print(L(row.supply[2]).."  "..(row.pending[1] or ""))
+        return
+    end
     planning.cancelTrip()
     planning.followGuide = followGuide or nil
     local context = questContext(false)
@@ -3592,6 +3810,12 @@ end
 local ARRIVAL_HEIGHT = 91
 
 local function questInstructions(row)
+    if row.supply then
+        local spec=row.supply
+        local item=readItem(spec[1]) or (row.pending and row.pending[1]) or ("#"..spec[1])
+        if spec.farm and row.pending and row.pending[1] then item=row.pending[1] end
+        return {item, (spec.farm and "" or L("Для заказа").."  ")..L(spec[3]),spec[4] and L(spec[4]) or L("Отнеси заказчику")}
+    end
     if row.category == "farm" then return row.lines end
     if row.leg then return {row.leg.action, row.leg.coords, row.leg.nextStep} end
     if row.travelZone then
@@ -3601,6 +3825,18 @@ local function questInstructions(row)
     local spot = row.spot
     local place = spot and ((spot.npc and (spot.npc .. "  ") or "") .. coordinatePair(spot.x, spot.y))
     if row.ready then return {L("Сдай задание") .. (place and (" — " .. place) or ".")} end
+    if row.active and (row.id==604 or row.id==587 or row.id==576) then
+        local map,_,_,pos=playerLocation()
+        local gate=planning.bayStep(row,map,pos)
+        if gate then
+            local turn=gate=="По настилу к тоннелю" or gate=="Через тоннель"
+            return {L(gate),L(turn and "У кладбища направо к пляжу." or "Иди к лагерям пиратов."),
+                L(row.id==604 and "Бумаги на столах, ящиках, в лодке." or "Убивай пиратов на берегу.")}
+        elseif row.id==604 then
+            return {L("Бумаги на столах, ящиках, в лодке."),L("Проверь лагеря 29,80 и 27,82."),
+                row.pending and row.pending[1] or place}
+        end
+    end
     if row.fieldGuide and row.active then return {row.fieldGuide, place} end
     if not row.active and row.observedStart and not row.liveOffer then
         return {L("Здесь видели выдачу. Доступность для тебя не подтверждена.")}
@@ -3614,6 +3850,16 @@ local function questInstructions(row)
     if row.pending and #row.pending > 0 then
         local first = spot and spot.objective or row.pending[1]
         local lines = {first}
+        if spot and spot.lootKey then
+            local counts = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.lootCounts
+            local mine = counts and counts[spot.lootKey]
+            local rate = spot.lootRate or ""
+            if mine then rate = rate .. (rate ~= "" and "   " or "") .. L("У тебя: %d/%d"):format(mine[1], mine[2]) end
+            if rate ~= "" then lines[#lines+1] = rate end
+        end
+        if spot and spot.itemGoal and not spot.npc then
+            lines[#lines + 1] = L("Область поиска, источник не подтверждён")
+        end
         if place then lines[#lines + 1] = (spot.approximate and "~ " or "") .. place end
         for _, line in ipairs(row.pending) do
             if line ~= first then lines[#lines + 1] = line end
@@ -3647,7 +3893,10 @@ planning.atlasActions = {
             C_SuperTrack.SetSuperTrackedQuestID(row.id)
         end
     end,
-    describe = function(row) return row.cellarGuide or table.concat(questInstructions(row), "\n") end,
+    describe = function(row)
+        local text=row.cellarGuide or table.concat(questInstructions(row), "\n")
+        return row.supply and (L(row.supply[2]).."\n"..text) or text
+    end,
     story = planning.questStory,
     listXP = function(row) return xpCaption(row, 10, true) end,
     rewards = function(row) return questRewardCaption(row, 13, true) end,
@@ -3926,19 +4175,21 @@ drawCompact = function(rows, emptyMessage)
         card.drop:SetEnabled(not InCombatLockdown())
         local goals = questInstructions(arrival)
         card:SetPoint("TOPLEFT", 9, -43 - arrivalIndex * 36)
-        card.title:SetText(arrivalIndex == 0 and arrival.title or L(compact.detailKind == "guide" and "Следующий шаг" or "Что сделать"))
+        card.title:SetText(arrival.supply and L(arrival.supply[2]) or arrivalIndex == 0 and arrival.title or L(compact.detailKind == "guide" and "Следующий шаг" or "Что сделать"))
         local instructions = {}
         if not arrival.travelZone and arrival.cellarGuide then instructions[#instructions + 1] = arrival.cellarGuide end
         for i = 1, math.min(3 - #instructions, #goals) do instructions[#instructions + 1] = goals[i] end
         card.goal:SetText(table.concat(instructions, "\n"))
+        planning.fit(card.goal,295,3)
+        planning.fit(card.title,169)
         local showStory = compact.detailStoryID == arrival.id
         card.goal:SetShown(not showStory)
         card.story:SetShown(showStory)
         if showStory then card.story:SetStory(planning.questStory(arrival)) end
         card.storyButton.label:SetText(L(arrival.leg and (planning.trip and "Стоп" or "В путь") or showStory and "Цели" or "Описание"))
-        card.mapButton.label:SetText(L("На карте"))
+        card.mapButton.label:SetText(L(arrival.supply and "Аукцион" or "На карте"))
         local detailKind = compact.detailKind
-        card.status:SetText(arrival.leg and (planning.trip and L("В пути") or L("ПКМ — маршрут")) or arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
+        card.status:SetText(arrival.supply and L(arrival.supply.farm and "Снятие шкур" or "Отнеси заказчику") or arrival.leg and (planning.trip and L("В пути") or L("ПКМ — маршрут")) or arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
             (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
     end
     compact.arrival:SetShown(arrival ~= nil)
@@ -4075,6 +4326,7 @@ function planning.tripRoute(context)
     local trip = planning.trip
     if not trip then return end
     local step = trip.step
+    if planning.returning then return {step} end
     if UnitOnTaxi and UnitOnTaxi("player") then
         if destination and destination.transport then destination = nil; hideNavigation() end
         trip.key = nil
@@ -4162,6 +4414,7 @@ function planning.drawGuide(context)
         end
         compact.previousGuideID = first and first.id
     end
+    if planning.returning then advance=false end
     if advance and (not first or first.travelZone) then planning.followGuide = nil end
     if advance then
         -- Continue only after a deliberate right click on step one. Never replace
@@ -4237,7 +4490,7 @@ local function refreshCompact()
     for _, row in ipairs(rows) do
         row.escort = planning.isEscort(row)
         local pin = pins[row.id]
-        if pin and (not row.spot or (not row.ready and not planning.isNearby(row.spot, context))) then
+        if not row.supply and pin and (not row.spot or (not row.ready and not planning.isNearby(row.spot, context))) then
             local copy = {}
             for k, v in pairs(row) do copy[k] = v end
             copy.spot = pin
@@ -4275,6 +4528,7 @@ local function refreshCompact()
 end
 
 function planning.updateLocalRoutePosition()
+    if planning.returning then return end
     if planning.trip and not InCombatLockdown() then
         local ctx = questContext(false)
         local previousKey = planning.trip.key
@@ -4511,7 +4765,11 @@ local function createCompact()
     closeArrival:SetSize(22, 19)
     closeArrival:SetPoint("TOPRIGHT", -4, -3)
     local questMap = control(arrivalCard, "", 78, function()
-        if arrival and arrival.manualZone then addon.OpenAtlas(arrival.travelTarget, nil, planning.atlasActions)
+        if arrival and arrival.supply then
+            local id=arrival.supply[1]
+            local name=readItem(id)
+            if name then auctionSearch({id=id,name=name}) else print(L("Данные загружаются")) end
+        elseif arrival and arrival.manualZone then addon.OpenAtlas(arrival.travelTarget, nil, planning.atlasActions)
         elseif arrival then planning.openQuestMap(arrival) end
     end)
     questMap:SetHeight(22)
@@ -4671,6 +4929,14 @@ local function createCompact()
         end
     end)
     routeButton:SetScript("OnClick", function(_, button)
+        if planning.returning then
+            if button=="LeftButton" and not IsShiftKeyDown() then
+                planning.corpseMuted=true
+                GameTooltip_Hide()
+                hideNavigation()
+            end
+            return
+        end
         if not destination then return end
         if button == "LeftButton" and not IsShiftKeyDown() then
             GameTooltip_Hide()
@@ -4681,7 +4947,7 @@ local function createCompact()
         end
     end)
     navigation:SetScript("OnUpdate", function(_, delta)
-        if not destination then return end
+        if not destination and not planning.returning then return end
         updateArrow(delta)
     end)
     navigation:Hide()
@@ -4790,6 +5056,15 @@ mapBinding:SetScript("OnClick", addon.OpenCurrentMap)
 local events = CreateFrame("Frame")
 local routeElapsed, coordinatesElapsed, localRouteElapsed = 0, 0, 0
 events:SetScript("OnUpdate", function(_, delta)
+    if planning.returning then
+        routeElapsed=routeElapsed+delta
+        if routeElapsed>=.1 then
+            routeElapsed=0
+            planning.refreshDeath()
+            updateCoordinates()
+        end
+        return
+    end
     if not destination and not planning.trip and not (compact and compact:IsShown()) then return end
     if destination then
         routeElapsed = routeElapsed + delta
@@ -4810,7 +5085,7 @@ events:SetScript("OnUpdate", function(_, delta)
         planning.updateLocalRoutePosition()
     end
 end)
-for _, event in ipairs({"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+for _, event in ipairs({"PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
     "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_FINISHED", "QUEST_GREETING", "QUEST_PROGRESS", "QUEST_COMPLETE",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
     "AUCTION_HOUSE_SHOW", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
@@ -4926,6 +5201,11 @@ function planning.autoQuest(event)
 end
 
 events:SetScript("OnEvent", function(_, event, item)
+    if event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
+        planning.refreshDeath()
+        C_Timer.After(0,planning.refreshDeath)
+        return
+    end
     if event == "QUEST_ACCEPTED" and item then
         planning.acceptedMaps[item] = C_Map.GetBestMapForUnit("player")
     elseif (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and item then
@@ -4976,6 +5256,7 @@ events:SetScript("OnEvent", function(_, event, item)
     end
     if event == "AUCTION_HOUSE_CLOSED" then
         auctionOpen = false
+        C_Timer.After(0,refreshCompact)
         market.cancelNative()
         if market.newListings then market.invalidate() end
         local position = planning.auctionPanelPosition
@@ -5005,6 +5286,7 @@ events:SetScript("OnEvent", function(_, event, item)
     end
     if event == "AUCTION_HOUSE_SHOW" then
         auctionOpen = true
+        C_Timer.After(0,refreshCompact)
         ForeverQuestAdvisorDB = ForeverQuestAdvisorDB or {}
         ForeverQuestAdvisorDB.lastAuctionVisit = GetServerTime()
     end
@@ -5023,6 +5305,7 @@ events:SetScript("OnEvent", function(_, event, item)
         C_Timer.After(0, planning.applyMapBinding)
         planning.refreshMapPanel()
         createCompact()
+        planning.refreshDeath()
         compact:SetShown(replaceTracker())
         if replaceTracker() then setCompactExpanded(true) end
         updateCoordinates()
@@ -5101,3 +5384,9 @@ events:SetScript("OnEvent", function(_, event, item)
         render()
     end)
 end)
+
+do
+    local loot = CreateFrame("Frame")
+    loot:RegisterEvent("LOOT_OPENED")
+    loot:SetScript("OnEvent", planning.recordLoot)
+end

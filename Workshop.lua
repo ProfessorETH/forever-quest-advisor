@@ -219,21 +219,128 @@ function w.enchants(role,profile,level)
     end
     return result
 end
-function w.scan(level,eligible,upgrade,done,alive)
+-- Forever item tooltips: https://nether.wowhead.com/forever/tooltip/item/{id}
+-- Boss names (RU, EN) followed by item ID / minimum character level pairs.
+local dungeonItems={}
+do
+    local ru=GetLocale and GetLocale()=="ruRU"
+    local function drops(zone,russian,english,...)
+        local items={...}
+        for i=1,#items,2 do
+            dungeonItems[#dungeonItems+1]={zone,ru and russian or english,items[i],items[i+1]}
+        end
+    end
+    local zone5202=ru and "Мёртвые копи" or "The Deadmines"
+    drops(zone5202,"Эдвин ван Клиф","Edwin VanCleef",5191,19,5193,19,5202,17)
+    drops(zone5202,"Мистер Каюк","Mr. Smite",5192,17)
+    drops(zone5202,"Снид","Sneed",5194,18)
+    drops(zone5202,"Капитан Зеленямс","Captain Greenskin",5200,17,5201,17)
+    local zone6473=ru and "Пещеры Стенаний" or "Wailing Caverns"
+    drops(zone6473,"Лорд Питонас","Lord Pythas",6472,19,6473,18)
+    drops(zone6473,"Лорд Серпентис","Lord Serpentis",6469,19)
+    drops(zone6473,"Лорд Кобран","Lord Cobrahn",10410,17)
+    local zone6220=ru and "Крепость Тёмного Клыка" or "Shadowfang Keep"
+    drops(zone6220,"Верховный маг Аругал","Archmage Arugal",6324,23,6220,23)
+    drops(zone6220,"Барон Сребролен","Baron Silverlaine",6323,21)
+    drops(zone6220,"Командир воргенов Нандос","Wolf Master Nandos",3748,23)
+    local zone6903=ru and "Непроглядная Пучина" or "Blackfathom Deeps"
+    drops(zone6903,"Повелитель сумрака Келрис","Twilight Lord Kelris",1155,24,6903,23)
+    drops(zone6903,"Гхаму-ра","Ghamoo-ra",6907,22,6908,22)
+    local zone6687=ru and "Лабиринты Иглошкурых" or "Razorfen Kraul"
+    drops(zone6687,"Властитель Таранный Клык","Overlord Ramtusk",6687,29)
+    drops(zone6687,"Заклинательница земли Халмгар","Earthcaller Halmgar",6689,29)
+    drops(zone6687,"Агателос Свирепый","Agathelos the Raging",6691,30)
+    drops(zone6687,"Чарлга Остробок","Charlga Razorflank",6693,30)
+    local zone9454=ru and "Гномреган" or "Gnomeregan"
+    drops(zone9454,"Липкая муть","Viscous Fallout",9452,27,9454,27)
+    drops(zone9454,"Электрошокер 6000","Electrocutioner 6000",9448,29)
+    drops(zone9454,"Посол из клана Черного Железа","Dark Iron Ambassador",9456,30)
+    drops(zone9454,"Мекжинер Термоштепсель","Mekgineer Thermaplugg",9492,31)
+    local zone7710=ru and "Монастырь Алого ордена" or "Scarlet Monastery"
+    drops(zone7710,"Псарь Локси","Houndmaster Loksey",7710,31)
+    drops(zone7710,"Чародей Доан","Arcanist Doan",7711,34,7712,34,7714,34,7713,34)
+    drops(zone7710,"Герод","Herod",7717,37,7718,37,7719,37)
+    drops(zone7710,"Верховный инквизитор Вайтмейн","High Inquisitor Whitemane",7720,39,7721,39,7722,39)
+    drops(zone7710,"Командир Могрейн из Алого ордена","Scarlet Commander Mograine",7723,39,7724,39,7726,39)
+    drops(zone7710,"Волшебник Крови Талнос","Bloodmage Thalnos",7685,32,7684,30)
+    drops(zone7710,"Павший воитель","Fallen Champion",7689,30,7690,30,7691,30)
+    drops(zone7710,"Дознаватель Вишас","Interrogator Vishas",7682,29,7683,29)
+    drops(zone7710,"Железноспин","Ironspine",7686,30,7687,30,7688,30)
+    local zone10768=ru and "Курганы Иглошкурых" or "Razorfen Downs"
+    drops(zone10768,"Круглорыл","Ragglesnout",10758,37,10767,37,10768,37)
+    drops(zone10768,"Чумобрюх Гнилой","Plaguemaw the Rotting",10760,37,10766,37)
+    drops(zone10768,"Амненнар Хладовей","Amnennar the Coldbringer",10761,38,10762,38,10763,40,10764,39,10765,38)
+    drops(zone10768,"Мордреш Огненный Глаз","Mordresh Fire Eye",10769,36,10770,36,10771,36)
+    drops(zone10768,"Обжора","Glutton",10772,37,10774,37)
+    drops(zone10768,"Тутен'каш","Tuten'kash",10775,40,10776,37,10777,37)
+    local zone9409=ru and "Ульдаман" or "Uldaman"
+    drops(zone9409,"Иронайа","Ironaya",9407,37,9408,37,9409,37)
+    drops(zone9409,"Древний Хранитель Камня","Ancient Stone Keeper",9410,41,9411,41)
+    drops(zone9409,"Галганн Огнемолот","Galgann Firehammer",9412,42)
+    drops(zone9409,"Аркедас","Archaedas",9413,44,9418,44)
+    drops(zone9409,"Гримлок","Grimlok",9414,42,9415,42,9416,42)
+    local zone9641=ru and "Зул'Фаррак" or "Zul'Farrak"
+    drops(zone9641,"Анту'сул","Antu'sul",9379,45,9639,45,9640,45,9641,45)
+    drops(zone9641,"Темный жрец Шезз'зиз","Shadowpriest Sezz'ziz",9470,44,9473,44,9474,44,9475,44)
+    drops(zone9641,"Вождь Укорз Песчаная Плешь","Chief Ukorz Sandscalp",9476,45,9477,45,9478,45)
+    drops(zone9641,"Сержант Блай","Sergeant Bly",9480,43)
+    local zone17707=ru and "Мародон" or "Maraudon"
+    drops(zone17707,"Принцесса Терадрас","Princess Theradras",17710,49,17713,49,17714,49,17715,49,17707,49)
+    drops(zone17707,"Ремонтник Гизлок","Tinkerer Gizlock",17718,48,17719,48)
+    drops(zone17707,"Гнилопасть","Rotgrip",17732,48)
+    drops(zone17707,"Сель","Landslide",17737,48,17736,48)
+    drops(zone17707,"Селебрас Проклятый","Celebras the Cursed",17739,47,17740,47,17738,47)
+    drops(zone17707,"Ноксион","Noxxion",17745,46,17746,46,17744,46)
+    drops(zone17707,"Бритвохлест","Razorlash",17748,46,17749,46,17750,46,17751,46)
+    drops(zone17707,"Мешлок Жнец","Meshlok the Harvester",17741,46,17742,46)
+    drops(zone17707,"Лорд Злоязыкий","Lord Vyletongue",17752,45,17754,45,17755,45)
+    local zone10847=ru and "Затонувший храм" or "Sunken Temple"
+    drops(zone10847,"Тень Эраникуса","Shade of Eranikus",10828,51,10829,51,10833,51,10835,51,10836,51,10837,51,10847,52)
+    local zone11665=ru and "Глубины Чёрной горы" or "Blackrock Depths"
+    drops(zone11665,"Ок'тор Разрушитель","Ok'thor the Breaker",11662,49,11665,49)
+    drops(zone11665,"Горош Дервиш","Gorosh the Dervish",11726,52)
+    drops(zone11665,"Посол Огнехлыст","Ambassador Flamelash",11808,54)
+    drops(zone11665,"Император Дагран Тауриссан","Emperor Dagran Thaurissan",11815,53,11924,55)
+    drops(zone11665,"Повелитель големов Аргелмах","Golem Lord Argelmach",11819,54)
+    drops(zone11665,"Гнев'рел","Anger'rel",11925,52)
+    drops(zone11665,"Рок'рел","Doom'rel",11926,52,11927,52)
+    local zone12935=ru and "Верхняя часть пика Чёрной горы" or "Upper Blackrock Spire"
+    drops(zone12935,"Вождь Ренд Чернорук","Warchief Rend Blackhand",12590,58,12935,58)
+    drops(zone12935,"Пиростраж Созерцатель Углей","Pyroguard Emberseer",12926,56,12929,56)
+    drops(zone12935,"Джед Руновед","Jed Runewatcher",12930,55)
+    local zone13368=ru and "Стратхольм" or "Stratholme"
+    drops(zone13368,"Барон Ривендер","Baron Rivendare",13340,58,13345,58,13346,58,13349,58,13361,58,13368,57)
+    drops(zone13368,"Певчий Форрестен","Hearthsinger Forresten",13379,53)
+    drops(zone13368,"Архивариус Галфорд","Archivist Galford",13385,56)
+    drops(zone13368,"Каменный Гребень","Stonespine",13954,57)
+    local zone13953=ru and "Некроситет" or "Scholomance"
+    drops(zone13953,"Темный магистр Гандлинг","Darkmaster Gandling",13938,57,13944,57,13951,57,13953,57)
+    drops(zone13953,"Рас Снегошепот","Ras Frostwhisper",13952,57)
+    drops(zone13953,"Киртонос Глашатай","Kirtonos the Herald",13955,56,13956,56,13957,56)
+    local zone18391=ru and "Забытый Город" or "Dire Maul"
+    drops(zone18391,"Бессмер'тер","Immol'thar",18372,57,18385,57,18391,57)
+    drops(zone18391,"Чо'Раш Наблюдатель","Cho'Rush the Observer",18484,56)
+    drops(zone18391,"Капитан Давигром","Captain Kromcrush",18503,57,18505,57)
+    drops(zone18391,"Король Гордок","King Gordok",18523,58)
+end
+
+function w.scan(level,eligible,upgrade,done,alive,dungeon)
     local list,cache,index={}, {},1
-    local retry,queue,attempt={},a.crafts,0
+    local retry,queue,attempt={},dungeon and dungeonItems or a.crafts,0
     local function step()
         if not alive() then return end
         local count=0
         while index<=#queue and count<18 do
             local r=queue[index]
             index=index+1
-            if r[4]<=level+4 and eligible(r[3],level) then
+            if r[4]<=level+4 and (dungeon or eligible(r[3],level)) then
                 count=count+1
                 local name=C_Item.GetItemInfo(r[3])
                 local item,why
-                if name then item,why=upgrade(r[3],level,cache) end
-                if item then
+                if name and (not dungeon or eligible(r[3],level)) then item,why=upgrade(r[3],level,cache) end
+                if item and dungeon then
+                    list[#list+1]={gear=item,dungeon=r[1],boss=r[2],mats={}}
+                elseif item then
                     local mats={}
                     for i=5,#r do mats[#mats+1]=r[i] end
                     local known=learned(r[1])
@@ -355,6 +462,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
     end
     local function line(r)
         if r.owned then return "|cff76e4aa"..L("В сумке").."|r" end
+        if r.dungeon then return "|cff9fcbff"..L("Данжи").."|r" end
         if r.quest then return L(r.quest.active and "В журнале" or "Проверь доступность") end
         if r.auction then return L("Аукцион") end
         if r.gear and tab==1 then return L(r.known and "Крафт" or "Крафт ?") end
@@ -405,7 +513,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
         for _,f in ipairs({title,effect,info,cost,note,footer}) do f:SetText("") end
         local r=list[index]
         if not r then
-            title:SetText(waiting and "" or L(tab==6 and (next(w.skills()) and "Нет советов для текущего навыка" or "Открой окно профессии") or tab==3 and "Нет подходящих вещей без чар." or "Нет улучшений"))
+            title:SetText(waiting and "" or L(tab==6 and (next(w.skills()) and "Нет советов для текущего навыка" or "Открой окно профессии") or tab==3 and "Нет подходящих вещей без чар." or tab==7 and "Нет улучшений в базе данжей" or "Нет улучшений"))
             return
         end
         note:SetWordWrap(false);note:SetHeight(18)
@@ -452,7 +560,13 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
                 changes[i]=("%+g "):format(d.change)..d.label
             end
             info:SetText(table.concat(changes,"   "))
-            if r.quest then
+            if r.dungeon then
+                cost:SetText(r.dungeon)
+                note:SetWordWrap(true);note:SetHeight(84)
+                note:SetText(L("Босс").."   |cffffd18a"..r.boss.."|r\n"..L("Добыча не гарантирована"))
+                worn:SetText(L("Сейчас надето").."  "..(g.worn and g.worn[1] or GetInventoryItemLink("player",r.slot) or "-"))
+                verdict:SetText(L(g.level>UnitLevel("player") and "Выше уровня" or "Нужна группа"))
+            elseif r.quest then
                 cost:SetText(r.quest.title)
                 note:SetText(r.quest.note or r.quest.summary or line(r))
                 note:SetWordWrap(true);note:SetHeight(84)
@@ -469,7 +583,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
                     note:SetText(L(gap>0 and "Материалы дешевле" or "Купить дешевле").."   "..coins(math.abs(gap)))
                 end
             end
-            if not r.quest then
+            if not r.quest and not r.dungeon then
                 action.lookup=g
                 action.label:SetText(L("Поиск на аукционе").."   "..(r.auction and coins(g.price) or price(g.id)))
                 action:Show()
@@ -480,22 +594,22 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
             info:SetText(r.kit and C_Item.GetItemInfo(r.kit) or line(r))
             note:SetText(r.source and L("Особая награда") or L("Нажми на материал для поиска"))
         end
-        if not r.quest then footer:SetText(L("* Старые цены. Без оплаты работы.")) end
+        if not r.quest and not r.dungeon then footer:SetText(L("* Старые цены. Без оплаты работы.")) end
         if g and tab==1 then
             local best,value={},nil
             for _,other in ipairs(list) do
                 if other.slot==r.slot and other.gear.level<=UnitLevel("player") then
-                    local key=other.quest and 1 or other.auction and 2 or 3
+                    local key=other.dungeon and 4 or other.quest and 1 or other.auction and 2 or 3
                     if not best[key] then best[key]=other end
                     if other.tier==0 and other.cost and other.cost>0 and not other.quest and
                         (not value or other.gear.gain/other.cost>value.gear.gain/value.cost) then value=other end
                 end
             end
             local parts={}
-            for i,key in ipairs({"Задания","Аукцион","Крафт"}) do
+            for i,key in ipairs({"Задания","Аукцион","Крафт","Данжи"}) do
                 local b=best[i]
                 if b then
-                    local suffix=b.tier>0 and " ?" or ""
+                    local suffix=b.dungeon and "" or b.tier>0 and " ?" or ""
                     parts[#parts+1]=L(key)..(" +%.1f"):format(b.gear.gain)..suffix
                 end
             end
@@ -506,12 +620,13 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
                 for _,other in ipairs(list) do
                     if other.slot==r.slot and other.tier==0 then first=other;break end
                 end
-                if r==first then verdict:SetText(L("Максимальный прирост сейчас"))
+                if r.dungeon then verdict:SetText(L(g.level>UnitLevel("player") and "Выше уровня" or "Нужна группа"))
+                elseif r==first then verdict:SetText(L("Максимальный прирост сейчас"))
                 elseif r==value then verdict:SetText(L("Лучший прирост за золото"))
                 elseif first then verdict:SetText(L("Больше прирост").."  "..first.gear.name) end
             end
         end
-        if not r.auction and not r.quest then
+        if not r.auction and not r.quest and not r.dungeon then
             cost:SetText(r.source and L("Проверь источник и требования в подсказке.") or total and L("Материалы").."   "..coins(total)..(old and "*" or "") or L("Не хватает цен").."  "..missing)
             if r.plan then
                 note:SetText("")
@@ -535,7 +650,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
         for _,f in ipairs({title,effect,info,cost,footer,worn,verdict,action.label,switch.label}) do
             fit(f,330)
         end
-        fit(note,330,list[index] and list[index].quest and 5 or nil)
+        fit(note,330,list[index] and (list[index].quest or list[index].dungeon) and 5 or nil)
         for _,b in ipairs(ingredients) do if b:IsShown() then fit(b.label,156) end end
     end
     switch:SetScript("OnClick",function()
@@ -574,7 +689,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
             local all,plan={},w.planner()
             for _,r in ipairs(source) do
                 r.slot=slots[r.gear.equip][1]
-                if not r.quest then
+                if not r.quest and not r.dungeon then
                     r.cost,r.missing,r.old=w.quote(r)
                     r.plan=plan(r)
                     if r.plan then r.cost,r.old=r.plan.total,r.plan.old end
@@ -599,7 +714,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
         tab,page,index,list,source,serial,unknown=which,1,1,{},{},serial+1,0
         for i,b in ipairs(nav) do b.fill:SetColorTexture(i==which and .35 or .16,i==which and .23 or .11,.07,1) end
         local token=serial
-        waiting=tab==1 or tab==2
+        waiting=tab==1 or tab==2 or tab==7
         local function alive() return box:IsShown() and token==serial end
         render()
         if tab==6 then
@@ -610,18 +725,20 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
             local role,profile=roleFn()
             source=w.enchants(role,profile,UnitLevel("player"))
         else
-            local pending=tab==1 and 2 or 1
+            local pending=tab==1 and 3 or 1
             waiting=true
             local function finish()
                 if not alive() then return end
                 pending=pending-1;waiting=pending>0;panel.filterGear()
             end
-            w.scan(UnitLevel("player"),planning.marketEligible,upgrade,function(items,n)
+            local function append(items,n)
                 if not alive() then return end
-                unknown=n
+                unknown=unknown+n
                 for _,r in ipairs(items) do source[#source+1]=r end
                 finish()
-            end,alive)
+            end
+            if tab==1 or tab==7 then w.scan(UnitLevel("player"),planning.marketEligible,upgrade,append,alive,true) end
+            if tab~=7 then w.scan(UnitLevel("player"),planning.marketEligible,upgrade,append,alive) end
             if tab==1 then
                 collect(function(quests)
                     if not alive() then return end
@@ -634,8 +751,8 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
         end
         panel.filterGear()
     end
-    for i,name in ipairs({"Сравнить","Крафт","Чары","Аукцион","Задания","Обучение"}) do
-        nav[i]=btn(L(name),107,9+(i-1)*112,7,function() panel.openGear(i) end)
+    for i,name in ipairs({"Сравнить","Крафт","Чары","Аукцион","Задания","Обучение","Данжи"}) do
+        nav[i]=btn(L(name),92,9+(i-1)*96,7,function() panel.openGear(i) end)
     end
     btn("<",38,10,326,function() if page>1 then shopping=false;page=page-1;index=page*5-4;render() end end)
     btn(">",38,274,326,function() if page*5<#list then shopping=false;page=page+1;index=page*5-4;render() end end)

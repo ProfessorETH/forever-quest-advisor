@@ -188,6 +188,9 @@ function chat.receive(_,event,text,name,_,_,_,_,_,channelID,_,_,_,guid)
         if open then chat.draw(atEnd or mine) end
     end
     chat.updateBadge()
+    if not sender and not mine and not open and thread.unread>0 then
+        chat.notify(name,thread.unread)
+    end
 end
 
 events:SetScript("OnEvent",function(self,event,...)
@@ -253,31 +256,89 @@ local function input(f,x,y,w,limit)
     return e
 end
 
+local function band(f,x,y,width,height,r,g,b)
+    local t=f:CreateTexture(nil,"ARTWORK")
+    t:SetPoint("TOPLEFT",x,-y)
+    t:SetSize(width,height)
+    t:SetColorTexture(r,g,b,1)
+    return t
+end
+
+-- Keep private text inside the conversation. Reuse one card for bursts.
+function chat.notify(who,count)
+    local card=chat.notice
+    if not card then
+        card=CreateFrame("Button",nil,UIParent)
+        chat.notice=card
+        card:SetSize(258,54)
+        card:SetPoint("TOPLEFT",UIParent,"TOPLEFT",24,-26)
+        card:SetFrameStrata("FULLSCREEN_DIALOG")
+        card:SetClampedToScreen(true)
+        fill(card,.073,.064,.055)
+        band(card,0,0,3,54,.36,.83,.68)
+        band(card,3,0,255,1,.65,.46,.21)
+        local icon=card:CreateTexture(nil,"ARTWORK")
+        icon:SetPoint("LEFT",12,0)
+        icon:SetSize(30,30)
+        icon:SetTexture("Interface\\Icons\\INV_Letter_15")
+        card.sender=text(card,53,10,193,"GameFontNormal")
+        card.sender:SetWordWrap(false)
+        card.meta=text(card,53,30,193,"GameFontHighlightSmall")
+        card:RegisterForClicks("LeftButtonUp","RightButtonUp")
+        card:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        card:SetScript("OnClick",function(self,key)
+            self:Hide()
+            if key=="RightButton" or not enabled() then return end
+            chat.onlyFriends,chat.showRooms,chat.editRooms=false,false,false
+            chat.offset=0
+            if chat.frame and chat.frame:IsShown() then
+                chat.openDirect(self.who)
+            else chat.active=self.who;chat.toggle() end
+        end)
+        card:SetScript("OnUpdate",function(self,dt)
+            if self:IsMouseOver() then return end
+            self.left=self.left-dt
+            if self.left<=0 then self:Hide()
+            else self:SetAlpha(math.min(1,self.left*2)) end
+        end)
+    end
+    card.who,card.left=who,8
+    card.sender:SetText(who)
+    card.meta:SetText(L("Личные сообщения").."   |cff70dfba"..count.."|r")
+    card:SetAlpha(1)
+    card:Show()
+    card:Raise()
+end
+
 local function build()
     local f=CreateFrame("Frame","FQAWhispersFrame",UIParent)
     f:Hide()
     chat.frame=f
     f:SetSize(710,462)
-    f:SetPoint("CENTER")
-    f:SetFrameStrata("DIALOG")
+    local pos=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.chatPosition
+    if type(pos)=="table" and type(pos.x)=="number" and type(pos.y)=="number" then
+        f:SetPoint("TOPLEFT",UIParent,"TOPLEFT",pos.x,pos.y)
+    else
+        f:SetPoint("TOPLEFT",UIParent,"TOPLEFT",24,-105)
+    end
+    f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart",f.StartMoving)
-    f:SetScript("OnDragStop",f.StopMovingOrSizing)
+    f:SetScript("OnDragStop",function(self)
+        self:StopMovingOrSizing()
+        ForeverQuestAdvisorDB.chatPosition={x=self:GetLeft(),y=self:GetTop()-UIParent:GetHeight()}
+    end)
     fill(f,.105,.083,.072)
-    local function stripe(x,y,w,h,r,g,b)
-        local t=f:CreateTexture(nil,"ARTWORK")
-        t:SetPoint("TOPLEFT",x,-y)
-        t:SetSize(w,h)
-        t:SetColorTexture(r,g,b,1)
-    end
-    stripe(0,0,710,2,.73,.51,.22)
-    stripe(228,3,1,458,.30,.23,.15)
-    stripe(10,42,210,1,.4,.29,.16)
+    band(f,0,0,710,2,.80,.58,.28)
+    band(f,228,3,1,458,.30,.23,.15)
+    band(f,10,42,210,1,.4,.29,.16)
+    band(f,238,42,461,1,.4,.29,.16)
+    band(f,0,461,710,1,.50,.35,.17)
     table.insert(UISpecialFrames,"FQAWhispersFrame")
-    text(f,14,13,214,"GameFontNormalLarge"):SetText(L("Сообщения"))
+    text(f,14,11,205,"GameFontNormalLarge"):SetText("|TInterface\\Icons\\INV_Letter_15:20:20|t  "..L("Сообщения"))
     local title=text(f,245,8,286,"GameFontNormal")
     title:SetWordWrap(false)
     local presence=text(f,245,25,296,"GameFontHighlightSmall")
@@ -307,6 +368,7 @@ local function build()
     local function read()
         local t=chat.threads[chat.active]
         if t then t.unread=0 end
+        if chat.notice and chat.notice.who==chat.active then chat.notice:Hide() end
         chat.list()
         chat.updateBadge()
     end
@@ -327,7 +389,8 @@ local function build()
             if not b then
                 b=CreateFrame("Frame",nil,content)
                 b.bg=fill(b,.2,.15,.1)
-                b.body=text(b,10,8,342)
+                b.edge=b:CreateTexture(nil,"ARTWORK")
+                b.body=text(b,12,9,342)
                 b.body:SetNonSpaceWrap(true)
                 b.clock=text(b,10,0,48,"GameFontHighlightSmall")
                 b.clock:ClearAllPoints()
@@ -344,7 +407,12 @@ local function build()
             b.body:SetText(m.sender and ("|cffffce82"..m.sender.."|r\n"..m.text) or m.text)
             local w=math.min(342,math.max(66,math.ceil(b.body:GetUnboundedStringWidth())+2))
             b.body:SetWidth(w)
-            b:SetSize(w+20,b.body:GetStringHeight()+32)
+            b:SetSize(w+24,b.body:GetStringHeight()+32)
+            b.edge:ClearAllPoints()
+            b.edge:SetPoint(corner,b,corner,0,0)
+            b.edge:SetSize(2,b:GetHeight())
+            if m.mine then b.edge:SetColorTexture(.31,.77,.63,1)
+            else b.edge:SetColorTexture(.82,.59,.29,1) end
             b.clock:SetText(m.time)
             b:Show()
             y=y+b:GetHeight()+7
@@ -391,6 +459,11 @@ local function build()
         name:SetText("")
         name:ClearFocus()
         chat.list()
+    end
+    function chat.openDirect(who)
+        switch(1)
+        selectName(who)
+        f:Raise()
     end
     local all=button(f,10,87,47,26,L("Все"),function() switch(1) end)
     local friends=button(f,59,87,83,26,"",function() switch(2) end)
@@ -532,16 +605,19 @@ local function build()
         else print(L("Не удалось отправить. Ответь через обычный чат.")) end
     end
     entry:SetScript("OnEnterPressed",send)
-    button(f,603,418,96,32,L("Отправить"),send)
+    local sendButton=button(f,603,418,96,32,L("Отправить"),send)
+    sendButton.bg:SetColorTexture(.09,.34,.28,1)
     button(f,548,7,109,28,L("Выключить"),function()
         ForeverQuestAdvisorDB.whispers=nil
         chat.listen(false)
+        if chat.notice then chat.notice:Hide() end
         chat.active,chat.threads,chat.order,chat.offset=nil,{},{},0
         chat.updateBadge()
         reset()
         f:Hide()
     end)
     f:SetScript("OnShow",function()
+        f:Raise()
         name:SetText("")
         chat.refreshFriends()
         reset()

@@ -116,9 +116,23 @@ C_Timer={After=function(t,f) f() end}
 ForeverQuestAdvisorDB={marketSnapshot={[10]={price=500,at=10}}}
 local plan={slotNames={[5]="Chest"},marketEligible=function()return false end}
 local g={id=10,gain=2,level=40,equip="robe",name="Robe",priceFresh=true,price=500}
+local dungeonRows
+local function candidate(id) return id==10762 or id==9470 or id==17740 end
+local function score(id)
+ return {id=id,gain=4,level=id==10762 and 38 or 44,equip="robe",name="Drop"}
+end
+w.scan(42,candidate,score,function(rows) dungeonRows=rows end,function() return true end,true)
+assert(#dungeonRows==2 and dungeonRows[1].gear.id==10762)
+assert(dungeonRows[1].boss=="Amnennar the Coldbringer" and dungeonRows[2].dungeon=="Zul'Farrak")
+w.scan(42,candidate,score,function() error("stale callback") end,function() return false end,true)
 local delayed
-local t,b=w.mount(panel,btn,frame,noop,tostring,noop,plan,function()return "fire",{class="MAGE",tree=2} end,noop,frame(),
+local t,b=w.mount(panel,btn,frame,noop,tostring,noop,plan,function()return "fire",{class="MAGE",tree=2} end,score,frame(),
 function() return {g} end,function(done) delayed=done;done({{title="Quest",active=true,upgrade=g}}) end,{robe={5}},noop,noop)
+plan.marketEligible=candidate
+panel.openGear(7);panel.openGear(1)
+plan.slotFilter=8;panel.filterGear();plan.slotFilter=nil
+plan.marketEligible=function()return false end
+print("Dungeon boss, future level, cancellation and slot filtering OK")
 panel.openGear(1);panel.openGear(2);panel.openGear(3);panel.openGear(4);panel.openGear(5)
 assert(w.effect({spell=13746}):find("60"))
 local x={gear=g,known=false,kind="Проверь рецепт",slot=5,cost=100,order=1}

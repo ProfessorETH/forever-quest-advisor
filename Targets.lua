@@ -39,6 +39,26 @@ local function rebuildTargets()
             local objectives = publicTable(C_QuestLog.GetQuestObjectives(quest))
             local mapped = db and db.objectives(quest)
             local creatures = mapped and mapped[1]
+            -- Link item goals by quest, objective, item and creature, never by similar names.
+            local dbRows = addon.questDB and addon.questDB.objectives[quest]
+            for _, e in ipairs(dbRows or {}) do
+                local goal = objectives and publicTable(objectives[e[1]])
+                if e[2] == "item" and goal and readable(goal.type) == "item" and readable(goal.finished) == false
+                    and readable(goal.numRequired) == e[3] then
+                    local item, count = readable(goal.itemID), readable(goal.numFulfilled)
+                    if count and count < e[3] and (not item or item == 0 or item == e[4]) then
+                        local indexed = {}
+                        for _, point in ipairs(e[5]) do
+                            local npc = point[4]
+                            if npc and npc > 0 and not indexed[npc] then
+                                indexed[npc] = true
+                                local rate = point[6] and (" ~%d%% (%d/%d)"):format(math.floor(100*point[5]/point[6]+0.5),point[5],point[6]) or ""
+                                indexTarget(byCreature,npc,{title=title,total=e[3],count=count,loot=rate})
+                            end
+                        end
+                    end
+                end
+            end
             local kills = {}
             for _, row in ipairs(objectives or {}) do
                 row = publicTable(row)
@@ -89,7 +109,8 @@ local function addTargetDetails(tooltip, data)
             if not seen[row] then
                 seen[row] = true
                 local progress = row.total and row.count and ("%d/%d"):format(row.count, row.total) or ""
-                tooltip:AddDoubleLine(addon.L("Убить") .. "  -  " .. row.title, progress, 1, 0.78, 0.43, 0.62, 0.91, 0.78)
+                local label = row.loot and addon.L("Добыча: %s"):format(row.title) .. row.loot or addon.L("Убить") .. "  -  " .. row.title
+                tooltip:AddDoubleLine(label, progress, 1, 0.78, 0.43, 0.62, 0.91, 0.78)
             end
         end
     end

@@ -1,11 +1,13 @@
 import { writeFile } from "node:fs/promises";
 
-const revision = "af8630288080eb3b65c1f131ed19fe21afec1a98";
+const revision = "43c4fad7a951768df74451aa78a1afc411db26d8";
 const root = `https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/${revision}/data/wowf`;
 const builds = ["1.60.1.71309", "1.60.1.71346"];
-const historicalBuilds = ["1.60.1.70790", "1.60.1.70959", "1.60.1.71037", "1.60.1.71091", "1.60.1.71139"];
+const historicalBuilds = ["1.60.1.70790", "1.60.1.70840", "1.60.1.70862", "1.60.1.70888", "1.60.1.70938", "1.60.1.70959", "1.60.1.71037", "1.60.1.71091", "1.60.1.71139"];
 const quests = {}, entities = {}, farms = {};
 const sightings = {}, drops = new Map(), progress = {}, displays = {};
+const samples = new Map();
+const sources = {}, names = {};
 const sides = {Alliance: 1, Horde: 2};
 const farmMaterials = [2589, 2592, 4306, 4338, 14047, 7067, 7068, 7070, 7079, 7080, 7082];
 const integer = value => Number.isSafeInteger(value) && value > 0;
@@ -27,9 +29,9 @@ function addPositions(cells, positions) {
 
 async function loadBuild(build) {
     return Promise.all(
-        ["quests.enUS", "npcs", "creatures", "objectives", "loot", "creature_details.enUS"].map(async file => {
+        ["quests.enUS", "npcs", "creatures", "objectives", "loot", "creature_details.enUS", "object_details.enUS"].map(async file => {
         const response = await fetch(`${root}/${build}/${file}.json`);
-            if (response.status === 404 && file === "creature_details.enUS") return {};
+            if (response.status === 404 && file.endsWith("_details.enUS")) return {};
         if (!response.ok) throw new Error(`${file} for ${build}: HTTP ${response.status}`);
         const json = await response.json();
             if (json.meta?.license !== "CC BY 4.0" || json.meta.schemaVersion !== 1) {
@@ -80,7 +82,7 @@ function addFarm(source, entry, creatures) {
 const recent = await Promise.all(builds.map(loadBuild));
 for (const [catalog] of recent) Object.assign(quests, catalog.quests);
 for (const build of [...builds].reverse().concat([...historicalBuilds].reverse())) {
-    const [questFile, npcFile, creatures, objectives, loot, details] = recent[builds.indexOf(build)] ?? await loadBuild(build);
+    const [questFile, npcFile, creatures, objectives, loot, details, objects] = recent[builds.indexOf(build)] ?? await loadBuild(build);
     for (const [id, creature] of Object.entries(details.creatures ?? {})) {
         if (displays[id]) continue;
         const display = (creature.displays ?? []).filter(entry => integer(entry.displayId))
@@ -105,10 +107,36 @@ for (const build of [...builds].reverse().concat([...historicalBuilds].reverse()
     for (const [source, entry] of Object.entries(loot.sources)) {
         if (!/^(npc|object):\d+\|/.test(source)) continue;
         addFarm(source, entry, creatures.creatures);
+        const [kind, rawId] = source.split("|")[0].split(":");
+        const actor = (kind === "npc" ? 1 : -1) * Number(rawId);
+        if (!Number.isSafeInteger(actor) || !actor) continue;
+        const name = (actor > 0 ? creatures.creatures[rawId] : objects.objects?.[rawId])?.name;
+        if (name) names[actor] ??= name;
         for (const [item, record] of Object.entries(entry.items ?? {})) {
             if (record.drops > 0) {
-                if (!drops.has(item)) drops.set(item, new Map());
-                addPositions(drops.get(item), entry.positions);
+                const keys = Object.entries(entry.quests ?? {})
+                    .filter(([id, q]) => q.items?.[item]?.drops > 0 && (!questFile.quests[id] || matchesQuest(id, questFile.quests))
+                        && quests[id]?.objectives?.some(o => o.type === "item" && String(o.objectId) === item))
+                    .map(([id]) => id + ":" + item);
+                if (!keys.length) continue;
+                for (const key of keys) {
+                    const q = entry.quests[key.split(":")[0]];
+                    const hits = q.items[item].drops;
+                    if (actor < 0 || !source.endsWith("|quest") || !integer(q.windows) || !integer(hits) || hits > q.windows) continue;
+                    const sampleKey = key + ":" + actor;
+                    const counts = samples.get(sampleKey) ?? [0, 0];
+                    counts[0] += hits;
+                    counts[1] += q.windows;
+                    samples.set(sampleKey, counts);
+                }
+                const cells = new Map();
+                addPositions(cells, entry.positions);
+                for (const key of keys) for (const [cell, point] of cells) {
+                    if (!drops.has(key)) drops.set(key, new Map());
+                    const bucket = drops.get(key);
+                    if (!bucket.has(cell)) bucket.set(cell, new Map());
+                    bucket.get(cell).set(actor, point);
+                }
             }
         }
     }
@@ -172,10 +200,22 @@ for (const [id, quest] of Object.entries(quests)) {
         let entity;
         if (type === "monster" || type === "talkTo") entity = objectId;
         if (type === "gameObject") entity = -objectId;
-        const related = type === "item" ? drops.get(String(objectId)) : sightings[entity];
-        const cells = new Map(related);
-        for (const [cell, point] of observed ?? []) cells.set(cell, point);
-        if (!cells.size) continue;
+        const related = type === "item" ? drops.get(id + ":" + objectId) : sightings[entity];
+        const cells = new Map(type === "item" ? undefined : related);
+        if (type === "item") {
+            for (const [cell, actors] of related ?? []) {
+                const [actor, point] = actors.entries().next().value;
+                if (actors.size === 1 && names[actor]) {
+                    sources[actor] = names[actor];
+                    const sample = samples.get(id + ":" + objectId + ":" + actor);
+                    cells.set(cell, [...point, actor, ...(sample?.[1] >= 10 ? sample : [])]);
+                } else if (observed?.has(cell)) cells.set(cell, observed.get(cell));
+            }
+        }
+        for (const [cell, point] of observed ?? []) {
+            if (type !== "item" || !cells.has(cell)) cells.set(cell, point);
+        }
+        if (!cells.size && type !== "item") continue;
         (objectiveRows[id] ??= []).push([index, type, amount, objectId, [...cells.values()]]);
     }
 }
@@ -186,6 +226,7 @@ for (const rows of Object.values(objectiveRows)) {
         if (type === "monster" || type === "talkTo") modelIDs.add(String(id));
     }
 }
+for (const key of Object.keys(sources)) if (+key > 0) modelIDs.add(key);
 const models = Object.fromEntries([...modelIDs].filter(id => displays[id]).map(id => [id, displays[id]]));
 const lines = [
     "-- Generated by release/Import-QuestDB.mjs.",
@@ -198,6 +239,7 @@ const lines = [
         .map(pos => `{${pos}}`).join(", ")}}}`),
     ...section("objectives", objectiveRows, rows => `{${rows.map(([index, type, amount, entity, points]) =>
         `{${index}, ${quote(type)}, ${amount}, ${entity}, {${points.map(pos => `{${pos}}`).join(", ")}}}`).join(", ")}}`),
+    ...section("lootSources", sources, quote),
     ...section("models", models, id => id),
     "addon.questDB.farms = {",
     ...Object.values(farms).map(({row}) => `    {${row.join(", ")}},`),
@@ -221,7 +263,7 @@ if (process.argv.includes("--coverage")) {
         for (const entity of turnIns) for (const point of included[entity].places.values()) countPoint("turnIns", id, point);
         for (const [index, objective] of (quests[id].objectives ?? []).entries()) {
             const found = objectiveRows[id]?.find(located => located[0] === index + 1);
-            if (found) for (const point of found[4]) countPoint("objectives", id, point);
+            if (found?.[4].length) for (const point of found[4]) countPoint("objectives", id, point);
             else missing.set(objective.type, (missing.get(objective.type) ?? 0) + 1);
         }
     }

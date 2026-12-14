@@ -1,11 +1,13 @@
-## 0.1.0-beta.56
+## 0.1.0-beta.57
 
-- В разделе «Шмот» → «Чары» появились восемь накладок на силу заклинаний и силу атаки. Подбор учитывает роль, уровень героя и уровень вещи. Накладки на выносливость остались в списке.
-- Для груди, ног, рук и ступней без чар показаны бонусы подходящей накладки. Более слабые подходящие варианты из сумок отмечены «В сумке».
-- Для обновления цен накладок запустите полный скан у аукциониста.
+- Гид показывает источники квестовой добычи и отличает их от примерной области поиска. При наведении на подходящего моба виден прогресс задания.
+- Оценка выпадения сопровождается размером выборки. «У тебя» считает окна добычи с нужным предметом среди распознанных окон одного моба. Данные хранятся на персонаже.
+- На карте нажмите ПКМ по принятому заданию для маршрута или отказа с подтверждением. Shift + ПКМ сразу ставит метку.
+- Обновлены маршруты, подсказки для возвращения к телу, уведомления о сообщениях и рекомендации экипировки из подземелий.
 
 ### English
 
-- Gear → Enchants now includes eight spell power and attack power armor kits. Suggestions account for role, character level and item level. Stamina kits remain available.
-- Check bonuses for unenchanted chest, legs, hands and feet. Lower-tier options you already carry are marked “In bags”.
-- Run a full auction scan to refresh kit prices.
+- Quest item sources and search areas are now distinguished. Hover over a known source to see quest progress.
+- Drop estimates include sample sizes. “Yours” counts identified single-creature loot windows containing the item out of eligible windows. Counts stay on your character.
+- Right-click an active quest on the map for directions or a confirmed abandon action. Shift + right-click sets a waypoint.
+- Updated routes, corpse navigation, whisper notifications and dungeon gear suggestions.

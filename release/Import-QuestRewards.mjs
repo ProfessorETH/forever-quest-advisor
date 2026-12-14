@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 
-const revision = "af8630288080eb3b65c1f131ed19fe21afec1a98";
+const revision = "43c4fad7a951768df74451aa78a1afc411db26d8";
 const root = `https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/${revision}/data/wowf`;
 const builds = ["1.60.1.71309", "1.60.1.71346"];
 const datasets = await Promise.all(builds.map(async build => {

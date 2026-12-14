@@ -291,6 +291,46 @@ local function place(marker, x, y)
     marker:SetPoint("CENTER", atlas.art, "TOPLEFT", atlas.art:GetWidth() * x, -atlas.art:GetHeight() * y)
 end
 
+-- Only thin the display. Navigation still follows every surveyed road node.
+function addon.AtlasTurnLayout(turns,map,width,height)
+    local marks={}
+    if not turns or not map or width<=0 or height<=0 then return marks end
+    local continent,north,west,south,east
+    if turns[1] and turns[1].node then
+        local c,a=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(0,0))
+        local _,b=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(1,1))
+        if not a or not b then return marks end
+        continent=c
+        north,west=a:GetXY()
+        south,east=b:GetXY()
+        if north==south or west==east then return marks end
+    end
+    for i,p in ipairs(turns) do
+        local x,y,number
+        if p.node then
+            if continent and p.continent==continent and p.world then
+                local n,w=p.world:GetXY()
+                x,y=(w-west)/(east-west),(n-north)/(south-north)
+            end
+        elseif p.map==map and p.x and p.y then
+            x,y,number=p.x/100,p.y/100,i
+        end
+        if x and y and x>=0 and x<=1 and y>=0 and y<=1 then
+            x,y=x*width,y*height
+            local clear=true
+            for _,m in ipairs(marks) do
+                local gap=(number or m.number) and 25 or 13
+                if (x-m.x)^2+(y-m.y)^2<gap*gap then clear=false;break end
+            end
+            if clear then
+                marks[#marks+1]={x=x,y=y,number=number}
+                if #marks==48 then break end
+            end
+        end
+    end
+    return marks
+end
+
 local function hdEnabled()
     return ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.atlasHD and ForeverQuestAdvisorHD
 end
@@ -1161,6 +1201,83 @@ local function selectQuest(row, navigate, fromList)
     drawList()
 end
 
+local function questClick(row, mouse, fromList)
+    if not row then return end
+    if mouse ~= "RightButton" or IsShiftKeyDown() or not row.active or InCombatLockdown() then
+        return selectQuest(row, mouse == "RightButton", fromList)
+    end
+    local q = C_QuestLog
+    local index = q.GetLogIndexForQuestID(row.id)
+    local entry = index and index > 0 and q.GetInfo(index)
+    if not entry or entry.questID ~= row.id or entry.isHeader
+        or (q.CanAbandonQuest and not q.CanAbandonQuest(row.id)) then
+        return selectQuest(row, true)
+    end
+    local menu = atlas.questMenu
+    if not menu then
+        menu = CreateFrame("Frame", nil, atlas)
+        atlas.questMenu = menu
+        menu:SetSize(236, 88)
+        menu:SetFrameStrata("TOOLTIP")
+        menu:SetClampedToScreen(true)
+        menu:EnableMouse(true)
+        fill(menu, "BACKGROUND", {0.11, 0.075, 0.04, 1})
+        menu.title = caption(menu, "GameFontNormal", 216)
+        menu.title:SetPoint("TOPLEFT", 10, -8)
+        menu.title:SetWordWrap(false)
+        local route = button(menu, 224, function()
+            menu:Hide()
+            if not menu.confirm then selectQuest(menu.quest, true) end
+        end)
+        route:SetPoint("TOP", 0, -28)
+        menu.route = route
+        local drop = button(menu, 224, function()
+            if InCombatLockdown() then menu:Hide(); return end
+            if not menu.confirm then
+                menu.confirm = true
+                menu:SetHeight(158)
+                menu.title:SetWordWrap(true)
+                menu.title:SetText(L("Отказаться от задания «%s»? Прогресс и предметы задания могут быть потеряны."):format(menu.nameText))
+                menu:SetHeight(math.max(158, menu.title:GetStringHeight() + 76))
+                menu.route:ClearAllPoints()
+                menu.route:SetPoint("BOTTOM", 0, 6)
+                menu.route.text:SetText(CANCEL)
+                menu.drop:ClearAllPoints()
+                menu.drop:SetPoint("BOTTOM", 0, 34)
+                menu.drop.text:SetText(YES)
+                return
+            end
+            menu:Hide()
+            StaticPopupDialogs.FQA_ABANDON.OnAccept(nil, {id=menu.quest.id, title=menu.nameText})
+        end)
+        drop:SetPoint("TOP", 0, -56)
+        drop.text:SetTextColor(1, 0.47, 0.35)
+        menu.drop = drop
+        menu:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        menu:RegisterEvent("PLAYER_REGEN_DISABLED")
+        menu:SetScript("OnEvent", function(self, event)
+            if event == "PLAYER_REGEN_DISABLED" or not self:IsMouseOver() then self:Hide() end
+        end)
+    end
+    GameTooltip:Hide()
+    menu.quest, menu.nameText = row, entry.title
+    menu.confirm = false
+    menu:SetHeight(88)
+    menu.title:SetWordWrap(false)
+    menu.route:ClearAllPoints()
+    menu.route:SetPoint("TOP", 0, -28)
+    menu.drop:ClearAllPoints()
+    menu.drop:SetPoint("TOP", 0, -56)
+    menu.title:SetText(entry.title)
+    menu.route.text:SetText(L("Поставить метку"))
+    menu.drop.text:SetText(L("Отказаться"))
+    local x, y = GetCursorPosition()
+    local scale = menu:GetEffectiveScale()
+    menu:ClearAllPoints()
+    menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+    menu:Show()
+end
+
 local function createQuestPin()
     local pin = CreateFrame("Button", nil, atlas.art)
     pin:SetFrameLevel(atlas.art:GetFrameLevel() + 2)
@@ -1188,7 +1305,7 @@ local function createQuestPin()
                 end
             end
         end
-        selectQuest(row, mouse == "RightButton")
+        questClick(row, mouse)
     end)
     function pin:neighbors()
         local shared, spot = {}, self.row.spot
@@ -1217,7 +1334,7 @@ local function createQuestPin()
         if self.row.spot.approximate or (not self.row.active and not self.row.liveOffer) then
             GameTooltip:AddLine(L("Координаты по наблюдениям"), 0.94, 0.77, 0.5)
         end
-        GameTooltip:AddLine(L("ПКМ — маршрут"), 0.87, 0.76, 0.57)
+        GameTooltip:AddLine(L(self.row.active and not InCombatLockdown() and "ПКМ — меню, Shift + ПКМ — маршрут" or "ПКМ — маршрут"), 0.87, 0.76, 0.57)
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", function(self)
@@ -1650,17 +1767,28 @@ local function createAtlas()
     window.turnHint:SetPoint("BOTTOM", -110,9)
     window.turnHint:SetText(L("Shift + ЛКМ: обход    Ctrl + Shift + ЛКМ: сброс"))
     window.turnMarks={}
-    for i=1,12 do
-        local mark=CreateFrame("Frame",nil,window.art)
-        mark:SetFrameLevel(window.art:GetFrameLevel()+12)
-        mark:SetSize(22,22)
-        local bg=mark:CreateTexture(nil,"BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(.05,.18,.2,.96)
-        mark.number=caption(mark,"GameFontNormal",22)
-        mark.number:SetPoint("CENTER")
-        mark:Hide()
-        window.turnMarks[i]=mark
+    function window:paintTurns(turns,w,h)
+        local layout=addon.AtlasTurnLayout(turns,self.mapID,w,h)
+        for i,p in ipairs(layout) do
+            local mark=self.turnMarks[i]
+            if not mark then
+                mark=CreateFrame("Frame",nil,self.art)
+                mark:SetFrameLevel(self.art:GetFrameLevel()+1)
+                mark.bg=mark:CreateTexture(nil,"BACKGROUND")
+                mark.bg:SetAllPoints()
+                mark.number=caption(mark,"GameFontNormal",22)
+                mark.number:SetPoint("CENTER")
+                self.turnMarks[i]=mark
+            end
+            local size=p.number and 23 or (i==1 and 12 or 9)
+            mark:SetSize(size,size)
+            mark.bg:SetTexture(assets .. (p.number and "AtlasQuestBadge.tga" or "AtlasObjectiveDot.tga"))
+            mark.number:SetText(p.number or "")
+            mark:ClearAllPoints()
+            mark:SetPoint("CENTER",self.art,"TOPLEFT",p.x,-p.y)
+            mark:Show()
+        end
+        for i=#layout+1,#self.turnMarks do self.turnMarks[i]:Hide() end
     end
 
     local side = CreateFrame("Frame", nil, window)
@@ -1730,7 +1858,7 @@ local function createAtlas()
                 setMap(self.row.mapID)
             else
                 if addon.LinkQuest(self.row, mouse) then return end
-                selectQuest(self.row, mouse == "RightButton", true)
+                questClick(self.row, mouse, true)
             end
         end)
         fill(control, "BACKGROUND", {0.98, 0.91, 0.71, 0.19})
@@ -1845,29 +1973,7 @@ local function createAtlas()
         local w,h=self.art:GetWidth(),self.art:GetHeight()
         if self.turnList~=turns or self.turnCount~=(turns and #turns) or self.turnMap~=self.mapID or self.turnWidth~=w or self.turnHeight~=h then
             self.turnList,self.turnCount,self.turnMap,self.turnWidth,self.turnHeight=turns,turns and #turns,self.mapID,w,h
-            for i,mark in ipairs(self.turnMarks) do
-                local p=turns and turns[i]
-                mark:Hide()
-                if p and p.node and self.mapID then
-                    local c,a=C_Map.GetWorldPosFromMapPos(self.mapID,CreateVector2D(0,0))
-                    local _,b=C_Map.GetWorldPosFromMapPos(self.mapID,CreateVector2D(1,1))
-                    if c==p.continent and a and b then
-                        local n,w=a:GetXY()
-                        local s,e=b:GetXY()
-                        local pn,pw=p.world:GetXY()
-                        if n~=s and w~=e then
-                            local x,y=(pw-w)/(e-w),(pn-n)/(s-n)
-                            if x>=0 and x<=1 and y>=0 and y<=1 then p={x=x*100,y=y*100,map=self.mapID} end
-                        end
-                    end
-                end
-                if p and p.map==self.mapID then
-                    mark:ClearAllPoints()
-                    mark:SetPoint("CENTER",self.art,"TOPLEFT",p.x*w/100,-p.y*h/100)
-                    mark.number:SetText(i)
-                    mark:Show()
-                end
-            end
+            self:paintTurns(turns,w,h)
         end
         if self.pulseElapsed and not self.cover:IsShown() then
             if self.player:IsShown() and self.pulseElapsed < 1.44 then
@@ -1902,6 +2008,7 @@ local function createAtlas()
         playMapSound(true)
     end)
     window:SetScript("OnHide", function(self)
+        if self.questMenu then self.questMenu:Hide() end
         self.dragX, self.pressX = nil, nil
         if self.opened then playMapSound(false) end
     end)

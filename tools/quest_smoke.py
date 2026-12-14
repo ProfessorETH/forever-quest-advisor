@@ -64,6 +64,22 @@ C_Map={GetMapInfo=function(id) return {mapType=3} end,GetWorldPosFromMapPos=func
 function rankQuest(r) r.priorityScore=1 end
 function L(s) return s end
 """+part('local function mapPoint','function planning.observedPoint')+part('function planning.travelMinutes','\nend\n')+'\nend\n'+part('function planning.localZone','local function draw(rows')+"""
+"""+part("planning.supplies = {","local function makeQuest")+"""
+local oldDB=planning.questDB
+local db={}
+assert(loadfile("QuestDB.lua"))("",db)
+planning.questDB=db.questDB
+local supply=assert(planning.supplyFor(716,true,false,1))
+assert(supply[1]==2868 and not planning.supplyFor(716,true,true,0))
+assert(planning.supplyFor(714,true,false,1)[1]==4389)
+assert(planning.supplyFor(4244,true,false,1)[1]==10561)
+assert(planning.supplyFor(2854,true,false,10).farm)
+assert(not planning.supplyFor(604,true,false,1))
+local task={id=716,supply=supply,active=true,left=1,total=1,handIn={map=1418}}
+local steps=planning.localQuests({task},{map=1418},true)
+assert(#steps==1 and not steps[1].spot and planning.routeAction(steps[1])=="Аукцион или кузнец  0/1")
+planning.questDB=oldDB
+print("Craft and leather errands, no bogus arrival, hand-in transition OK")
 local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0),continent=1}
 local function row(id,map,x,active,live)
 return {id=id,level=12,active=active,liveOffer=live,spot=mapPoint(map,x,1,ctx),minutes=3} end
@@ -360,6 +376,17 @@ local function hideNavigation() hidden=true end
 local addon={}
 local function mapPoint(map,x,y) return {map=map,continent=1,world=CreateVector2D(x,y)} end
 """+part("function addon.RouteTurns()", "function planning.openGameMap")+"""
+local pirate={id=604,active=true,spot={map=1434,y=80.8}}
+local function gate(x,y) return planning.bayStep(pirate,1434,CreateVector2D(x/100,y/100)) end
+local tip,x,y=gate(28.3,76.9)
+assert(tip=="По настилу к тоннелю" and x==28.4 and y==73.7)
+assert(gate(x,y)=="Через тоннель")
+assert(gate(29.3,72.4)=="Вправо к берегу")
+assert(gate(31,77)=="По пляжу на юг")
+assert(not gate(29.6,80.8))
+pirate.ready=true
+assert(not gate(28.3,76.9))
+print("Booty Bay to Wild Shore gates OK")
 addon.RouteTurn(1,.8,0)
 addon.RouteTurn(1,.5,0)
 updateNavigation()
@@ -379,6 +406,44 @@ assert(label=="183 м")
 distance=100
 updateNavigation()
 assert(label=="91 м" and navigation.point.yards==100)
+local oldMap=C_Map
+local dead,body=true,nil
+local saved=destination
+function navigation:Show() hidden=false end
+function navigation:Hide() hidden=true end
+UnitIsDeadOrGhost=function() return dead end
+C_DeathInfo={GetCorpseMapPosition=function(id) if id==2 then return body end end}
+C_Map=setmetatable({
+ GetBestMapForUnit=function() return 1 end,
+ GetMapInfo=function(id) return {parentMapID=id==1 and 2 or 0} end,
+ GetPlayerMapPosition=function() return CreateVector2D(.25,.5) end,
+ GetMapWorldSize=function() return 400,200 end
+},{__index=oldMap})
+planning.refreshDeath()
+assert(hidden and planning.returning and destination==saved)
+body=CreateVector2D(.5,.5)
+planning.refreshDeath()
+assert(not hidden and navigation.point.east==100 and label:find("91 м"))
+distance=3
+updateNavigation()
+assert(destination==saved and navigation.point.east==100)
+distance=100
+dead=false
+planning.refreshDeath()
+assert(not hidden and destination==saved and label=="91 м" and not planning.returning)
+destination=nil
+dead=true
+planning.refreshDeath()
+assert(not hidden and navigation.point.yards==100)
+planning.corpseMuted=true
+planning.refreshDeath()
+assert(hidden)
+dead=false
+planning.refreshDeath()
+assert(hidden and not planning.corpseMuted)
+C_Map=oldMap
+destination=saved
+print("Corpse arrow, delayed position, parent map, ghost without quest and route restore OK")
 distance=3
 updateNavigation()
 assert(hidden and not destination and planning.deferredArrival.id==5 and planning.deferredRouteWaypoint)
@@ -401,3 +466,109 @@ owned=1
 assert(resolve(q)==33)
 """)
 print("Combat navigation, escort priority and quest items OK")
+
+atlas_src=Path("Map.lua").read_text(encoding="utf8")
+lua.execute("""
+local addon={}
+local function v(x,y) return {GetXY=function() return x,y end} end
+local function CreateVector2D(x,y) return v(x,y) end
+local C_Map={GetWorldPosFromMapPos=function(_,p) local x,y=p:GetXY();return 0,v(100-y*100,100-x*100) end}
+"""+atlas_src[atlas_src.index("function addon.AtlasTurnLayout"):atlas_src.index("local function hdEnabled")]+"""
+local nodes={}
+for i=1,12 do nodes[i]={node=i,continent=0,world=v(80,80-i/10)} end
+nodes[13]={node=13,continent=0,world=v(60,40)}
+nodes[14]={node=14,continent=1,world=v(70,50)}
+nodes[15]={node=15,continent=0,world=v(50,-1)}
+local layout=addon.AtlasTurnLayout(nodes,1418,638,410)
+assert(#layout==2 and not layout[1].number and layout[2].x>350)
+local manual={{x=40,y=20,map=1418},{x=41,y=21,map=1418},{x=65,y=20,map=1418}}
+local marks=addon.AtlasTurnLayout(manual,1418,638,410)
+assert(#marks==2 and marks[1].number==1 and marks[2].number==3)
+assert(#addon.AtlasTurnLayout(manual,1434,638,410)==0)
+assert(#nodes==15 and nodes[1].node==1)
+print("Atlas turn spacing, manual numbering and map boundaries OK")
+""")
+
+# Exercise the shipped database and the guide resolver together, without Questie.
+lua.execute("""
+local addon, planning = {}, {}
+(function(...)
+""" + Path("QuestDB.lua").read_text(encoding="utf8") + """
+end)("test", addon)
+planning.questDB=addon.questDB
+local journal={}
+local C_QuestLog={GetQuestObjectives=function() return journal end}
+local function noSecret(x) return x end
+local function L(x) return x end
+local function mapPoint(map,x,y) return {map=map,x=x,y=y,yards=x+y} end
+""" + part("function planning.objectiveLocations", "local function collectProgress") + """
+local total,named,areas=0,0,0
+for id,entries in pairs(planning.questDB.objectives) do
+    assert(planning.questDB.quests[id])
+    journal={}
+    for _,e in ipairs(entries) do
+        assert(not journal[e[1]])
+        journal[e[1]]={type=e[2],numRequired=e[3],text=tostring(e[4]),itemID=e[2]=="item" and e[4] or nil}
+        local found=false
+        for _,pt in ipairs(e[5]) do
+            assert(pt[1]>0 and pt[2]>0 and pt[2]<=10000 and pt[3]>0 and pt[3]<=10000)
+            if pt[4] then
+                assert(e[2]=="item" and planning.questDB.lootSources[pt[4]])
+                if pt[5] then assert(pt[6]>=10 and pt[5]>0 and pt[5]<=pt[6]) end
+                found=true
+            end
+        end
+        if e[2]=="item" then
+            total=total+1
+            if found then named=named+1 elseif #e[5]>0 then areas=areas+1 end
+        end
+    end
+    local points=planning.objectiveLocations(id,{})
+    if id==617 then
+        assert(#points>0)
+        for _,p in ipairs(points) do assert(p.npcID==1907 and p.npc:find("Нага")) end
+        local wrong={objectives=function() return {{},{},{{8888}}} end}
+        assert(#planning.objectiveLocations(id,{},wrong)==#points)
+        journal[1].itemID=999999
+        assert(#planning.objectiveLocations(id,{},wrong)==0)
+        assert(#planning.objectiveLocations(id,{})==0)
+        journal[1].itemID=4029
+        journal[1].numFulfilled=10
+        assert(#planning.objectiveLocations(id,{})==0)
+    elseif id==1525 or id==94466 then
+        assert(#points>0)
+        for _,p in ipairs(points) do assert((p.map==1432)==(id==94466)) end
+    end
+end
+print("Item goals",total,"named",named,"area only",areas,"no local points",total-named-areas)
+local ForeverQuestAdvisorDB={}
+local guid="Creature-0-1-2-3-1907-abc"
+local item=4029
+local function GetLootSourceInfo() return guid,1 end
+local function GetNumLootItems() return 1 end
+local function GetLootSlotLink() return "item:"..item end
+local function CreateFrame() return {RegisterEvent=function()end,SetScript=function()end} end
+journal={{type="item",itemID=4029,numRequired=10,numFulfilled=0,finished=false}}
+C_QuestLog.GetNumQuestLogEntries=function() return 1 end
+C_QuestLog.GetInfo=function() return {questID=617,title="Akiris"} end
+""" + part("-- Count only identified", "local function playerRole()") + """
+planning.recordLoot()
+planning.recordLoot()
+item=1
+guid="Creature-0-1-2-3-1907-def"
+planning.recordLoot()
+local c=ForeverQuestAdvisorDB.lootCounts["617:4029:1907"]
+assert(c[1]==1 and c[2]==2)
+local GameTooltip={AddDoubleLine=function(self,title,progress) self.title=title;self.progress=progress end}
+local function tooltipTest(...)
+""" + Path("Targets.lua").read_text(encoding="utf8").split("local events = CreateFrame")[0] + """
+addTargetDetails(GameTooltip,{guid=guid})
+assert(GameTooltip.title:find("Akiris") and GameTooltip.progress=="0/10")
+GameTooltip.title=nil
+addTargetDetails(GameTooltip,{guid="Creature-0-1-2-3-99-def"})
+assert(not GameTooltip.title)
+end
+addon.L=L
+tooltipTest("test",addon)
+print("Loot sample, duplicate protection and quest target tooltip OK")
+""")
