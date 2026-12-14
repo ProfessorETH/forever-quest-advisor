@@ -1,13 +1,11 @@
-## 0.1.0-beta.57
+## 0.1.0-beta.58
 
-- Гид показывает источники квестовой добычи и отличает их от примерной области поиска. При наведении на подходящего моба виден прогресс задания.
-- Оценка выпадения сопровождается размером выборки. «У тебя» считает окна добычи с нужным предметом среди распознанных окон одного моба. Данные хранятся на персонаже.
-- На карте нажмите ПКМ по принятому заданию для маршрута или отказа с подтверждением. Shift + ПКМ сразу ставит метку.
-- Обновлены маршруты, подсказки для возвращения к телу, уведомления о сообщениях и рекомендации экипировки из подземелий.
+- «Взять» теперь читает предложения из диалога NPC, списка заданий и окна отдельного задания. Последний собеседник показывается первым.
+- Если карта не сообщает о доступных заданиях, рядом могут появиться подсказки «Уточни у NPC». В автоматический маршрут они не попадают.
+- Включает обновлённую базу, подсказки о добыче и изменения карты из beta.57.
 
 ### English
 
-- Quest item sources and search areas are now distinguished. Hover over a known source to see quest progress.
-- Drop estimates include sample sizes. “Yours” counts identified single-creature loot windows containing the item out of eligible windows. Counts stay on your character.
-- Right-click an active quest on the map for directions or a confirmed abandon action. Shift + right-click sets a waypoint.
-- Updated routes, corpse navigation, whisper notifications and dungeon gear suggestions.
+- Pick up now reads NPC gossip, quest greetings and individual quest offers. The latest NPC's offers appear first.
+- When the map has no confirmed offers, nearby leads may appear as “Check with NPC”. These stay out of automatic routes.
+- Includes the database, loot hints and map updates from beta.57.

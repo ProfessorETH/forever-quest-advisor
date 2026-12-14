@@ -572,3 +572,41 @@ addon.L=L
 tooltipTest("test",addon)
 print("Loot sample, duplicate protection and quest target tooltip OK")
 """)
+
+lua.execute("""
+local planning={questDB={entities={[20]={0,{{1434,100,200}}}},quests={[5]={10,8,0,0,"Hint",{20}}}}}
+local now=1
+local function GetTime() return now end
+local function noSecret(x) return x end
+local function UnitGUID() return "giver" end
+local function UnitName() return "Captain" end
+local function playerLocation() return 1434,nil,nil,{GetXY=function() return .26,.7 end} end
+local function mapPoint(map,x,y) return {map=map,x=x,y=y,yards=5,measured=true} end
+local function available() return true end
+local function rankQuest() end
+local function makeQuest(id) return {id=id} end
+function planning.observedPoint() return mapPoint(1434,1,2) end
+local C_QuestLog={}
+local C_GossipInfo={GetAvailableQuests=function() return {{questID=7,title="Pirate",questLevel=43}} end}
+local function GetNumAvailableQuests() return 1 end
+local function GetAvailableQuestInfo() return false,nil,nil,nil,8 end
+local function GetQuestID() return 9 end
+""" + part("planning.npcOffers = {}", "local function scanNearby") + """
+local ctx={map=1434,world=true,level=43}
+local hints=planning.nearbyHints(ctx,{},{})
+assert(#hints==1 and hints[1].nearbyHint and not hints[1].liveOffer)
+assert(#planning.nearbyHints(ctx,{[5]=true},{})==0)
+assert(#planning.nearbyHints(ctx,{},{[5]=true})==0)
+planning.captureOffers("GOSSIP_SHOW")
+local offers=planning.mapQuestPins(1434,ctx)
+local row=planning.applyLiveOffer({},offers[7],ctx)
+assert(row.title=="Pirate" and row.level==43 and row.liveOffer)
+assert(not planning.mapQuestPins(1411,ctx)[7])
+planning.captureOffers("QUEST_GREETING")
+planning.captureOffers("QUEST_DETAIL")
+offers=planning.mapQuestPins(1434,ctx)
+assert(not offers[7] and offers[8] and offers[9])
+now=185
+assert(not next((planning.mapQuestPins(1434,ctx))))
+print("NPC offers, map isolation, expiry and nearby hints OK")
+""")

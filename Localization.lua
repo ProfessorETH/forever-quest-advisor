@@ -1,6 +1,7 @@
 local _, addon = ...
 
 local translations = {
+    ["Уточни у NPC"] = {"Check with NPC", "Beim NPC prüfen"},
     ["У тебя: %d/%d"] = {"Yours: %d/%d", "Bei dir: %d/%d"},
     ["Область поиска, источник не подтверждён"] = {"Search area, source unconfirmed", "Suchgebiet, Quelle unbestätigt"},
     ["Нага-исследователь"] = {"Naga Explorer", "Naga-Forscher"},
@@ -489,7 +490,7 @@ local translations = {
     ["%d  /  %d к сдаче"] = {"%d / %d ready", "%d / %d zur Abgabe"},
     ["Ищу подходящие задания…"] = {"Looking for quests…", "Passende Quests werden gesucht…"},
     ["Подходящих заданий пока нет."] = {"No matching quests yet.", "Noch keine passenden Quests."},
-    ["Новых заданий поблизости нет."] = {"No new quests nearby.", "Keine neuen Quests in der Nähe."},
+    ["Открой диалог с NPC, чтобы увидеть его задания."] = {"Talk to an NPC to see their quests.", "Sprich mit einem NPC, um seine Quests zu sehen."},
     ["Нет заданий к сдаче."] = {"No quests to turn in.", "Keine Quests zur Abgabe."},
     ["Нет активных заданий."] = {"No active quests.", "Keine aktiven Quests."},
     ["Задания"] = {"Quests", "Quests"},

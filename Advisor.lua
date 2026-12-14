@@ -1521,6 +1521,78 @@ local function questContext(includeGear)
     }
 end
 
+-- Only explicit NPC offers count as available. Never infer pickup from a generic minimap icon.
+planning.npcOffers = {}
+-- Nearby starts are hints only. Keep them out of automatic routes and confirmed pins.
+function planning.nearbyHints(context,active,done)
+    if not context.map or not context.world then return {} end
+    if not planning.startsByMap then
+        local index={}
+        for id,q in pairs(planning.questDB.quests) do
+            for _,giver in ipairs(q[6]) do
+                local entity=planning.questDB.entities[giver]
+                if entity then
+                    for _,point in ipairs(entity[2]) do
+                        index[point[1]]=index[point[1]] or {}
+                        index[point[1]][id]=q
+                    end
+                end
+            end
+        end
+        planning.startsByMap=index
+    end
+    local hints={}
+    for id,q in pairs(planning.startsByMap[context.map] or {}) do
+        if not active[id] and not done[id] and q[2]<=context.level then
+            local spot=planning.observedPoint(q[6],context)
+            if spot and spot.measured and spot.map==context.map and spot.yards<=200
+                and available(id,active,done,context) then
+                local row=makeQuest(id,nil,context,true)
+                if row then
+                    row.spot,row.observedStart,row.nearbyHint=spot,true,true
+                    rankQuest(row,context.level)
+                    hints[#hints+1]=row
+                end
+            end
+        end
+    end
+    table.sort(hints,function(a,b) return a.spot.yards<b.spot.yards end)
+    return hints
+end
+
+function planning.captureOffers(event)
+    local map, _, _, pos = playerLocation()
+    if not map or not pos then return end
+    local x,y = pos:GetXY()
+    if not x or not y or x<=0 or y<=0 then return end
+    planning.lastNpcTalk=GetTime()
+    local guid = noSecret(UnitGUID("npc"))
+    local name = noSecret(UnitName("npc"))
+    local cache = planning.npcOffers
+    local function remember(id, title, level)
+        id = noSecret(id)
+        if type(id) ~= "number" or id <= 0 then return end
+        local old = cache[id]
+        cache[id] = {map=map,x=x*100,y=y*100,guid=guid,npc=name,at=GetTime(),
+            title=noSecret(title) or (old and old.title),level=noSecret(level) or (old and old.level)}
+    end
+    if event == "QUEST_DETAIL" then
+        remember(GetQuestID and GetQuestID(),GetTitleText and GetTitleText())
+        return
+    end
+    if guid then
+        for id, offer in pairs(cache) do if offer.guid == guid then cache[id]=nil end end
+    end
+    if event == "GOSSIP_SHOW" and C_GossipInfo and C_GossipInfo.GetAvailableQuests then
+        for _,q in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do remember(q.questID,q.title,q.questLevel) end
+    elseif event == "QUEST_GREETING" and GetNumAvailableQuests and GetAvailableQuestInfo then
+        for i=1,GetNumAvailableQuests() do
+            local _,_,_,_,id = GetAvailableQuestInfo(i)
+            remember(id,GetAvailableTitle and GetAvailableTitle(i),GetAvailableLevel and GetAvailableLevel(i))
+        end
+    end
+end
+
 function planning.mapQuestPins(map, context)
     local offers, progress = {}, {}
     if not map then return offers, progress end
@@ -1542,6 +1614,15 @@ function planning.mapQuestPins(map, context)
             if not noSecret(offer.isHidden) then add(offer, true) end
         end
     end
+    for id, offer in pairs(planning.npcOffers) do
+        if GetTime()-offer.at > 180 then
+            planning.npcOffers[id]=nil
+        elseif offer.map == map then
+            local point = offers[id] or mapPoint(map,offer.x,offer.y,context)
+            point.dialog, point.npc = offer, offer.npc
+            offers[id]=point
+        end
+    end
     return offers, progress
 end
 
@@ -1554,6 +1635,12 @@ function planning.applyLiveOffer(row, spot, context)
     end
     if row.spot and row.spot.map == spot.map and math.abs(row.spot.x - spot.x) < 1 and math.abs(row.spot.y - spot.y) < 1 then
         spot.npc, spot.npcID = row.spot.npc, row.spot.npcID
+    end
+    if spot.dialog then
+        local offer = spot.dialog
+        if offer.title and offer.title ~= "" then row.title = offer.title end
+        if type(offer.level) == "number" and offer.level > 0 then row.level=offer.level end
+        spot.npc = offer.npc or spot.npc
     end
     row.spot, row.liveOffer = spot, true
     return row
@@ -3663,7 +3750,7 @@ function planning.atlasQuests(mapID, requested)
         if not row or seen[row.id] then return end
         if not combat and not row.active then
             local id = row.id
-            if completed[id] or activeIDs[id] then return end
+            if activeIDs[id] or (completed[id] and not (offers[id] and offers[id].dialog)) then return end
             if offers[id] then
                 row = planning.applyLiveOffer(makeQuest(id, nil, context, true), offers[id], context)
             else
@@ -4223,7 +4310,7 @@ drawCompact = function(rows, emptyMessage)
                 or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
-            button.detail:SetText(row.manualZone and row.leg.action or row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
+            button.detail:SetText(row.nearbyHint and L("Уточни у NPC") or row.manualZone and row.leg.action or row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
             local reward = questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
@@ -4501,7 +4588,7 @@ local function refreshCompact()
     end
     local full = (C_QuestLog.IsQuestLogFull and C_QuestLog.IsQuestLogFull()) or (total or #rows) >= 40
     for id, spot in pairs(offers) do
-        if not active[id] and not done[id] then
+        if not active[id] and (not done[id] or spot.dialog) then
             local row = planning.applyLiveOffer(makeQuest(id, nil, context, true), spot, context)
             prepare(row)
             found[#found + 1] = row
@@ -4520,7 +4607,19 @@ local function refreshCompact()
         return
     end
     if tab == "new" then
-        drawCompact(found, L("Новых заданий поблизости нет."))
+        if #found>1 then
+            local first,rest={},{}
+            for _,row in ipairs(found) do
+                local list=row.spot and row.spot.dialog and row.spot.dialog.at==planning.lastNpcTalk and first or rest
+                list[#list+1]=row
+            end
+            for _,row in ipairs(rest) do first[#first+1]=row end
+            found=first
+        end
+        if #found==0 and (not planning.lastNpcTalk or GetTime()-planning.lastNpcTalk>30) then
+            found=planning.nearbyHints(context,active,done)
+        end
+        drawCompact(found, L("Открой диалог с NPC, чтобы увидеть его задания."))
         return
     end
     compact.routeCandidates, compact.routeContext = candidates, context
@@ -4529,6 +4628,21 @@ end
 
 function planning.updateLocalRoutePosition()
     if planning.returning then return end
+    if tab=="new" and compact and compact:IsShown() and compact.body:IsShown() and not InCombatLockdown() then
+        local now=GetTime()
+        if now >= (planning.offerCheck or 0) and not compact.body:IsMouseOver() then
+            planning.offerCheck=now+3
+            local map,_,world=playerLocation()
+            local x,y
+            if world then x,y=world:GetXY() end
+            local last=planning.offerLocation
+            if x and (not last or last.map~=map or (last.x-x)^2+(last.y-y)^2>50^2 or now-last.time>=30) then
+                planning.offerLocation={x=x,y=y,map=map,time=now}
+                refreshCompact()
+            end
+        end
+        return
+    end
     if planning.trip and not InCombatLockdown() then
         local ctx = questContext(false)
         local previousKey = planning.trip.key
@@ -5210,6 +5324,19 @@ events:SetScript("OnEvent", function(_, event, item)
         planning.acceptedMaps[item] = C_Map.GetBestMapForUnit("player")
     elseif (event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN") and item then
         planning.acceptedMaps[item] = nil
+    end
+    if event == "GOSSIP_SHOW" or event == "QUEST_GREETING" or event == "QUEST_DETAIL" then
+        planning.captureOffers(event)
+        if tab=="new" then offset,arrival=0,nil end
+        C_Timer.After(0, function()
+            refreshCompact()
+            addon.RefreshAtlasQuests()
+        end)
+    elseif event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
+        if item then planning.npcOffers[item]=nil end
+    elseif event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
+        planning.npcOffers={}
+        planning.lastNpcTalk=nil
     end
     if event == "GOSSIP_SHOW" then planning.autoQuest(event); return end
     if event == "QUEST_DETAIL" then
