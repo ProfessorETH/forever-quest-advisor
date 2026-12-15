@@ -295,6 +295,12 @@ for _,v in ipairs({"усиливает творимое исцеление ма�
     local score,stats=gearPoint("item:2721",roleWeights.fire,"INVTYPE_HEAD")
     assert(score==11 and stats.healing==33, string.format("Holy Shroud %s score=%s heal=%s",v,tostring(score),tostring(stats.healing)))
 end
+line="Use: Increases damage done by Fire spells by 200 for 15 sec."
+local _,temp=gearPoint("item:2721",roleWeights.fire,"INVTYPE_HEAD")
+assert(temp.special and temp.fire==0)
+line="(2) Set: Increases damage done by Fire spells by 50."
+local _,set=gearPoint("item:2721",roleWeights.fire,"INVTYPE_HEAD")
+assert(set.special and set.fire==0)
 print("Holy Shroud RU and EN damage vs healing OK")
 local slots={INVTYPE_WAIST={6}}
 local function readItem() return "Belt","item:123",2,40,"INVTYPE_WAIST",1,4,1 end
@@ -317,7 +323,11 @@ C_TooltipInfo.GetInventoryItem=function() return {lines={{leftText="Increases da
 local item,why=gearUpgrade(123,42)
 assert(not item and why=="loading")
 current="item:4329"
-assert(not gearUpgrade(123,42))
+assert(gearUpgrade(123,42).tradeoff)
+line="Increases your chance to hit with spells by 1%."
+local v,m=gearPoint("item:123",roleWeights.fire,"INVTYPE_WAIST")
+assert(m.spellHitPct==1 and v>20)
+line="Belt"
 power=16
 local cache={}
 local upgrade=gearUpgrade(123,42,cache)

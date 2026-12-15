@@ -1,11 +1,13 @@
-## 0.1.0-beta.60
+## 0.1.0-beta.61
 
-- Исправлен режим «Только шмот». Вещи получают время сканирования и снова участвуют в сравнении после полного скана. Цены материалов сохраняются.
-- Пустой ответ больше не заменяет предыдущие цены. Если полный снимок отсутствует, аддон показывает «Нет полного скана» и может использовать историю Auctionator.
-- При импорте из Auctionator ID вещи можно получить из ссылки. Рядом с датой сканирования показано количество сохранённых позиций.
+- Добавлены замеры урона для всех классов, детализация по способностям и питомцу, наблюдение за усилениями и ротацией.
+- Введи `/fqadps` после боя. Для сравнения экипировки используй `/fqadps reset`, замер A, `/fqadps a`, смену вещей и второй бой на таком же противнике. Каждый замер требует 60 секунд боя и 20 попаданий.
+- `/fqadps buffs` и `/fqadps rotation` показывают усиления и последовательность заклинаний.
+- Прогноз DPS приблизительный. Часть условных бонусов требует проверки в бою. Оценка танков и лекарей сохраняет приоритет роли.
 
 ### English
 
-- Gear-only scans now timestamp items correctly and refresh upgrade comparisons after a full scan without clearing material prices.
-- Empty responses no longer overwrite saved prices. Missing full scans are shown explicitly and Auctionator history can be used as a fallback.
-- Auctionator imports can recover item IDs from links. The scan timestamp now includes the number of saved entries.
+- Added session damage samples for all classes, ability and pet breakdowns, buff tracking and cast history.
+- Use `/fqadps` after combat. For gear comparisons, run `/fqadps reset`, fight one enemy type, save with `/fqadps a`, swap equipment and repeat on the same enemy type. Each sample needs 60 seconds in combat and 20 hits.
+- Use `/fqadps buffs` and `/fqadps rotation` for observed effects and casts.
+- Item DPS estimates are approximate. Test conditional effects and set bonuses in combat. Healer and tank priorities remain role-based.

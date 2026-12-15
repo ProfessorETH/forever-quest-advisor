@@ -1,6 +1,19 @@
 local _, addon = ...
 
 local translations = {
+    ["Замер A сохранён. Проведи второй бой."]={"A saved. Run the second test.","A gespeichert. Zweiten Test starten."},
+    ["Слотов изменено"]={"Slots changed","Geänderte Plätze"},
+    ["Особый эффект: /fqadps a"]={"Special effect: /fqadps a","Sondereffekt: /fqadps a"},
+    ["Для B повтори замер на том же виде цели."]={"Repeat B on the same enemy type.","B am selben Gegnertyp wiederholen."},
+    ["Нужны таланты, один вид цели, 60 с и 20 попаданий вне текущего боя."]={"Finish combat with readable talents, one enemy type, 60s and 20 hits.","Kampf beenden. Talente, ein Gegnertyp, 60s und 20 Treffer nötig."},
+    ["Риск потери DPS"]={"Possible DPS loss","Möglicher DPS-Verlust"},
+    ["рейтинг скорости"]={"haste rating","Tempowertung"},
+    ["DPS: нужны бои"]={"DPS: fight to collect data","DPS: Kampfdaten fehlen"},
+    ["~ прогноз по боям, * часть статов не учтена. /fqadps"]={"~ combat estimate, * some stats excluded. /fqadps","~ Kampfprognose, * einige Werte fehlen. /fqadps"},
+    ["Потеря силы огня"]={"Lower fire power","Weniger Feuerkraft"},
+    ["Оценка статов выше, но бонус к огню ниже. Рост DPS не гарантирован."]={"Higher stat score, lower fire bonus. DPS may fall.","Mehr Punkte, weniger Feuerbonus. DPS kann sinken."},
+    ["крит заклинаний (%)"]={"spell crit (%)","Zauberkrit (%)"},
+    ["меткость заклинаний (%)"]={"spell hit (%)","Zaubertreffer (%)"},
     ["Нет полного скана"] = {"No full scan", "Kein Vollscan"},
     ["Общий чат · не подтверждено"] = {"General · unconfirmed", "Allgemein · unbestätigt"},
     ["Распознавать сдачу головы в общем чате"] = {"Detect head turn-ins in General chat", "Kopfabgaben im allgemeinen Chat erkennen"},

@@ -103,7 +103,7 @@ local classRole = {MAGE = "caster", WARLOCK = "caster", PRIEST = "caster", DRUID
 local armorLimit = {WARRIOR = 4, PALADIN = 4, SHAMAN = 3, HUNTER = 3, ROGUE = 2,
     DRUID = 2, MAGE = 1, PRIEST = 1, WARLOCK = 1}
 local roleWeights = {
-    fire = {power = 1, fire = 0.9, int = 0.42, spirit = 0.24, stamina = 0.12, crit = 0.5, hit = 0.6},
+    fire = {power = 1, fire = 1, spellCritPct = 5, spellHitPct = 6, int = 0.42, spirit = 0.24, stamina = 0.12, crit = 0.5, hit = 0.6},
     caster = {power = 1, int = 0.52, spirit = 0.27, stamina = 0.15, crit = 0.5, hit = 0.6},
     healer = {power = 0.48, healing = 0.68, int = 0.62, spirit = 0.48, stamina = 0.16, crit = 0.45, regen = 1},
     melee = {str = 0.95, agi = 0.50, stamina = 0.31, attack = 0.45, crit = 0.65, hit = 0.8, dps = 3},
@@ -111,6 +111,10 @@ local roleWeights = {
     ranged = {agi = 1, int = 0.28, stamina = 0.31, attack = 0.39, ranged = 0.5, crit = 0.65, hit = 0.8, rangedDps = 3},
     tank = {str = 0.57, agi = 0.55, stamina = 1, attack = 0.22, armor = 0.055, defense = 0.9, dps = 1.8},
 }
+for _,w in pairs(roleWeights) do
+    w.haste=.5
+    if w.power then w.spellCritPct=5;w.spellHitPct=6 end
+end
 local roleNames = {fire = "маг огня", caster = "заклинатель", healer = "лекарь", melee = "ближний бой",
     agility = "ближний бой / ловкость", ranged = "дальний бой", tank = "танк"}
 local treeRoles = {MAGE={"caster","fire","caster"}, PALADIN={"healer","tank","melee"},
@@ -121,7 +125,7 @@ local treeRoles = {MAGE={"caster","fire","caster"}, PALADIN={"healer","tank","me
 
 -- Relative leveling priorities, not simulated DPS.
 planning.specWeights = {
-    MAGE={{arcane=.9,int=.62},{fire=.9},{frost=.9}},
+    MAGE={{arcane=.9,int=.62},{fire=1},{frost=.9}},
     WARLOCK={{shadow=.95,stamina=.32},{shadow=.7,stamina=.45},{fire=.75,shadow=.55,crit=.65}},
     PRIEST={{int=.76,regen=1.1},{healing=.85,spirit=.58},{shadow=.95}},
     DRUID={{nature=.65,arcane=.55},{dps=0,str=.85,attack=.55},{healing=.82,spirit=.6}},
@@ -541,7 +545,7 @@ local scoreStats = {
     {"str", "сила"}, {"agi", "ловкость"}, {"int", "интеллект"}, {"spirit", "дух"},
     {"stamina", "выносливость"}, {"attack", "сила атаки"}, {"ranged", "сила дальней атаки"},
     {"armor", "броня"}, {"defense", "защита"}, {"regen", "восстановление маны"},
-    {"crit", "рейтинг крита"}, {"hit", "рейтинг меткости"},
+    {"spellCritPct","крит заклинаний (%)"}, {"spellHitPct","меткость заклинаний (%)"}, {"haste","рейтинг скорости"}, {"crit", "рейтинг крита"}, {"hit", "рейтинг меткости"},
 }
 
 planning.schools={
@@ -579,12 +583,33 @@ local function gearPoint(link, weights, equip, wornSlot)
         if not tooltip or not tooltip.lines or #tooltip.lines==0 then return nil end
     end
     local schools = {}
+    local special
     local dps = 0
     for _, line in ipairs(tooltip and tooltip.lines or {}) do
         local lineText = noSecret(line.leftText) or ""
+        -- Do not count conditional effects or set thresholds as permanent stats.
+        local conditional=lineText:match("%(%d+%)%s*:") or lineText:match("%(%d+/%d+%)")
+            or lineText:find("Комплект:") or lineText:find("Set:") or lineText:find("При попадании:")
+            or lineText:find("Chance on hit:") or lineText:find("Use:") or lineText:find("Использование:")
+            or lineText:find("Benutzen:") or lineText:find("chance on") or lineText:find("a chance")
+            or lineText:find("с вероятностью") or lineText:find("с некоторой вероятностью")
+            or lineText:find("на %d+ сек") or lineText:find("for %d+ sec")
+        if conditional then special=1;lineText="" end
         local damage,heal=planning.spellBonuses(lineText)
+        -- Classic tooltips can expose raw percentages instead of rating.
+        if weights.spellCritPct and not line.isEquipBonusInactive then
+            local pct=tonumber((lineText:match("(%d+)%%")))
+            if pct and pct<=10 and not lineText:find("|c") and not lineText:find("сек") and not lineText:find(" sec") then
+                if lineText:find("critical strike with spells") or lineText:find("critical hit with spells")
+                    or lineText:find("критического удара заклинаниями") then
+                    schools.spellCritPct=pct
+                elseif lineText:find("hit with spells") or lineText:find("попадания заклинаниями") then
+                    schools.spellHitPct=pct
+                end
+            end
+        end
         for key, patterns in pairs(planning.schools) do
-            if weights[key] then
+            if weights[key] or weights.power then
                 for _,pattern in ipairs(patterns) do
                     if lineText:find(pattern,1,true) then schools[key]=math.max(schools[key] or 0,tonumber(lineText:match("%d+")) or 0) end
                 end
@@ -610,17 +635,20 @@ local function gearPoint(link, weights, equip, wornSlot)
     end
     if splitDamage then power=splitDamage end
     local caster = weights.power ~= nil
-    local metrics = {power = power, fire = fire, dps = not rangedWeapon[equip] and dps or nil,
+    local metrics = {special=special,power = power, fire = fire, dps = not rangedWeapon[equip] and dps or nil,
         rangedDps = rangedWeapon[equip] and dps or nil, healing = healing,
         int = stat.ITEM_MOD_INTELLECT_SHORT, spirit = stat.ITEM_MOD_SPIRIT_SHORT, stamina = stat.ITEM_MOD_STAMINA_SHORT,
         str = stat.ITEM_MOD_STRENGTH_SHORT, agi = stat.ITEM_MOD_AGILITY_SHORT, attack = stat.ITEM_MOD_ATTACK_POWER_SHORT,
         ranged = stat.ITEM_MOD_RANGED_ATTACK_POWER_SHORT, armor = stat.RESISTANCE0_NAME,
         defense = stat.ITEM_MOD_DEFENSE_SKILL_RATING_SHORT, regen = stat.ITEM_MOD_MANA_REGENERATION_SHORT,
+        haste = stat.ITEM_MOD_HASTE_RATING_SHORT or stat[caster and "ITEM_MOD_SPELL_HASTE_RATING_SHORT" or "ITEM_MOD_HASTE_MELEE_RATING_SHORT"],
         crit = stat.ITEM_MOD_CRIT_RATING_SHORT or stat[caster and "ITEM_MOD_SPELL_CRIT_RATING_SHORT" or "ITEM_MOD_CRIT_MELEE_RATING_SHORT"],
         hit = stat.ITEM_MOD_HIT_RATING_SHORT or stat[caster and "ITEM_MOD_SPELL_HIT_RATING_SHORT" or "ITEM_MOD_HIT_MELEE_RATING_SHORT"]}
     for key in pairs(planning.schools) do
         metrics[key]=math.max(stat["ITEM_MOD_"..key:upper().."_DAMAGE_SHORT"] or 0,schools[key] or 0)
     end
+    if (metrics.crit or 0)==0 then metrics.spellCritPct=schools.spellCritPct end
+    if (metrics.hit or 0)==0 then metrics.spellHitPct=schools.spellHitPct end
     local score = 0
     for key, weight in pairs(weights) do score = score + (metrics[key] or 0) * weight end
     return score, metrics
@@ -696,10 +724,9 @@ local function gearUpgrade(item, level, wornCache)
         table.sort(deltas, function(a, b) return a.impact > b.impact end)
         local fireDelta = role == "fire" and ((metrics.power or 0) + (metrics.fire or 0)
             - (oldMetrics.power or 0) - (oldMetrics.fire or 0)) or nil
-        if fireDelta and fireDelta<0 and (metrics.crit or 0)<=(oldMetrics.crit or 0)
-            and (metrics.hit or 0)<=(oldMetrics.hit or 0) then return end
+        local tradeoff=fireDelta and fireDelta<0
         return {id = item, name = name, link = link, icon = icon, equip = equip, gain = value - equipped, level = minimum,
-            oldMetrics=oldMetrics,
+            oldMetrics=oldMetrics,tradeoff=tradeoff,
             quality = quality, worn = worn, deltas = deltas, fireDelta = fireDelta, metrics = metrics,
             slotKey = table.concat(slots[equip], "/") .. (equip == "INVTYPE_2HWEAPON" and "/2H" or "")}
     end
@@ -716,7 +743,7 @@ local function questItemReward(id, level)
             local _, icon, _, quality, _, item = source[2](index, id)
             if icon and item then
                 local candidate = gearUpgrade(item, level)
-                if candidate and candidate.level <= level and (not best or candidate.gain > best.gain) then
+                if candidate and not candidate.tradeoff and candidate.level <= level and (not best or candidate.gain > best.gain) then
                     candidate.kind, candidate.index, candidate.questID = source[3], index, id
                     candidate.quality = quality
                     best = candidate
@@ -1027,12 +1054,22 @@ function planning.rankMarket(rows, level)
     local value, future, current = nil, {}, {}
     for _, row in ipairs(rows) do
         row.future = row.level > level
+        row.projected=nil
+        row.uncertain=(row.metrics and row.metrics.special) or (row.oldMetrics and row.oldMetrics.special)
+        if addon and addon.Damage and row.oldMetrics and not row.future then
+            local role=playerRole()
+            local delta,_,partial=addon.Damage.predict(row.metrics,row.oldMetrics)
+            if delta and role~="healer" and role~="tank" and not partial then
+                row.projected=delta
+            end
+        end
+        row.bestNow,row.bestValue,row.waitFor,row.goal=nil,nil,nil,nil
         local group = row.future and future or current
         local old = group[row.slotKey]
-        if not old or row.gain > old.gain or (row.gain == old.gain and row.level < old.level) then
+        if not row.uncertain and not row.tradeoff and (not old or row.gain > old.gain or (row.gain == old.gain and row.level < old.level)) then
             group[row.slotKey] = row
         end
-        if row.affordable and (not value or row.gain / row.price > value.gain / value.price) then value = row end
+        if not row.future and not row.uncertain and not row.tradeoff and (row.projected or 0)>=0 and row.affordable and (not value or row.gain / row.price > value.gain / value.price) then value = row end
     end
     for _, row in ipairs(rows) do
         local target, now = future[row.slotKey], current[row.slotKey]
@@ -1044,14 +1081,17 @@ function planning.rankMarket(rows, level)
     table.sort(rows, function(a, b)
         if a.future ~= b.future then return not a.future end
         if (not not a.affordable) ~= (not not b.affordable) then return a.affordable == true end
+        if (not not a.tradeoff) ~= (not not b.tradeoff) then return not a.tradeoff end
         if a.future and a.level ~= b.level then return a.level < b.level end
+        local da,db=a.projected or 0,b.projected or 0
+        if da~=db then return da>db end
         if a.gain ~= b.gain then return a.gain > b.gain end
         if (a.price or math.huge) ~= (b.price or math.huge) then return (a.price or math.huge) < (b.price or math.huge) end
         if a.id == b.id then return tostring(a.marketKey) < tostring(b.marketKey) end
         return a.id < b.id
     end)
     if value then
-        rows[1].bestNow = true
+        if not rows[1].uncertain and not rows[1].tradeoff and (rows[1].projected or 0)>=0 then rows[1].bestNow = true end
         value.bestValue = true
     end
     return rows
@@ -2217,6 +2257,10 @@ function planning.marketTooltip(item, base)
             .93, .93, .93, amount > 0 and .45 or 1, amount > 0 and 1 or .47, .55)
     end
     diff(L("Оценка роли"), item.gain - base.gain)
+    if addon and addon.Damage and base.metrics then
+        local delta,_,partial=addon.Damage.predict(item.metrics,base.metrics)
+        if delta then diff(partial and "~DPS *" or "~DPS",delta) end
+    end
     if item.fireDelta and base.fireDelta then diff(L("Итого к огню"), item.fireDelta - base.fireDelta) end
     for _, entry in ipairs(scoreStats) do
         diff(L(entry[2]), (item.metrics[entry[1]] or 0) - (base.metrics[entry[1]] or 0))
@@ -2234,6 +2278,13 @@ local function compareItem(owner, item)
     if not item or not item.link then return end
     GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
     GameTooltip:SetHyperlink(item.link)
+    if addon and addon.Damage and addon.Damage.line(item) then
+        GameTooltip:AddLine(addon.Damage.line(item),1,.85,.4)
+        GameTooltip:AddLine(L("~ прогноз по боям, * часть статов не учтена. /fqadps"),.74,.81,.9,true)
+    end
+    for _,delta in ipairs(item.deltas or {}) do
+        GameTooltip:AddDoubleLine(delta.label,("%+.1f"):format(delta.change),1,.86,.55,delta.change>0 and .4 or 1,delta.change>0 and 1 or .45,.45)
+    end
     local compared = (mode == 4 or mode == CHARACTER) and planning.marketTooltip(item, panel.selected)
     GameTooltip:Show()
     if not compared and GameTooltip_ShowCompareItem then GameTooltip_ShowCompareItem(GameTooltip) end
@@ -2245,6 +2296,8 @@ function planning.gearComparison(gear)
     if gear.level > UnitLevel("player") then
         lines[#lines + 1] = L("Надеть с %d уровня"):format(gear.level)
     end
+    local prediction=addon and addon.Damage and addon.Damage.line(gear)
+    if prediction then lines[#lines+1]=prediction end
     if gear.fireDelta and gear.fireDelta ~= 0 then
         local value = ("%+.1f"):format(gear.fireDelta):gsub("%.0$", "")
         local color = gear.fireDelta > 0 and "|cff9ce7c7" or "|cffffa27b"
@@ -2253,7 +2306,7 @@ function planning.gearComparison(gear)
             or L("Итого к огню %s"):format(color .. value .. "|r")
     end
     for index, delta in ipairs(gear.deltas) do
-        if index > 4 then break end
+        if index > (prediction and 3 or 4) then break end
         local value = ("%+.1f"):format(delta.change):gsub("%.0$", "")
         local color = delta.change > 0 and "|cff9ce7c7" or "|cffffa27b"
         lines[#lines + 1] = color .. value .. "|r " .. delta.label
@@ -2404,7 +2457,7 @@ drawDetails = function(row)
         return
     end
     if mode == 4 then
-        local verdict=row.bestNow and L("Лучший сейчас") or row.bestValue and L("Выгодно")
+        local verdict=row.tradeoff and L("Потеря силы огня") or (row.projected or 0)<0 and L("Риск потери DPS") or row.bestNow and L("Лучший сейчас") or row.bestValue and L("Выгодно")
             or row.future and L("На вырост") or row.affordable and L("по карману") or L("Аукцион")
         card.kicker:SetText(verdict.."   |cff93a6b0"..planning.priceAge(row).."|r")
         card.kicker:SetTextColor(.55,.89,.76)
@@ -2426,6 +2479,8 @@ drawDetails = function(row)
             local cost = nextItem.priceFresh and nextItem.price - GetMoney()
             card.note:SetText(L("На ур. %d — %s (+%.1f)"):format(nextItem.level, nextItem.name, nextItem.gain - row.gain)
                 .. "\n" .. priceCaption(nextItem) .. (cost and cost > 0 and (" • " .. L("не хватает %s"):format(rewardCoins(cost))) or ""))
+        elseif row.tradeoff then
+            card.note:SetText(L("Оценка статов выше, но бонус к огню ниже. Рост DPS не гарантирован."))
         elseif row.bestNow or row.bestValue then
             card.note:SetText(row.bestNow and L("Максимальный прирост в бюджете по свежим ценам.")
                 or L("Лучший прирост за золото по свежим ценам."))

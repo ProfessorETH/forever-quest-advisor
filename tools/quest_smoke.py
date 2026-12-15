@@ -763,3 +763,7 @@ end
 run("FQA",addon)
 """)
 print("World buff UI, announcements, reminders, deduplication, cancellation, privacy and auras OK")
+
+# Exercise the damage module in the same CI job as the Lua compilation check.
+import runpy
+runpy.run_path(str(Path(__file__).with_name("damage_smoke.py")))
