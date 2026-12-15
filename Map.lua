@@ -78,6 +78,18 @@ local function buildEntryLevels()
     end
 end
 
+function addon.levelZone(ctx)
+    if not bands[1411].start then buildEntryLevels() end
+    local best,score
+    for id,b in pairs(bands) do
+        local info=C_Map.GetMapInfo(id)
+        if info and b.start and ctx.level>=b.start and ctx.level<=b.high then
+            local value=math.abs(ctx.level-(b.low+b.high)/2)-(ctx.map==id and 2 or 0)
+            if not best or value<score or (value==score and id<best) then best,score=id,value end
+        end
+    end
+    return best
+end
 local function zoneAdvice(id, paper)
     local b = bands[id]
     if not b then return end

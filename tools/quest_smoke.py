@@ -69,6 +69,30 @@ local oldDB=planning.questDB
 local db={}
 assert(loadfile("QuestDB.lua"))("",db)
 planning.questDB=db.questDB
+local inventory={[17197]=2,[1179]=0}
+C_Item={GetItemCount=function(item)return inventory[item] end}
+for _,id in ipairs({6962,7025}) do
+    inventory[17197]=2
+    local treats=planning.supplyFor(id,true,false,4)
+    assert(treats[1]==17197 and treats.cookies==2)
+    local list=planning.localQuests({{id=id,active=true,supply=treats,event={left=30}}},{map=1454},true)
+    assert(#list==1 and planning.routeAction(list[1]):find("2/5"))
+    inventory[17197]=5
+    assert(planning.supplyFor(id,true,false,1)[1]==1179)
+    assert(not planning.supplyFor(id,true,true,0) and not planning.supplyFor(id,false,false,0))
+end
+C_Item=nil
+local checked=0
+for id in pairs(planning.winter) do
+    assert(planning.questDB.quests[id],id)
+    for _,ready in ipairs({true,false}) do
+        local task={id=id,active=true,ready=ready,winterMin=1,event={left=90},pending={"goal"}}
+        local steps=planning.localQuests({task},{map=1454,level=44},true)
+        assert(#steps==1 and planning.routeAction(steps[1]),id)
+    end
+    checked=checked+1
+end
+print(checked,"Winter Veil quests without pins retained")
 local supply=assert(planning.supplyFor(716,true,false,1))
 assert(supply[1]==2868 and not planning.supplyFor(716,true,true,0))
 assert(planning.supplyFor(714,true,false,1)[1]==4389)
@@ -155,6 +179,8 @@ local function leg(map,target)
     ctx.map=map
     return planning.travelLeg(ctx,target)
 end
+C_Map.GetBestMapForUnit=function()return ctx.map end
+function GetTime()return 1 end
 assert(leg(1411,1434).spot.x==50.5 and leg(1411,1420).spot.x==51)
 assert(leg(1446,2548).spot.x==68.6)
 assert(not leg(1411,1455))
@@ -413,6 +439,9 @@ print(n,"zones")
 local span,detail=zoneAdvice(2548)
 print(span,detail)
 assert(bands[1411].start==1 and not zoneAdvice(1454))
+C_Map={GetMapInfo=function(id)return {name=tostring(id)} end}
+local choice=addon.levelZone({level=44,map=1454})
+assert(bands[choice].start<=44 and bands[choice].high>=44)
 for _, pair in ipairs({{34,"Рано"},{35,"Сложно"},{42,"По уровню"},{46,"Перерос"}}) do
     level=pair[1]
     local _,advice=zoneAdvice(2548,true)
@@ -467,6 +496,14 @@ local function hideNavigation() hidden=true end
 local addon={}
 local function mapPoint(map,x,y) return {map=map,continent=1,world=CreateVector2D(x,y)} end
 """+part("function addon.RouteTurns()", "function planning.openGameMap")+"""
+local deer={id=8746,active=true,spot={map=1446,x=73.3,y=48.1}}
+local function cove(x,y) return planning.metzenStep(deer,1446,CreateVector2D(x/100,y/100)) end
+assert(cove(52,27)=="К восточному берегу")
+assert(cove(67,26)=="К тоннелю у моря")
+assert(cove(68.5,41.4)=="Пройди тоннель в бухту")
+assert(cove(70.3,42.6)=="К Метцену")
+deer.ready=true
+assert(not cove(52,27))
 local pirate={id=604,active=true,spot={map=1434,y=80.8}}
 local function gate(x,y) return planning.bayStep(pirate,1434,CreateVector2D(x/100,y/100)) end
 local tip,x,y=gate(28.3,76.9)
@@ -946,6 +983,19 @@ local function get(id,list)
  for _,r in ipairs(list or E.list())do if r.id==id then return r end end
 end
 assert(#E.list()==14)
+local realList=E.list
+for _,event in ipairs(realList()) do
+    event.active=true
+    event.left=60
+    E.list=function()return {event} end
+    local guide=E.guideEvents()
+    assert(guide[event.id] and guide[event.name])
+    for _,name in ipairs(event.names or {}) do assert(guide[name]) end
+    assert(not guide["Мулгор"] and not guide["Thunder Bluff"])
+    if event.id=="fair1" then assert(guide["Darkmoon Faire"]) end
+end
+E.list=realList
+print("14 calendar entries, journal names and fair exclusions OK")
 local win=get("winter")
 assert(win.active and win.left==18*1440 and win.hint:find("Оргриммар"))
 today.hour=5;today.minute=59
@@ -1027,4 +1077,40 @@ assert(same and trade)
 assert(not compare({fire=14,spirit=9}))
 assert(not compare({fire=13,spellCritPct=1}))
 print("Event ordering and fire belt comparison OK")
+""")
+
+lua.execute("local planning={}\n"+part('function planning.paceSample','function planning.updatePaceZones')+"""
+local p={}
+planning.paceSample(p,0,44,9900,10000)
+planning.paceSample(p,20,45,100,12000)
+assert(not planning.paceStats(p,30))
+assert(planning.paceStats(p,60)==200)
+planning.paceSample(p,700,45,400,12000)
+local rate,diff,bins=planning.paceStats(p,1200)
+assert(rate==30 and diff==50 and bins[1]==200)
+assert(planning.paceStats(p,2000)==0 and #p.gains==0)
+function planning.zoneRoutes(rows)
+    assert(#rows==2)
+    return {{id=-2,nearby=true,lines={1,2},xp=2000,minutes=10},
+        {id=-1,nearby=false,leg={cost=10},spot={yards=540},lines={1,2},xp=3000,minutes=10}}
+end
+local q={active=true,spot={},level=44,xp=500}
+local result=planning.paceZones({q,q,{active=true,ready=true,spot={}},{active=true,event={},spot={}}},{level=44})
+assert(result[1].id==-2 and result[1].rate==200)
+ForeverQuestAdvisorDB={}
+planning.learnZone(2,44,1200,6000)
+local h=planning.zoneHistory(2,44)
+assert(not planning.zoneHistory(2,48))
+h.kills,h.combat=10,80
+assert(planning.killSeconds(2,44)==8)
+local t={step={travelTarget=1}}
+C_Map.GetBestMapForUnit=function()return 1454 end
+local now=100
+function GetTime()return now end
+planning.tripClock(t)
+now=160
+planning.finishClock(t)
+local learned=planning.paceZones({q,q},{map=1454,level=44})
+assert(learned[1].id==-1 and learned[1].travel==3 and learned[2].personal==300 and learned[2].rate==233)
+print("Rolling XPM, level-up, personal zone, combat and travel history OK")
 """)

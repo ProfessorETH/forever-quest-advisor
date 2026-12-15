@@ -500,7 +500,7 @@ function planning.objectiveLocations(id, context, db)
 end
 
 local function collectProgress(id)
-    local left, total, lines, pending = 0, 0, {}, {}
+    local left, total, lines, pending, kills = 0, 0, {}, {}, 0
     for _, objective in ipairs(C_QuestLog.GetQuestObjectives(id) or {}) do
         local required = noSecret(objective.numRequired) or 1
         local finished = noSecret(objective.finished)
@@ -508,13 +508,14 @@ local function collectProgress(id)
         finished = finished or (required > 0 and fulfilled >= required)
         total = total + math.max(required, 1)
         if not finished then left = left + math.max(required - fulfilled, 1) end
+        if not finished and noSecret(objective.type)=="monster" then kills=kills+math.max(0,required-fulfilled) end
         local text = noSecret(objective.text)
         if text and text ~= "" then
             lines[#lines + 1] = text
             if not finished then pending[#pending + 1] = text end
         end
     end
-    return left, total, lines, pending
+    return left, total, lines, pending, kills
 end
 
 local function readItem(item)
@@ -814,7 +815,19 @@ planning.supplies = {
     [4244]={10561,"Аукцион или инженер","3 мифриловых слитка"},
 }
 function planning.supplyFor(id,active,ready,left)
-    if not active or ready or left<=0 then return end
+    if not active or ready then return end
+    if id==6962 or id==7025 then
+        local count=(C_Item and C_Item.GetItemCount) or GetItemCount
+        local function have(item,need)
+            local n=count and count(item,false)
+            if issecretvalue and issecretvalue(n) then return 0 end
+            return math.min(need,tonumber(n) or 0)
+        end
+        local cookies,milk=have(17197,5),have(1179,1)
+        return {cookies<5 and 17197 or 1179,"Угощение для Дедушки Зимы",
+            treats=true,cookies=cookies,milk=milk}
+    end
+    if left<=0 then return end
     local entry=planning.questDB.objectives and planning.questDB.objectives[id]
     if not entry or #entry~=1 or entry[1][2]~="item" then return end
     local item=entry[1][4]
@@ -852,6 +865,8 @@ function planning.winterSpot(id,ready,context)
         map,x,y,npc=1454,52.5,69.2,"Дедушка Зима"
     elseif (ready and id==7025) or id==7022 or id==7023 then
         map,x,y,npc=1455,33.2,65.4,"Дедушка Зима"
+    elseif (id==8746 or id==8762) and not ready and (context.map==1446 or context.map==1454 or context.continent==1) then
+        map,x,y,npc=1446,73.3,48.1,"Метцен"
     elseif id==6963 or id==7042 then
         map,x,y,npc=1416,35.4,72.5,"Чудной снеговик"
     end
@@ -874,8 +889,8 @@ local function makeQuest(id, info, context, allowNoSpot)
     local festive=planning.winter[id]
     if festive then level=planning.winterLevel(id,level,context.level) end
     local ready = active and C_QuestLog.ReadyForTurnIn(id) == true
-    local left, total, lines, pending = 0, 0, {}, {}
-    if active then left, total, lines, pending = collectProgress(id) end
+    local left, total, lines, pending, kills = 0, 0, {}, {}, 0
+    if active then left, total, lines, pending, kills = collectProgress(id) end
     local supply=planning.supplyFor(id,active,ready,left)
     local spot, handIn, objectiveSpots
     if active and not ready and not supply and left > 0 then objectiveSpots = planning.objectiveLocations(id, context, db) end
@@ -899,12 +914,19 @@ local function makeQuest(id, info, context, allowNoSpot)
             elseif not active then spot = planning.observedPoint(observed[6], context) end
         end
     end
+    if active and not ready and (id==8746 or id==8762) and context.map==1446 then
+        spot=planning.winterSpot(id,false,context)
+    end
     if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
     if active and festive and not spot then
         spot=planning.winterSpot(id,ready,context)
         if ready then handIn=spot end
     end
     if supply then
+        if supply.treats then
+            handIn=handIn or planning.winterSpot(id,true,context)
+            total,left=6,6-supply.cookies-supply.milk
+        end
         spot,objectiveSpots=nil,nil
         handIn=handIn or (observed and planning.observedPoint(observed[7],context))
     end
@@ -940,7 +962,8 @@ local function makeQuest(id, info, context, allowNoSpot)
     local minutes = 0.35 + (spot and spot.yards / 540 or 10)
     local objectives = not active and planning.questDB.objectives and planning.questDB.objectives[id]
     if not ready then
-        minutes = minutes + math.max(1.5, (active and left or 11) * 0.27)
+        local seconds=kills and kills>0 and planning.killSeconds and planning.killSeconds(spot and spot.map or context.map,context.level)
+        minutes = minutes + math.max(1.5, (active and left or 11)*.27 + (seconds and kills*(seconds/60-.27) or 0))
         if not active then minutes = minutes + 1 end
         minutes = minutes + planning.questTravel(id, spot, handIn, context, active)
         if group then minutes = minutes + 9 end
@@ -1457,8 +1480,10 @@ function planning.localQuests(rows, context, guide)
     end
     if guide then
         for _,row in ipairs(rows) do
-            if row.supply and (auctionOpen or planning.isNearby(row.handIn,context)
-                or (not row.handIn and planning.acceptedMaps[row.id]==context.map)) then
+            -- Keep accepted seasonal tasks visible even without a navigable objective.
+            if (row.active and (row.event or row.winterMin) and not row.spot and not row.escort)
+                or (row.supply and (row.supply.treats or auctionOpen or planning.isNearby(row.handIn,context)
+                or (not row.handIn and planning.acceptedMaps[row.id]==context.map))) then
                 local copy={}
                 for k,v in pairs(row) do copy[k]=v end
                 local at=#route+1
@@ -1488,8 +1513,12 @@ end
 
 function planning.routeAction(row)
     if not row.routeStep then return end
+    if row.supply and row.supply.treats then
+        return L("Печенье %d/5   Молоко %d/1"):format(row.supply.cookies,row.supply.milk)
+    end
     if row.supply then return L(row.supply[2]).."  "..(row.total-row.left).."/"..row.total end
     if row.escort then return L("Сопровождение") end
+    if not row.spot and (row.event or row.winterMin) then return row.ready and L("Сдать") or (row.pending and row.pending[1]) or L("Описание") end
     local action = L(row.ready and "Сдать" or (row.active and "Выполнить" or "Взять"))
     local distance = row.spot.measured and math.floor(row.spot.yards * 0.9144 + 0.5)
     local objective = row.spot.objective or (row.pending and row.pending[1])
@@ -3769,7 +3798,22 @@ end
 
 -- Booty Bay and the Wild Shore are separated by a cliff. Use broad gates
 -- so leaving the tunnel off-centre never sends the player back inside.
+function planning.metzenStep(row,map,pos)
+    if map~=1446 or not pos or not row or not row.active or row.ready or row.leg or row.travelZone
+        or (row.id~=8746 and row.id~=8762 and row.id~=79492 and row.id~=79495)
+        or not row.spot or row.spot.map~=1446 or not row.spot.x or row.spot.x<70 then return end
+    local x,y=pos:GetXY()
+    x,y=noSecret(x),noSecret(y)
+    if not x or not y then return end
+    x,y=x*100,y*100
+    if x>=70 and y>=42 then return "К Метцену",73.3,48.1 end
+    if x>=68 and y>=40.9 and y<=43.5 then return "Пройди тоннель в бухту",70.3,42.6 end
+    if x<65 and (y<32 or y>40) then return "К восточному берегу",67,26 end
+    return "К тоннелю у моря",68.5,41.4
+end
 function planning.bayStep(row,map,pos)
+    local cue,x1,y1=planning.metzenStep(row,map,pos)
+    if cue and cue~="К Метцену" then return cue,x1,y1 end
     if not row or not row.active or row.ready or row.travelZone or row.leg
         or (row.id~=604 and row.id~=587 and row.id~=576)
         or map~=1434 or not pos or not row.spot or row.spot.map~=1434 or row.spot.y<77 then return end
@@ -3803,7 +3847,8 @@ local function updateNavigation()
         navigation.detail:SetText(L(gate))
         return
     end
-    if addon.AutoRoad then addon.AutoRoad(destination,continent,world) end
+    local inside=map==1446 and planning.metzenStep(destination.row,map,mapPosition)=="К Метцену"
+    if addon.AutoRoad and not inside then addon.AutoRoad(destination,continent,world) end
     local turns=destination.turns
     local spot = turns and turns[1] or destination.spot
     local mapInfo = C_Map.GetMapInfo(destination.map)
@@ -4095,6 +4140,12 @@ local ARRIVAL_HEIGHT = 91
 local function questInstructions(row)
     if row.supply then
         local spec=row.supply
+        if spec.treats then
+            return {L("Имбирное печенье %d/5"):format(spec.cookies),
+                L("Ледяное молоко %d/1"):format(spec.milk),
+                L(spec.cookies<5 and "Испеки печенье или купи на аукционе." or
+                  spec.milk<1 and "Купи молоко у торговца напитками." or "Вернись к Дедушке Зиме.")}
+        end
         local item=readItem(spec[1]) or (row.pending and row.pending[1]) or ("#"..spec[1])
         if spec.farm and row.pending and row.pending[1] then item=row.pending[1] end
         return {item, (spec.farm and "" or L("Для заказа").."  ")..L(spec[3]),spec[4] and L(spec[4]) or L("Отнеси заказчику")}
@@ -4120,7 +4171,21 @@ local function questInstructions(row)
     end
     local spot = row.spot
     local place = spot and ((spot.npc and (spot.npc .. "  ") or "") .. coordinatePair(spot.x, spot.y))
+    if row.ready and not place and (row.event or row.winterMin) then return {L("Сдать"), L("Точка неизвестна. Открой описание задания.")} end
     if row.ready then return {L("Сдай задание") .. (place and (" — " .. place) or ".")} end
+    if row.active and (row.id==8746 or row.id==8762 or row.id==79492 or row.id==79495)
+        and spot and spot.map==1446 and spot.x>=70 then
+        local map,_,_,pos=playerLocation()
+        local cue,x,y=planning.metzenStep(row,map,pos)
+        return {L(cue or "К тоннелю у моря")..("  %.1f / %.1f"):format(x or 68.5,y or 41.4),
+            L("Метцен в бухте — 73,3 / 48,1."),L("Возьми пыль из сумки и поговори с ним.")}
+    end
+    if row.active and not spot and (row.event or row.winterMin) then
+        local goals={}
+        for _,v in ipairs(row.pending or {}) do goals[#goals+1]=v end
+        goals[#goals+1]=row.fieldGuide or L("Точка неизвестна. Открой описание задания.")
+        return goals
+    end
     if row.active and (row.id==604 or row.id==587 or row.id==576) then
         local map,_,_,pos=playerLocation()
         local gate=planning.bayStep(row,map,pos)
@@ -4647,7 +4712,7 @@ drawCompact = function(rows, emptyMessage)
         card.storyButton.label:SetText(L(arrival.leg and (planning.trip and "Стоп" or "В путь") or showStory and "Цели" or "Описание"))
         card.mapButton.label:SetText(L(arrival.supply and "Аукцион" or "На карте"))
         local detailKind = compact.detailKind
-        card.status:SetText(arrival.supply and L(arrival.supply.farm and "Снятие шкур" or "Отнеси заказчику") or arrival.leg and (planning.trip and L("В пути") or L("ПКМ — маршрут")) or arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
+        card.status:SetText(arrival.supply and arrival.supply.treats and L("Зимний Покров") or arrival.supply and L(arrival.supply.farm and "Снятие шкур" or "Отнеси заказчику") or arrival.leg and (planning.trip and L("В пути") or L("ПКМ — маршрут")) or arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
             (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
     end
     compact.arrival:SetShown(arrival ~= nil)
@@ -4735,11 +4800,13 @@ function planning.travelLeg(context, target)
         coords = L("Примени заклинание")
     end
     local lines = {}
+    local cost=0
     for i,edge in ipairs(path) do
+        cost=cost+(edge.cost or 0)
         lines[i] = i .. ". " .. describe(edge) .. (edge.x and ("  %.1f, %.1f"):format(edge.x,edge.y) or "")
     end
     return {key = table.concat(lines,"/") .. source, spot = spot, kind = e.kind, action = describe(e), coords = coords,
-        lines = lines, nextStep = lines[2] or L("После прибытия следуй гиду")}
+        cost=cost, lines = lines, nextStep = lines[2] or L("После прибытия следуй гиду")}
 end
 
 function planning.tripStep(zone, context)
@@ -4768,6 +4835,7 @@ function planning.beginTrip(step)
     destination, planning.followGuide = nil, nil
     hideNavigation()
     planning.trip = {step = step}
+    if planning.tripClock then planning.tripClock(planning.trip) end
     if planning.trackerMode() == "advisor" then
         compact:Show()
         compact.body:Show()
@@ -4801,6 +4869,7 @@ function planning.tripRoute(context)
         return {step}
     end
     if context.map and (context.map == step.travelTarget or planning.localZone(context.map) == step.travelTarget) then
+        if planning.finishClock then planning.finishClock(trip) end
         planning.cancelTrip()
         if not compact:IsShown() or not compact.body:IsShown() then
             if not step.manualZone then startNavigation(step, false) end
@@ -4926,6 +4995,126 @@ function planning.drawGuide(context)
     drawCompact(route, L("Заданий рядом нет. Маршрут — в обзоре на L."))
 end
 
+-- Pace uses actual character XP, independent of route estimates.
+function planning.paceSample(p,now,level,xp,cap)
+    if not p.start then p.start=now;p.gains={} end
+    local gain=0
+    if p.level==level then gain=xp-p.xp
+    elseif p.level and level==p.level+1 then gain=p.cap-p.xp+xp end
+    p.level,p.xp,p.cap=level,xp,cap
+    if gain>0 then
+        local last=p.gains[#p.gains]
+        if last and last.at==now then last.xp=last.xp+gain
+        else p.gains[#p.gains+1]={at=now,xp=gain} end
+    end
+    return math.max(0,gain)
+end
+function planning.paceStats(p,now)
+    if not p.start then return end
+    local elapsed=now-p.start
+    local bins={}
+    for i=1,20 do bins[i]=0 end
+    local recent,previous=0,0
+    for i=#p.gains,1,-1 do
+        local g=p.gains[i]
+        local age=now-g.at
+        if age>=1200 then table.remove(p.gains,i)
+        elseif age>=0 then
+            local k=20-math.floor(age/60)
+            bins[k]=bins[k]+g.xp
+            if age<600 then recent=recent+g.xp else previous=previous+g.xp end
+        end
+    end
+    local rate=elapsed>=60 and math.floor(recent*60/math.min(600,elapsed)+.5)
+    local diff=elapsed>=1200 and previous>0 and math.floor((recent/previous-1)*100+.5)
+    return rate,diff,bins,elapsed,previous
+end
+function planning.zoneHistory(map,level,create)
+    if not ForeverQuestAdvisorDB or not map or not level then return end
+    local db=ForeverQuestAdvisorDB
+    db.paceZones=db.paceZones or {}
+    local h=db.paceZones[map]
+    if h and math.abs(h.level-level)>3 then h=nil end
+    if not h and create then
+        h={level=level,xp=0,seconds=0,kills=0,combat=0}
+        db.paceZones[map]=h
+    end
+    return h
+end
+function planning.killSeconds(map,level)
+    local h=planning.zoneHistory(map,level)
+    if h and h.kills>=5 then return math.max(3,math.min(90,h.combat/h.kills)) end
+end
+function planning.learnZone(map,level,seconds,gain)
+    local h=planning.zoneHistory(map,level,true)
+    if not h then return end
+    local decay=math.min(1,3600/math.max(1,h.seconds+seconds))
+    h.seconds=h.seconds*decay+seconds
+    h.xp=h.xp*decay+gain
+end
+function planning.tripClock(trip)
+    local from=C_Map.GetBestMapForUnit("player")
+    if from and trip.step.travelTarget then
+        trip.paceKey=from.."/"..trip.step.travelTarget
+        trip.started=GetTime()
+    end
+end
+function planning.finishClock(trip)
+    if not trip.started or not ForeverQuestAdvisorDB then return end
+    local dt=GetTime()-trip.started
+    if dt<5 or dt>1800 then return end
+    local db=ForeverQuestAdvisorDB
+    db.paceTrips=db.paceTrips or {}
+    local r=db.paceTrips[trip.paceKey] or {n=0,minutes=0}
+    r.n=math.min(5,r.n+1)
+    r.minutes=r.minutes+(dt/60-r.minutes)/r.n
+    db.paceTrips[trip.paceKey]=r
+end
+function planning.paceZones(rows,ctx)
+    local tasks={}
+    for _,q in ipairs(rows) do
+        if q.active and q.spot and not q.ready and not q.group and not q.event and not q.winterMin
+            and q.level<=ctx.level+2 and q.xp>0 then tasks[#tasks+1]=q end
+    end
+    local list={}
+    for _,zone in ipairs(planning.zoneRoutes(tasks,ctx)) do
+        if #zone.lines>=2 and (zone.nearby or zone.leg) then
+            local travel=zone.spot and zone.spot.yards/540 or 0
+            local work=math.max(1,zone.minutes-travel)
+            local history=planning.zoneHistory(-zone.id,ctx.level)
+            if not zone.nearby and zone.leg.cost then
+                local trips=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.paceTrips
+                local t=trips and ctx.map and trips[ctx.map.."/"..(-zone.id)]
+                travel=(t and t.minutes or zone.leg.cost)+2
+                zone.measuredTrip=t and t.n
+            end
+            local pace=zone.xp/work
+            if history and history.seconds>=600 then
+                local weight=math.min(.7,history.seconds/3600)
+                zone.personal=history.xp*60/history.seconds
+                pace=pace*(1-weight)+zone.personal*weight
+            end
+            zone.travel=travel
+            zone.rate=math.floor(pace*work/(work+travel)+.5)
+            list[#list+1]=zone
+        end
+    end
+    table.sort(list,function(a,b)
+        if a.rate==b.rate then return a.id>b.id end
+        return a.rate>b.rate
+    end)
+    return list
+end
+function planning.updatePaceZones(rows,ctx)
+    if not compact.pace then return end
+    local b=compact.pace
+    b.zones=planning.paceZones(rows,ctx)
+    local best=b.zones[1]
+    b.suggest=best and -best.id or (addon.levelZone and addon.levelZone(ctx))
+    local info=b.suggest and C_Map.GetMapInfo(b.suggest)
+    b.zone:SetText(info and info.name or L("Обзор"))
+end
+
 local function refreshCompact()
     if not compact or not compact:IsShown() or not compact.body:IsShown() then return end
     if InCombatLockdown() then
@@ -5002,6 +5191,7 @@ local function refreshCompact()
         end
     end
     sortPriority(found)
+    planning.updatePaceZones(candidates,context)
     compact.savedTabs = {ready = ready, new = found, now = tab ~= "now" and planning.localQuests(candidates, context, true) or {}}
     if tab == "ready" then
         drawCompact(ready, L("Нет заданий к сдаче."))
@@ -5140,6 +5330,140 @@ function addon.ToggleTrackerAnchor()
     if not compact or InCombatLockdown() then return end
     local saved = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.trackerPosition
     if saved and saved[1] == "MINIMAP" then pinCompactTop(true) else planning.alignTracker() end
+end
+
+function planning.createPace(parent)
+    local b=CreateFrame("Button",nil,parent)
+    compact.pace=b
+    b:SetSize(135,34)
+    b:SetPoint("BOTTOMLEFT",144,2)
+    b.zone=label(b,"GameFontNormalSmall",132)
+    b.zone:SetPoint("BOTTOMLEFT",2,3)
+    b.zone:SetWordWrap(false)
+    local value=label(b,"GameFontHighlightSmall",132)
+    value:SetPoint("TOPLEFT",2,-3)
+    value:SetWordWrap(false)
+    local p={}
+    local last,previous
+    local function learningMap()
+        if planning.trip or UnitIsAFK("player") or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
+            or IsInInstance() or IsResting() then return end
+        return C_Map.GetBestMapForUnit("player")
+    end
+    addon.recordKills=function(n,seconds)
+        local map=learningMap()
+        if not map or IsInGroup() then return end
+        local h=planning.zoneHistory(map,noSecret(UnitLevel("player")),true)
+        if not h then return end
+        local scale=math.min(1,50/math.max(1,h.kills))
+        h.kills=h.kills*scale+n
+        h.combat=h.combat*scale+seconds
+    end
+    local function sample()
+        local xp,cap=noSecret(UnitXP("player")),noSecret(UnitXPMax("player"))
+        local level=noSecret(UnitLevel("player"))
+        if xp and cap and level and cap>0 then
+            local now=GetTime()
+            local gain=planning.paceSample(p,now,level,xp,cap)
+            local map=learningMap()
+            if map and map==previous and last and now-last<15 then
+                planning.learnZone(map,level,now-last,gain)
+            end
+            previous,last=map,now
+            if planning.trip and UnitIsAFK("player") then planning.trip.started=nil end
+        end
+    end
+    local function update()
+        local rate,diff=planning.paceStats(p,GetTime())
+        local change=diff and (diff>=0 and " |cff79e9af" or " |cffffaa88")..("%+d%%|r"):format(diff) or ""
+        value:SetText("XPM  "..(rate or "...")..change)
+    end
+    sample()
+    update()
+    b.ticker=C_Timer.NewTicker(5,sample)
+    b:RegisterEvent("PLAYER_XP_UPDATE")
+    b:RegisterEvent("PLAYER_ENTERING_WORLD")
+    b:SetScript("OnEvent",function() sample();update() end)
+    b:SetScript("OnShow",update)
+    local elapsed,refreshTip=0,nil
+    b:SetScript("OnUpdate",function(_,dt)
+        elapsed=elapsed+dt
+        if elapsed>=5 then
+            elapsed=0
+            update()
+            if refreshTip then refreshTip() end
+        end
+    end)
+    local tip=CreateFrame("Frame",nil,UIParent)
+    tip:SetFrameStrata("TOOLTIP")
+    tip:SetClampedToScreen(true)
+    tip:SetSize(316,300)
+    surface(tip,{.045,.067,.06,.99})
+    local heading=label(tip,"GameFontNormal",290)
+    heading:SetPoint("TOPLEFT",12,-11)
+    local bars={}
+    for i=1,20 do
+        local bar=tip:CreateTexture(nil,"ARTWORK")
+        bar:SetPoint("BOTTOMLEFT",tip,"TOPLEFT",14+(i-1)*14.4,-91)
+        bar:SetWidth(11)
+        if i<=10 then bar:SetColorTexture(.41,.54,.64,1) else bar:SetColorTexture(.34,.83,.66,1) end
+        bars[i]=bar
+    end
+    local detail=label(tip,"GameFontHighlightSmall",290)
+    detail:SetPoint("TOPLEFT",13,-102)
+    detail:SetSpacing(3)
+    tip:Hide()
+    local function describe()
+        local rate,diff,bins,age,prev=planning.paceStats(p,GetTime())
+        heading:SetText(L("Опыт за минуту").."   "..(rate or "...")..(diff and ("   %+d%%"):format(diff) or ""))
+        local peak=bins and math.max(1,unpack(bins)) or 1
+        for i,bar in ipairs(bars) do
+            bar:SetHeight(math.max(1,52*(bins and bins[i] or 0)/peak))
+            bar:SetShown(bins and age>=(20-i)*60 or false)
+        end
+        local lines={L("Серый — прошлые 10 мин. Зелёный — последние.")}
+        if not rate then lines[#lines+1]=L("Первый замер через минуту.")
+        elseif age<1200 then lines[#lines+1]=L("Сравнение после 20 минут игры.")
+        else lines[#lines+1]=L("Предыдущий темп: %d XPM"):format(math.floor(prev/10+.5)) end
+        local map=C_Map.GetBestMapForUnit("player")
+        local h=planning.zoneHistory(map,UnitLevel("player"))
+        if h and h.seconds>=60 then
+            lines[#lines+1]=L("В этой зоне: %d XPM за ~%d мин."):format(h.xp*60/h.seconds,h.seconds/60)
+        end
+        if h and h.kills>=5 then lines[#lines+1]=L("Бой: %.1f сек. на моба"):format(h.combat/h.kills) end
+        local best=b.zones and b.zones[1]
+        if best then
+            lines[#lines+1]="|cffffd881"..L("Прогноз с учётом дороги").."|r"
+            for i=1,math.min(3,#b.zones) do
+                local z=b.zones[i]
+                lines[#lines+1]=("%s   ~%d XPM%s   ~%d %s"):format(z.title,z.rate,z.personal and "*" or "",z.travel+.5,L("мин."))
+            end
+            lines[#lines+1]=L("* Учтён твой опыт в зоне. Минуты — дорога. Без истории считаются награды заданий.")
+        elseif b.suggest then
+            lines[#lines+1]=b.zone:GetText().."  ·  "..L("Подходит по уровню. Мало данных для прогноза.")
+        end
+        if b.suggest then
+            local leg=planning.travelLeg(questContext(false),b.suggest)
+            if leg then lines[#lines+1]=leg.action; lines[#lines+1]=L("ЛКМ — начать поездку") end
+        end
+        detail:SetText(table.concat(lines,"\n"))
+        tip:SetHeight(117+detail:GetStringHeight())
+    end
+    refreshTip=function() if tip:IsShown() then describe() end end
+    b:SetScript("OnEnter",function()
+        tip:ClearAllPoints()
+        tip:SetPoint("BOTTOMRIGHT",compact,"BOTTOMLEFT",-5,0)
+        describe()
+        tip:Show()
+    end)
+    b:SetScript("OnLeave",function()tip:Hide()end)
+    b:SetScript("OnHide",function()tip:Hide()end)
+    b:SetScript("OnClick",function()
+        if InCombatLockdown() then return end
+        tip:Hide()
+        if b.suggest and planning.travelLeg(questContext(false),b.suggest) then planning.atlasActions.travel(b.suggest)
+        else expandReview() end
+    end)
 end
 
 local function createCompact()
@@ -5394,6 +5718,7 @@ local function createCompact()
     compact.next:SetPoint("BOTTOMLEFT", 115, 7)
     compact.range = label(compact.body, "GameFontHighlightSmall")
     compact.range:SetPoint("CENTER", compact.previous, "CENTER", 53, 0)
+    planning.createPace(compact.body)
     local overview = iconControl(compact.body, "INV_Misc_Map_01", "Обзор", 24, function() expandReview() end)
     overview:SetPoint("BOTTOMRIGHT", -9, 7)
     local character = iconControl(compact.body, "INV_Misc_Book_11", "Персонаж", 24, function() expandReview(CHARACTER) end)

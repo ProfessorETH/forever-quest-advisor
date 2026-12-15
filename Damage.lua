@@ -50,7 +50,15 @@ local function start()
     fight={key=key,level=read(UnitLevel,"player"),auras={},rotation={},targets={},at=GetTime(),player=UnitGUID("player"),pet=UnitGUID("pet"),total=0,petDamage=0,events=0,groups={}}
 end
 local function log(_,event,_,source,_,_,_,dest,_,_,_,a,b,c,d,e,f,g,h,i,j)
-    if not fight or (issecretvalue and (issecretvalue(source) or issecretvalue(event))) or not source then return end
+    if not fight or (issecretvalue and issecretvalue(event)) then return end
+    if event=="UNIT_DIED" then
+        if fight.tagged and dest and not (issecretvalue and issecretvalue(dest)) and fight.tagged[dest] then
+            fight.kills=(fight.kills or 0)+1
+            fight.tagged[dest]=nil
+        end
+        return
+    end
+    if not source or (issecretvalue and issecretvalue(source)) then return end
     if source~=fight.player and source~=fight.pet then return end
     if event=="SPELL_AURA_APPLIED" or event=="SPELL_AURA_REFRESH" or event=="SPELL_AURA_REMOVED" then
         if dest~=fight.player or d~="BUFF" or not number(a) then return end
@@ -77,7 +85,13 @@ local function log(_,event,_,source,_,_,_,dest,_,_,_,a,b,c,d,e,f,g,h,i,j)
         amount=math.max(0,amount-math.max(0,number(over) or 0))
         if type(dest)=="string" and not (issecretvalue and issecretvalue(dest)) then
             local id=dest:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
-            if id then fight.targets[id]=true else fight.other=true end
+            if id then
+                fight.targets[id]=true
+                if amount>0 then
+                    fight.tagged=fight.tagged or {}
+                    fight.tagged[dest]=true
+                end
+            else fight.other=true end
         end
         fight.total=fight.total+amount
         fight.events=fight.events+1
@@ -257,6 +271,8 @@ local function finish()
     if not t then return end
     t.duration=GetTime()-t.at
     if t.duration<2 or t.total<=0 then return end
+    t.tagged=nil
+    if t.kills and addon.recordKills then addon.recordKills(t.kills,t.duration) end
     history[#history+1]=t
     if #history>12 then table.remove(history,1) end
     sample=build(merge())

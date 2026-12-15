@@ -188,7 +188,12 @@ function E.guideEvents()
             byName[r.id]=event
             byName[r.name]=event
             for _,key in ipairs(r.names or {}) do byName[key]=event end
-            for _,key in ipairs(r.aliases or {}) do byName[key]=event end
+            -- Faire calendar aliases are places, not holiday journal categories.
+            if r.id=="fair1" or r.id=="fair2" then
+                for _,key in ipairs({"Ярмарка Новолуния","Darkmoon Faire","Dunkelmond-Jahrmarkt"}) do byName[key]=event end
+            else
+                for _,key in ipairs(r.aliases or {}) do byName[key]=event end
+            end
         end
     end
     return byName

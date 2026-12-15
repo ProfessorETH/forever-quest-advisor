@@ -87,6 +87,16 @@ talent=2;runTest(300,60);assert(not D.compare())
 assert(D.pin())
 target="Creature-0-1-2-3-555-0000"
 runTest(400,60);assert(not D.compare())
+local counted=0
+a.recordKills=function(n,seconds) counted=counted+n;assert(seconds==9) end
+now=500
+fire("PLAYER_REGEN_DISABLED")
+hit("SPELL_DAMAGE","player",133,4,50,-1)
+hit("UNIT_DIED","other",0,0,0)
+hit("UNIT_DIED","other",0,0,0)
+now=509
+fire("PLAYER_REGEN_ENABLED")
+assert(counted==1)
 print("Talent isolation, proc duration, A/B gear swap and target guards OK")
 print("27 role bindings, damage, pets, overkill, swing, DoT, sample gate and reset OK")
 """)

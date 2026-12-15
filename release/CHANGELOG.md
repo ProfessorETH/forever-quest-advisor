@@ -1,13 +1,13 @@
-## Forever Quest Advisor 0.1.2
+## Forever Quest Advisor 0.1.3
 
-- Гид учитывает дальность перелёта, выход из столицы и дорогу до причала при пересадках. Исправлены возврат телепортом в Оргриммар и лишний крюк через Танарис при поездке в Хилсбрад.
-- Откройте карту полётов у распорядителя, чтобы обновить список рейсов. Гид больше не предлагает ехать в другую зону ради неподтверждённого рейса.
-- Задания активных праздников получают приоритет в гиде. В подсказке виден оставшийся срок события.
-- Для магов огня сравнение экипировки показывает, когда бонус к огню остаётся прежним при потере общей силы заклинаний.
+- Наведите мышь на XPM внизу гида, чтобы сравнить два десятиминутных отрезка и посмотреть прогноз по зонам. Первый замер доступен через минуту.
+- Прогноз учитывает личный темп в зоне, длительность одиночных боёв и завершённых поездок с гидом. Данные хранятся локально для персонажа. Прогноз приблизительный.
+- Гид показывает принятые праздничные задания без метки и отдельно считает печенье и молоко для Дедушки Зимы.
+- В Танарисе путь к Метцену проходит через прибрежный тоннель.
 
 ### English
 
-- Travel estimates now account for flight distance, city exits and dock transfers. Fixed redundant teleports to Orgrimmar and a detour through Tanaris on the way to Hillsbrad.
-- Open the flight map at a flight master to refresh available routes. The guide no longer sends you to another zone for an unconfirmed flight.
-- The guide prioritizes active holiday quests and shows time remaining in the tooltip.
-- Fire mages can see when a swap preserves their fire bonus but reduces general spell power.
+- Hover over XPM at the bottom of the guide for a comparison of two ten-minute windows and zone estimates. The first reading appears after one minute.
+- Estimates use local per-character zone XP history, solo combat time and completed guided trips. Actual XP may vary.
+- Accepted seasonal quests stay visible without map pins. Winter Veil treats have separate cookie and milk counters.
+- In Tanaris the guide directs you through the coastal tunnel to Metzen.
