@@ -2193,6 +2193,7 @@ local function control(parent, caption, width, callback)
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(width, 29)
     button.fill = surface(button, {0.18, 0.117, 0.072, 1})
+    if addon.Events then addon.Events.decorate(button,"button") end
     surface(button, {0.85, 0.64, 0.37, 0.17}, "HIGHLIGHT")
     button.label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     button.label:SetPoint("CENTER")
@@ -2406,7 +2407,7 @@ local function showCardPreview(card, row, gearView)
     end
 end
 
-drawDetails = function(row)
+function planning.populateCard(row)
     panel.selected = row
     selectedID = row and (row.marketKey or row.id) or nil
     for _, button in ipairs(panel.rows) do
@@ -2425,7 +2426,7 @@ drawDetails = function(row)
     card.primary:SetWidth(shopping and 163 or 148)
     card.primary.label:SetWidth(shopping and 157 or 142)
     card.reward:ClearAllPoints()
-    card.reward:SetPoint("TOPLEFT",card.summary,"BOTTOMLEFT",shopping and 6 or 0,shopping and -13 or -10)
+    card.reward:SetPoint("TOPLEFT",card.summary,"BOTTOMLEFT",shopping and 6 or 0,shopping and -13 or -6)
     card.objectives:SetSpacing(shopping and 4 or 3)
     local questView = mode ~= CHARACTER and mode ~= 4
     card.reward:SetFontObject(questView and GameFontNormalLarge or GameFontHighlight)
@@ -2603,6 +2604,11 @@ drawDetails = function(row)
     card.track.label:SetText(row.active and C_QuestLog.GetQuestWatchType(row.id) and L("Скрыть из трекера") or L("Отслеживать"))
 end
 
+drawDetails = function(row)
+    planning.populateCard(row)
+    panel.card:layoutBody()
+end
+
 local function turnPage(amount)
     local target = math.min(math.max(1, math.ceil(#displayed / ROW_COUNT)), math.max(1, page + amount))
     if target ~= page then
@@ -2759,6 +2765,7 @@ function planning.createSettings(header, anchor)
     settings:SetFrameLevel(header:GetFrameLevel() + 15)
     settings:EnableMouse(true)
     surface(settings, {0.11, 0.079, 0.055, 1})
+    if addon.Events then addon.Events.decorate(settings,"window") end
     buttonEdge(settings, 0.66, 0.48, 0.28)
     local heading = label(settings, "GameFontNormal", 280)
     heading:SetPoint("TOPLEFT", 12, -9)
@@ -2937,13 +2944,16 @@ local function createPanel()
     inset:SetPoint("TOPLEFT", shell, "TOPLEFT", 1, -1)
     inset:SetPoint("BOTTOMRIGHT", shell, "BOTTOMRIGHT", -1, 1)
     inset:SetColorTexture(0.068, 0.046, 0.032, 1)
+    if addon.Events then addon.Events.decorate(panel,"shell") end
 
     local header = CreateFrame("Frame", nil, panel)
     header:SetPoint("TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", -1, -1)
     header:SetHeight(41)
     surface(header, {0.153, 0.095, 0.053, 1})
+    if addon.Events then addon.Events.decorate(header,"advisorHeader") end
     header:EnableMouse(true)
+    if addon.Events then addon.Events.decorate(panel,"window") end
     header:RegisterForDrag("LeftButton")
     header:SetScript("OnDragStart", function() panel:StartMoving() end)
     header:SetScript("OnDragStop", function() panel:StopMovingOrSizing() end)
@@ -2970,6 +2980,7 @@ local function createPanel()
     languageMenu:SetFrameLevel(header:GetFrameLevel() + 10)
     languageMenu:SetSize(128, 128)
     surface(languageMenu, {0.11, 0.075, 0.046, 1})
+    if addon.Events then addon.Events.decorate(languageMenu,"menu") end
     local languageButton = control(header, addon.GetLanguage().badge, 53, function()
         languageMenu:SetShown(not languageMenu:IsShown())
     end)
@@ -3046,6 +3057,7 @@ local function createPanel()
     menu:SetFrameLevel(panel:GetFrameLevel()+65)
     menu:EnableMouse(true)
     surface(menu,{.087,.064,.046,1})
+    if addon.Events then addon.Events.decorate(menu,"menu") end
     buttonEdge(menu,.78,.55,.24)
     menu:Hide()
     local filter=control(panel,"",155,function() menu:SetShown(not menu:IsShown()) end)
@@ -3201,6 +3213,7 @@ local function createPanel()
         panel.status:SetWidth(((mode==4 or mode==3) and 580 or 698) - left)
     end
 
+    if addon.Events then addon.Events.decorate(panel,"advisorSnow") end
     panel.rows = {}
     for i = 1, ROW_COUNT do
         local button = CreateFrame("Button", nil, panel)
@@ -3208,6 +3221,7 @@ local function createPanel()
         button:SetPoint("TOPLEFT", 14, -106 - (i - 1) * 40)
         button.base = i % 2 == 0 and {0.108, 0.078, 0.056, 1} or {0.139, 0.100, 0.071, 1}
         button.fill = surface(button, button.base)
+        if addon.Events then addon.Events.decorate(button,"trackerRow",button.fill) end
         surface(button, {0.82, 0.61, 0.34, 0.14}, "HIGHLIGHT")
         button.rail = button:CreateTexture(nil, "ARTWORK")
         button.rail:SetPoint("TOPLEFT", 0, -6)
@@ -3307,31 +3321,67 @@ local function createPanel()
     card:SetPoint("TOPLEFT", 369, -106)
     card:SetPoint("BOTTOMRIGHT", -14, 54)
     surface(card, {0.115, 0.080, 0.054, 1})
+    if addon.Events then addon.Events.decorate(card,"card") end
     card.accent = card:CreateTexture(nil, "ARTWORK")
     card.accent:SetPoint("TOPLEFT", 0, 0)
     card.accent:SetPoint("TOPRIGHT", 0, 0)
     card.accent:SetHeight(2)
-    card.kicker = label(card, "GameFontHighlightSmall", 297)
-    card.kicker:SetPoint("TOPLEFT", 16, -14)
-    card.heading = label(card, "GameFontNormalLarge", 297)
-    card.heading:SetPoint("TOPLEFT", 16, -33)
+    local scroll=CreateFrame("ScrollFrame",nil,card)
+    scroll:SetPoint("TOPLEFT",16,-12)
+    scroll:SetSize(297,210)
+    local body=CreateFrame("Frame",nil,scroll)
+    body:SetSize(297,210)
+    scroll:SetScrollChild(body)
+    local thumb=scroll:CreateTexture(nil,"OVERLAY")
+    thumb:SetWidth(2)
+    thumb:SetColorTexture(.96,.75,.39,.85)
+    function card:layoutBody()
+        local width=self.preview:IsShown() and 183 or 297
+        local height=math.max(100,self:GetHeight()-12-55-8-self.note:GetStringHeight())
+        self.preview:SetHeight(math.min(226,height))
+        scroll:SetSize(width+4,height)
+        body:SetWidth(width)
+        self.kicker:SetWidth(width)
+        local bottom=19+self.heading:GetStringHeight()+6+self.summary:GetStringHeight()
+            +(self.wallet:IsShown() and 13 or 6)+self.reward:GetStringHeight()+9+self.objectives:GetStringHeight()+4
+        body:SetHeight(math.max(height,bottom))
+        local limit=math.max(0,bottom-height)
+        local key=table.concat({self.heading:GetText() or "",self.objectives:GetText() or ""},"|")
+        scroll.offset=self.bodyKey==key and math.min(scroll.offset or 0,limit) or 0
+        self.bodyKey=key
+        scroll.limit=limit
+        thumb:SetShown(limit>0)
+        thumb:SetHeight(height*height/math.max(height,bottom))
+        scroll:move(0)
+    end
+    function scroll:move(delta)
+        self.offset=math.max(0,math.min(self.limit or 0,(self.offset or 0)-delta*32))
+        self:SetVerticalScroll(self.offset)
+        thumb:SetPoint("TOPRIGHT",0,-self.offset*self:GetHeight()/body:GetHeight())
+    end
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel",scroll.move)
+    card.kicker = label(body, "GameFontHighlightSmall", 297)
+    card.kicker:SetPoint("TOPLEFT", 0, 0)
+    card.heading = label(body, "GameFontNormalLarge", 297)
+    card.heading:SetPoint("TOPLEFT", 0, -19)
     card.heading:SetTextColor(0.99, 0.83, 0.57)
-    card.summary = label(card, "GameFontHighlight", 297)
-    card.summary:SetPoint("TOPLEFT", card.heading, "BOTTOMLEFT", 0, -10)
+    card.summary = label(body, "GameFontHighlight", 297)
+    card.summary:SetPoint("TOPLEFT", card.heading, "BOTTOMLEFT", 0, -6)
     card.summary:SetTextColor(0.71, 0.81, 0.87)
-    card.reward = label(card, "GameFontHighlight", 297)
+    card.reward = label(body, "GameFontHighlight", 297)
     card.reward:SetPoint("TOPLEFT", card.summary, "BOTTOMLEFT", 0, -10)
     card.reward:SetTextColor(0.63, 0.93, 0.76)
-    card.priceBand=card:CreateTexture(nil,"BORDER")
+    card.priceBand=body:CreateTexture(nil,"BORDER")
     card.priceBand:SetColorTexture(.26,.18,.086,.85)
     card.priceBand:SetPoint("TOPLEFT",card.reward,"TOPLEFT",-6,6)
     card.priceBand:SetSize(182,25)
     card.wallet=label(card,"GameFontHighlightSmall",119)
     card.wallet:SetJustifyH("RIGHT")
     card.wallet:SetPoint("BOTTOMRIGHT",-16,24)
-    card.objectives = label(card, "GameFontHighlightSmall", 297)
-    card.objectives:SetPoint("TOPLEFT", card.reward, "BOTTOMLEFT", 0, -12)
-    card.objectives:SetMaxLines(8)
+    card.objectives = label(body, "GameFontHighlightSmall", 297)
+    card.objectives:SetPoint("TOPLEFT", card.reward, "BOTTOMLEFT", 0, -9)
+
     card.objectives:SetSpacing(3)
     card.note = label(card, "GameFontHighlightSmall", 297)
     card.note:SetPoint("BOTTOMLEFT", 16, 55)
@@ -3341,6 +3391,7 @@ local function createPanel()
     card.preview:SetPoint("TOPRIGHT", -10, -12)
     card.preview:SetSize(107, 226)
     surface(card.preview, {0.037, 0.062, 0.079, 1})
+    if addon.Events then addon.Events.decorate(card.preview,"portrait") end
     card.hero = CreateFrame("DressUpModel", nil, card.preview)
     card.hero:SetPoint("TOPLEFT", 2, -2)
     card.hero:SetPoint("BOTTOMRIGHT", -2, 2)
@@ -3751,13 +3802,14 @@ local function updateNavigation()
             return updateNavigation()
         end
     end
-    if turns and current and current.yards <= (destination.auto and 7 or 12) then
+    if turns and current and (current.yards <= (destination.auto and 7 or 12)
+        or (destination.auto and addon.PassedRoadTurn and addon.PassedRoadTurn(destination,current))) then
         table.remove(turns,1)
         if #turns==0 then
             destination.turns=nil
             if destination.auto then destination.auto=nil;destination.manual=true end
         end
-        navigation.displayBearing=nil
+        -- Keep smoothing through consecutive road nodes.
         return updateNavigation()
     end
     if not turns and current and current.yards <= ARRIVAL_RADIUS then
@@ -3801,7 +3853,7 @@ local function updateNavigation()
         text = ("%.1f, %.1f"):format(spot.x, spot.y)
     end
     if turns then
-        text=L(destination.auto and (spot.feature==1 and "Пещера" or "По дороге") or "Обход").."  "..text
+        text=L(destination.auto and (spot.feature==1 and "Пещера" or "До поворота") or "Обход").."  "..text
     elseif addon.AutoRoad and current and current.yards>38 then
         text=L(destination.searching and "Ищу путь" or "По прямой").."  "..text
     end
@@ -4049,6 +4101,11 @@ local function questInstructions(row)
             return {L("Бумаги на столах, ящиках, в лодке."),L("Проверь лагеря 29,80 и 27,82."),
                 row.pending and row.pending[1] or place}
         end
+    end
+    if row.id==576 and row.active and not row.ready then
+        return {row.pending and row.pending[1] or L("Глаз Дизи"),
+            L("Сорвиголова из шайки Кровавого Паруса"),
+            L("Редкая добыча на берегу у 28, 82")}
     end
     if row.fieldGuide and row.active then return {row.fieldGuide, place} end
     if not row.active and row.observedStart and not row.liveOffer then
@@ -4588,7 +4645,7 @@ drawCompact = function(rows, emptyMessage)
             button.rail:SetColorTexture(r, g, b, 0.95)
             button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and not row.liveOffer and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
-            button.title:SetText(row.winterMin and ("|T134419:15:15|t  "..row.title) or row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
+            button.title:SetText(row.winterMin and ("|TInterface\\AddOns\\"..ADDON.."\\WinterGift:15:15|t  "..row.title) or row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
                 or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
@@ -5109,6 +5166,7 @@ local function createCompact()
     compact.body = CreateFrame("Frame", nil, compact)
     compact.body:SetPoint("TOPLEFT", 0, -38)
     compact.body:SetPoint("BOTTOMRIGHT")
+    if addon.Events then addon.Events.decorate(compact.body,"trackerSnow") end
     compact.tabs, compact.rows = {}, {}
     local sections = {{"now", "Гид"}, {"ready", "? Сдать"}, {"new", "! Взять"}}
     for i, spec in ipairs(sections) do
@@ -5201,7 +5259,8 @@ local function createCompact()
         local row = CreateFrame("Button", nil, compact.body)
         row:SetSize(MINI_WIDTH - 18, 34)
         row:SetPoint("TOPLEFT", 9, -43 - (i - 1) * 36)
-        surface(row, i % 2 == 0 and {0.100, 0.079, 0.061, 1} or {0.117, 0.089, 0.066, 1})
+        local rowFill=surface(row, i % 2 == 0 and {0.100, 0.079, 0.061, 1} or {0.117, 0.089, 0.066, 1})
+        if addon.Events then addon.Events.decorate(row,"trackerRow",rowFill) end
         surface(row, {0.82, 0.62, 0.35, 0.17}, "HIGHLIGHT")
         row.rail = row:CreateTexture(nil, "BORDER")
         row.rail:SetPoint("TOPLEFT", 0, -3)

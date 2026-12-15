@@ -410,6 +410,7 @@ function w.mount(panel,control,label,surface,coins,search,planning,roleFn,upgrad
     box:SetFrameLevel(panel:GetFrameLevel()+35)
     box:EnableMouse(true)
     surface(box,{.074,.052,.035,1});box:Hide()
+    if a.Events then a.Events.decorate(box,"menu") end
     local fit=planning.fit or function() end
     local function text(x,y,width,font)
         local f=label(box,font or "GameFontHighlightSmall",width)

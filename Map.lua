@@ -219,6 +219,7 @@ local function button(parent, width, action, onPaper)
     local control = CreateFrame("Button", nil, parent)
     control:SetSize(width, 25)
     fill(control, "BACKGROUND", onPaper and {0.42, 0.25, 0.10, 0.11} or {0.22, 0.137, 0.077, 1})
+    if not onPaper and addon.Events then addon.Events.decorate(control,"button") end
     fill(control, "HIGHLIGHT", {0.62, 0.38, 0.16, 0.26})
     local edge = control:CreateTexture(nil, "BORDER")
     edge:SetPoint("TOPLEFT", 1, 0)
@@ -1518,11 +1519,13 @@ local function createAtlas()
     inset:SetPoint("TOPLEFT", 2, -2)
     inset:SetPoint("BOTTOMRIGHT", -2, 2)
     inset:SetColorTexture(unpack(leather))
+    if addon.Events then addon.Events.decorate(window,"wide") end
 
     local header = CreateFrame("Frame", nil, window)
     header:SetPoint("TOPLEFT", 12, -8)
     header:SetPoint("TOPRIGHT", -12, -8)
     header:SetHeight(31)
+    if addon.Events then addon.Events.decorate(header,"header") end
     header:EnableMouse(true)
     header:RegisterForDrag("LeftButton")
     header:SetScript("OnDragStart", function() window:StartMoving() end)

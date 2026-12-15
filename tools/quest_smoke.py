@@ -911,7 +911,42 @@ local panel=widget();panel.settings=widget()
 E.tracker(widget(),widget())
 E.attach(panel,widget(),widget(),control,widget,function()end)
 buttons[1].click();buttons[10].click();buttons[2].click();buttons[9].click()
-assert(E.trim.shown);E.toggle.click();assert(not E.trim.shown)
+local clocks,updates={},0
+local oldCreate=CreateFrame
+CreateFrame=function()
+    local c=widget()
+    clocks[#clocks+1]=c
+    return c
+end
+function methods:SetTexCoord(x1,x2,y1,y2)
+    assert(x1>=0 and x2<=1 and y1>=0 and y2<=1)
+    updates=updates+1
+end
+local layers={}
+local testFrame={GetWidth=function()return 720 end,CreateTexture=function()
+    local t=widget();layers[#layers+1]=t;return t end}
+for _,kind in ipairs({"wide","window","header","button","menu","row","shell","portrait","card","advisorHeader"}) do E.decorate(testFrame,kind) end
+local fill=widget()
+function fill:SetAlpha(v) self.alpha=v end
+E.decorate(testFrame,"trackerRow",fill)
+E.decorate(testFrame,"trackerSnow")
+E.decorate(testFrame,"advisorSnow")
+assert(fill.alpha==.38)
+CreateFrame=oldCreate
+assert(#clocks==4)
+for _,c in ipairs(clocks) do
+    assert(c.shown)
+    local start=updates
+    for i=1,3600 do c.scripts.OnUpdate(c,1/60) end
+    if c==clocks[3] or c==clocks[4] then assert(updates-start>=590 and updates-start<=720)
+    else assert(updates-start>1500 and updates-start<=2160) end
+end
+assert(E.trim.shown and E.garland.shown)
+for _,t in ipairs(layers) do assert(t.shown) end
+E.toggle.click();assert(not E.trim.shown and not E.garland.shown)
+for _,t in ipairs(layers) do assert(not t.shown) end
+for _,c in ipairs(clocks) do assert(not c.shown) end
+assert(fill.alpha==1)
 E.close.click()
 C_DateAndTime=nil
 assert(#E.list()==14 and not get("winter").active)

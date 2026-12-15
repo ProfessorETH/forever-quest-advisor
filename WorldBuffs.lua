@@ -268,6 +268,7 @@ function addon.toggleBuffs(control,label,surface)
         window:SetScript("OnDragStop",window.StopMovingOrSizing)
         table.insert(UISpecialFrames,"FQAWorldBuffs")
         surface(window,{0.09,0.06,0.04,0.99})
+        if addon.Events then addon.Events.decorate(window,"window") end
         window.title=label(window,"GameFontNormalLarge",400)
         window.title:SetPoint("TOPLEFT",16,-14)
         control(window,"X",30,function() window:Hide() end):SetPoint("TOPRIGHT",-8,-7)

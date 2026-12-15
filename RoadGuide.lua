@@ -110,3 +110,27 @@ function addon.AutoRoad(dest,cont,world)
     end
     run()
 end
+
+-- A sampled road node is not a mandatory stop. Accept a near miss only
+-- inside the outgoing corridor, never across a switchback or cave gate.
+function addon.PassedRoadTurn(dest,current)
+    local turns=dest.turns
+    local node=turns[1]
+    local distance=current.yards
+    if distance<=7 then return true end
+    if node.feature==1 then return false end
+    if distance<=13 then return true end
+    if distance>32 then return false end
+    local nextSpot=turns[2] or dest.spot
+    if not nextSpot.world or nextSpot.continent~=node.continent then return false end
+    local x,y=node.world:GetXY()
+    local nx,ny=nextSpot.world:GetXY()
+    if issecretvalue and (issecretvalue(nx) or issecretvalue(ny)) then return false end
+    if not nx or not ny then return false end
+    local north,east=nx-x,y-ny
+    local span=length(north,east)
+    if span<1 then return false end
+    local along=-(current.north*north+current.east*east)/span
+    local across=math.abs(current.north*east-current.east*north)/span
+    return along>=2 and along<=span+7 and across<=17
+end

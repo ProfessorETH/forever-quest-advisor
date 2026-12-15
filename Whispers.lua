@@ -236,6 +236,7 @@ local function button(f,x,y,w,h,caption,click)
     b:SetPoint("TOPLEFT",x,-y)
     b:SetSize(w,h)
     b.bg=fill(b,.21,.15,.10)
+    if addon.Events then addon.Events.decorate(b,"button") end
     b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
     b.label=text(b,3,(h-14)/2,w-6)
     b.label:SetJustifyH("CENTER")
@@ -332,6 +333,7 @@ local function build()
         ForeverQuestAdvisorDB.chatPosition={x=self:GetLeft(),y=self:GetTop()-UIParent:GetHeight()}
     end)
     fill(f,.105,.083,.072)
+    if addon.Events then addon.Events.decorate(f,"window") end
     band(f,0,0,710,2,.80,.58,.28)
     band(f,228,3,1,458,.30,.23,.15)
     band(f,10,42,210,1,.4,.29,.16)

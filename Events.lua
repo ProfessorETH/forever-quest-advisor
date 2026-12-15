@@ -1,5 +1,6 @@
 -- Realm calendar is authoritative. Never read or save invitations.
-local _,addon=...
+local addonName,addon=...
+local art="Interface\\AddOns\\"..addonName.."\\"
 local E={}
 addon.Events=E
 local function tr(ru,en,de)
@@ -13,7 +14,7 @@ local function catalog()
     local function add(id,icon,names,prize,hint,aliases)
         rows[#rows+1]={id=id,icon=icon,names=names,name=pick(names),reward=pick(prize),hint=pick(hint),aliases=aliases}
     end
-    add("winter",134419,{"Зимний Покров","Feast of Winter Veil","Winterhauchfest"},
+    add("winter",art.."WinterGift",{"Зимний Покров","Feast of Winter Veil","Winterhauchfest"},
         {"Подарочный набор Пастбищ Дымного Леса. За спасение Метцена — 5 сушёных остролистов.","Smokywood Pastures gift pack. Rescue Metzen for 5 Preserved Holly.","Geschenk der Kokelwälder. Rettet Metzen für 5 konservierte Tannenzweige."},
         (horde and {"Оргриммар 52,5 / 69,2","Orgrimmar 52.5 / 69.2","Orgrimmar 52,5 / 69,2"} or {"Стальгорн 33,2 / 65,4","Ironforge 33.2 / 65.4","Eisenschmiede 33,2 / 65,4"}),{"Winter Veil","Зимнего Покрова","Зимний покров"})
     rows[1].hint=rows[1].hint..tr("\nС 10-го уровня принеси 5 имбирных печений и ледяное молоко. ","\nFrom level 10 bring 5 Gingerbread Cookies and Ice Cold Milk. ","\nAb Stufe 10 bringe 5 Lebkuchen und eiskalte Milch. ")
@@ -178,13 +179,167 @@ local function theme(rows)
     end
     return best
 end
+-- Only decorate addon-owned frames. Hiding these layers restores the original skin.
+local winterLayers={}
+local trackerFills={}
+local function isWinter()
+    return E.festival and E.festival.id=="winter" and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.noHolidayTheme) or false
+end
+-- Two tiled textures per panel. The hidden child stops receiving OnUpdate.
+local function snowfall(frame,layer,portrait,tracker)
+    local clock=CreateFrame("Frame",nil,frame)
+    clock:SetSize(1,1)
+    clock:SetPoint("CENTER")
+    winterLayers[#winterLayers+1]=clock
+    clock:SetShown(isWinter())
+    if tracker then
+        -- One sheet behind the whole list, independent of the number of quests.
+        local snow=layer("ARTWORK")
+        snow:SetTexture(art.."WinterSnow")
+        if tracker=="advisorSnow" then
+            snow:SetDrawLayer("BORDER",5)
+            snow:SetPoint("TOPLEFT",14,-106)
+            snow:SetSize(345,318)
+        else
+            snow:SetPoint("TOPLEFT",9,-43)
+            snow:SetPoint("BOTTOMRIGHT",-9,37)
+        end
+        snow:SetAlpha(.44)
+        local time,elapsed=0,0
+        local function drift()
+            local x=.06+.025*math.sin(time*.42)
+            local y=.5-(time%34)/68
+            snow:SetTexCoord(x,x+.88,y,y+.49)
+        end
+        drift()
+        clock:SetScript("OnUpdate",function(_,dt)
+            elapsed=elapsed+dt
+            if elapsed<1/12 then return end
+            time=time+math.min(elapsed,.15)
+            elapsed=0
+            drift()
+        end)
+        return
+    end
+    local far,near=layer("ARTWORK"),layer("ARTWORK")
+    for _,t in ipairs({far,near}) do
+        t:SetTexture(art.."WinterSnow")
+        if portrait then
+            t:SetPoint("TOPLEFT",2,-8)
+            t:SetPoint("BOTTOMRIGHT",-2,3)
+        else
+            t:SetPoint("TOPLEFT",190,-4)
+            t:SetSize(165,33)
+        end
+    end
+    far:SetAlpha(portrait and .45 or .31)
+    near:SetAlpha(portrait and .78 or .58)
+    local time,elapsed=0,0
+    local function draw()
+        local x=.05+.036*math.sin(time*.57)
+        local y=.5-((time/29+.28)%1)*.5
+        far:SetTexCoord(x,x+(portrait and .43 or .86),y,y+(portrait and .46 or .086))
+        x=.17+.075*math.sin(time*.77+1)
+        y=.5-((time/14)%1)*.5
+        near:SetTexCoord(x,x+(portrait and .30 or .62),y,y+(portrait and .32 or .062))
+    end
+    draw()
+    clock:SetScript("OnUpdate",function(_,dt)
+        elapsed=elapsed+dt
+        if elapsed<1/18 then return end
+        time=time+math.min(elapsed,.15)
+        elapsed=0
+        draw()
+    end)
+end
+function E.decorate(frame,kind,fill)
+    local function layer(order)
+        local t=frame:CreateTexture(nil,order,nil,2)
+        winterLayers[#winterLayers+1]=t
+        t:SetShown(isWinter())
+        return t
+    end
+    if kind=="trackerSnow" or kind=="advisorSnow" then
+        snowfall(frame,layer,false,kind)
+        return
+    elseif kind=="trackerRow" then
+        trackerFills[#trackerFills+1]=fill
+        fill:SetAlpha(isWinter() and .38 or 1)
+        kind="row"
+    end
+    if kind=="portrait" then
+        local forest=layer("BACKGROUND")
+        forest:SetAllPoints()
+        forest:SetTexture(art.."WinterForest")
+        snowfall(frame,layer,true)
+        local sprig=layer("OVERLAY")
+        sprig:SetTexture(art.."WinterTrim")
+        sprig:SetTexCoord(.15,.55,0,1)
+        sprig:SetPoint("TOPLEFT",-2,6)
+        sprig:SetPoint("TOPRIGHT",2,6)
+        sprig:SetHeight(18)
+        return
+    end
+    if kind=="card" then
+        local gift=layer("OVERLAY")
+        gift:SetTexture(art.."WinterGift")
+        gift:SetSize(20,20)
+        gift:SetPoint("TOPLEFT",frame,"BOTTOMLEFT",8,-16)
+    end
+    local button=kind=="button"
+    local base=layer(kind=="shell" and "BORDER" or "BACKGROUND")
+    base:SetPoint("TOPLEFT",1,-1)
+    base:SetPoint("BOTTOMRIGHT",-1,1)
+    if kind=="advisorHeader" then snowfall(frame,layer,false) end
+    if kind=="header" or kind=="advisorHeader" then
+        base:SetColorTexture(1,1,1,1)
+        if base.SetGradient and CreateColor then
+            base:SetGradient("HORIZONTAL",CreateColor(.33,.046,.066,1),CreateColor(.018,.15,.108,1))
+        else base:SetColorTexture(.22,.04,.05,1) end
+    else
+        base:SetColorTexture(.016,.14,.106,button and .44 or kind=="row" and .29 or .84)
+    end
+    if kind=="row" then return end
+    local edge=layer("OVERLAY")
+    edge:SetPoint("BOTTOMLEFT",1,0)
+    edge:SetPoint("BOTTOMRIGHT",-1,0)
+    edge:SetHeight(1)
+    edge:SetColorTexture(.98,.72,.32,button and .36 or .86)
+    if kind=="window" or kind=="wide" then
+        for i=1,2 do
+            local trim=layer("OVERLAY")
+            trim:SetTexture(art.."WinterTrim")
+            trim:SetHeight(19)
+            trim:SetPoint("TOPLEFT",frame,i==1 and "TOPLEFT" or "TOP",0,13)
+            trim:SetPoint("TOPRIGHT",frame,i==1 and "TOP" or "TOPRIGHT",0,13)
+        end
+    end
+end
+local lastWinter
 function E.paint()
-    if not E.heading then return end
     local r=E.festival
     local enabled=r and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.noHolidayTheme)
+    local winter=isWinter()
+    if lastWinter~=winter then
+        for _,t in ipairs(winterLayers) do t:SetShown(winter) end
+        for _,fill in ipairs(trackerFills) do fill:SetAlpha(winter and .38 or 1) end
+        lastWinter=winter
+    end
+    if not E.heading then return end
+    E.garland:SetShown(winter)
+    if winter then
+        E.tint:SetColorTexture(1,1,1,1)
+        if E.tint.SetGradient and CreateColor then
+            E.tint:SetGradient("HORIZONTAL",CreateColor(.33,.046,.066,1),CreateColor(.018,.15,.108,1))
+        else E.tint:SetColorTexture(.04,.16,.11,1) end
+        E.trim:SetColorTexture(.93,.68,.26,.95)
+    else
+        E.tint:SetColorTexture(.04,.19,.23,.9)
+        E.trim:SetColorTexture(.55,.88,.97,.85)
+    end
     E.heading:SetFontObject(enabled and GameFontNormal or GameFontHighlightLarge)
-    E.heading:SetText((enabled and ("|T%s:15:15|t "):format(r.icon) or "")..addon.L("Задания"))
-    E.heading:SetTextColor(enabled and .67 or .99,enabled and .93 or .84,enabled and 1 or .59)
+    E.heading:SetText((winter and ("|T"..art.."WinterGift:18:18|t ") or enabled and ("|T%s:15:15|t "):format(r.icon) or "")..addon.L("Задания"))
+    if winter then E.heading:SetTextColor(1,.87,.61) else E.heading:SetTextColor(enabled and .67 or .99,enabled and .93 or .84,enabled and 1 or .59) end
     E.trim:SetShown(not not enabled)
     E.tint:SetShown(not not enabled)
 end
@@ -201,6 +356,12 @@ function E.tracker(header,heading)
     trim:SetPoint("TOPLEFT");trim:SetPoint("TOPRIGHT");trim:SetHeight(2)
     trim:SetColorTexture(.55,.88,.97,.85)
     E.trim=trim
+    local garland=header:CreateTexture(nil,"OVERLAY")
+    garland:SetTexture(art.."WinterTrim")
+    garland:SetPoint("TOPLEFT",0,12)
+    garland:SetPoint("TOPRIGHT",0,12)
+    garland:SetHeight(21)
+    E.garland=garland
     E.paint()
 end
 function E.attach(panel,header,anchor,control,label,surface)
@@ -209,6 +370,7 @@ function E.attach(panel,header,anchor,control,label,surface)
     f:SetFrameLevel(panel:GetFrameLevel()+100)
     f:EnableMouse(true);f:EnableMouseWheel(true);f:Hide()
     surface(f,{.071,.054,.042,1})
+    E.decorate(f,"menu")
     local function title() return tr("События","Events","Events") end
     local button=control(header,title(),103,function()
         if panel.settings then panel.settings:Hide() end
