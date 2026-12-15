@@ -100,6 +100,12 @@ function noSecret(v) return v end
 assert(not planning.isEscort(escort))
 local r=planning.localQuests(rows,ctx,true)
 assert(#r==2 and r[1].id==4 and r[2].id==2)
+rows[2].event={left=25}
+assert(planning.localQuests(rows,ctx,true)[1].id==2)
+rows[4].event={left=10}
+assert(planning.localQuests(rows,ctx,true)[1].id==4)
+assert(planning.localQuests({escort,rows[2]},ctx,true)[1].id==5)
+rows[2].event,rows[4].event=nil,nil
 r=planning.localQuests(rows,ctx,false)
 assert(#r==1 and r[1].id==2)
 ctx.world=CreateVector2D(1750,50)
@@ -192,11 +198,21 @@ for side=1,2 do
     for _,r in ipairs(roads) do for _,id in ipairs(r) do
         if not cities[id] and (id~=1438 or side==1) then zones[id]=true end
     end end
+    for id,faction in pairs(cities) do if faction==side then zones[id]=true end end
     zones[2521]=true
+    zones[2482]=true
+    zones[2652]=true
     for a in pairs(zones) do for b in pairs(zones) do
         if a~=b then
             local path=addon.travelPath(a,b,side)
             assert(path and path[#path].to==b,a..' to '..b..' side '..side)
+            local at,seen=a,{[a]=true}
+            for _,edge in ipairs(path) do
+                assert(edge.from==at and not seen[edge.to] and edge.cost>0)
+                assert(not cities[edge.to] or cities[edge.to]==side)
+                seen[edge.to]=true
+                at=edge.to
+            end
             count=count+1
         end
     end end
@@ -240,10 +256,54 @@ bind="Unknown Inn"
 function IsPlayerSpell(id) return id==3567 or id==11417 end
 portal=true
 assert(leg(1434,1454).action:find("Телепорт"))
+local network=graph(2)
+table.insert(network.edges[1454],{from=1454,to=1446,kind="Полёт",x=45,y=63,cost=2})
+assert(not leg(1454,1454))
+local outbound=leg(1454,1446)
+assert(outbound.kind=="Полёт",outbound.action)
+assert(outbound.spot.map==1454)
+assert(leg(1454,1434).spot.map==1411)
+assert(leg(1454,1434).spot.x==50.5)
 rune=false
 assert(leg(1434,1454).action:find("Портал"))
 C_Spell={GetSpellCooldown=function() return {startTime=now,duration=60,isEnabled=true} end}
 assert(not leg(1434,1454).action:find("Портал"))
+C_Spell=nil
+rune=true
+bind="Booty Bay"
+function IsPlayerSpell(id) return id==3563 end
+fps={[1454]={45,63},[1458]={62,45},[1424]={60,19},[1434]={32,29}}
+local world={[1458]=2000,[1424]=0,[1434]=-12000,[1454]=5000}
+C_Map.GetWorldPosFromMapPos=function(id)
+    return (id==1454 or id==1446) and 1 or 2,CreateVector2D(world[id] or 0,0)
+end
+ForeverQuestAdvisorDB.travelFlights={[1458]={[1424]=true},[1434]={[1424]=true}}
+cache=nil
+assert(leg(1454,1416).kind=="Телепорт")
+assert(leg(1454,1434).kind=="Камень возвращения")
+C_Map.GetBestMapForUnit=function()return 1454 end
+C_TaxiMap.GetAllTaxiNodes=function(id)
+    return {{nodeID=1454,state=0},{nodeID=id==1415 and 1424 or 1446,state=1}}
+end
+learn()
+cache=nil
+assert(leg(1454,1416).kind=="Полёт")
+assert(leg(1454,1424).spot.map==1454)
+assert(ForeverQuestAdvisorDB.travelFlights[1454][1446])
+-- Competing southern ship and northern zeppelin with flight transfers.
+owned,rune,portal=false,false,false
+fps[1446]={52,25}
+fps[2548]={59,45}
+world[1446],world[2548]=11000,-4600
+ForeverQuestAdvisorDB.travelFlights={[1454]={[1446]=true},[2548]={[1424]=true},[1458]={[1424]=true}}
+cache=nil
+for _,target in ipairs({1424,1416}) do
+    local path=addon.travelPath(1454,target,2)
+    for _,e in ipairs(path) do assert(e.to~=1446,"Tanaris detour to "..target) end
+    assert(leg(1454,target).kind=="Дирижабль")
+end
+assert(leg(1454,1446).kind=="Полёт")
+assert(leg(1446,2548).kind=="Корабль")
 print("Undercity to Booty Bay, hearth cooldown, bind, reagents and portals OK")
 
 """)
@@ -905,6 +965,8 @@ C_Calendar={GetMonthInfo=function()return {year=2027,month=1,numDays=31}end,
 local live=E.list()
 assert(#live==15 and get("winter",live).active and not get("winter",live).approx)
 assert(get("winter",E.list(true)).left==1080)
+local byName=E.guideEvents()
+assert(byName.winter.left==1080 and byName["Зимний Покров"]==byName.winter and byName["Winter Veil"]==byName.winter)
 local buttons={}
 local function control(_,name,w,fn)local b=widget();b.label=widget();b.click=fn;buttons[#buttons+1]=b;return b end
 local panel=widget();panel.settings=widget()
@@ -951,4 +1013,18 @@ E.close.click()
 C_DateAndTime=nil
 assert(#E.list()==14 and not get("winter").active)
 print("Events: 14 entries, locales, dates, native overrides, privacy, pagination and theme OK")
+""")
+
+
+lua.execute("""
+local function compare(metrics)
+    local role,oldMetrics,worn="fire",{power=13,spirit=4},{4329}
+""" + part("        local fireDelta = role", "        return {id = item, name = name") + """
+    return sidegrade,tradeoff
+end
+local same,trade=compare({fire=13,spirit=9})
+assert(same and trade)
+assert(not compare({fire=14,spirit=9}))
+assert(not compare({fire=13,spellCritPct=1}))
+print("Event ordering and fire belt comparison OK")
 """)

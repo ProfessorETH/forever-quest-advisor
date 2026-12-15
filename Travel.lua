@@ -29,6 +29,7 @@ local function learn()
     if not state or not C_TaxiMap or not ForeverQuestAdvisorDB then return end
     local map=C_Map.GetBestMapForUnit("player")
     if not map then return end
+    local seen={}
     for _,id in ipairs({map,1414,1415}) do
         local from,targets=nil,{}
         for _,n in ipairs(list(C_TaxiMap.GetAllTaxiNodes,id)) do
@@ -39,8 +40,10 @@ local function learn()
         if from then
             local db=ForeverQuestAdvisorDB
             db.travelFlights=db.travelFlights or {}
-            db.travelFlights[from]=targets
-            return
+            local flights=seen[from] or {}
+            for k in pairs(targets) do flights[k]=true end
+            seen[from]=flights
+            if next(flights) then db.travelFlights[from]=flights end
         end
     end
 end
@@ -74,8 +77,10 @@ local function graph(side)
         for i,id in ipairs(r) do
             add(id)
             if i>1 then
-                edge(r[i-1],id,8,"По дороге")
-                edge(id,r[i-1],8,"По дороге")
+                -- Capital gates are short links, not a full outdoor zone crossing.
+                local cost=(cities[id] or cities[r[i-1]]) and 1.5 or 8
+                edge(r[i-1],id,cost,"По дороге")
+                edge(id,r[i-1],cost,"По дороге")
             end
         end
     end
@@ -101,19 +106,34 @@ local function graph(side)
             local f,key=safe(n.faction),safe(n.nodeID)
             if x and key and safe(n.isUndiscovered)==false and factions and
                 (f==factions.Neutral or (faction and f==factions[faction])) then
-                g.taxi[key]={map=id,x=x,y=y,name=safe(n.name)}
+                local node={map=id,x=x,y=y,name=safe(n.name)}
+                if C_Map.GetWorldPosFromMapPos then
+                    local ok,continent,pos=pcall(C_Map.GetWorldPosFromMapPos,id,n.position)
+                    if ok and safe(continent) and safe(pos) then
+                        local wx,wy=pos:GetXY()
+                        node.world,node.wx,node.wy=continent,safe(wx),safe(wy)
+                    end
+                end
+                g.taxi[key]=node
             end
         end
+    end
+    -- Relative travel cost, not a timetable. Keep a boarding cost per leg.
+    local function flightCost(a,b)
+        if a.world and a.world==b.world and a.wx and a.wy and b.wx and b.wy then
+            return 1+math.sqrt((a.wx-b.wx)^2+(a.wy-b.wy)^2)/1500
+        end
+        return 2
     end
     local learned=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.travelFlights or {}
     for key,a in pairs(g.taxi) do
         for k,b in pairs(g.taxi) do
             local known=learned[key]
             if known and known[k] then
-                edge(a.map,b.map,2,"Полёт",a.x,a.y,b.name)
+                edge(a.map,b.map,flightCost(a,b),"Полёт",a.x,a.y,b.name)
             elseif not known and C_Map.GetMapInfo(a.map).parentMapID==C_Map.GetMapInfo(b.map).parentMapID
                 and C_Map.GetMapInfo(a.map).parentMapID then
-                edge(a.map,b.map,7,"Проверь рейс",a.x,a.y,b.name)
+                edge(a.map,b.map,flightCost(a,b)+5,"Проверь рейс",a.x,a.y,b.name)
             end
         end
     end
@@ -242,8 +262,12 @@ function addon.travelPath(source,target,side)
         if here==target then break end
         done[here]=true
         for _,e in ipairs(g.edges[here]) do
-            local d=distance[here]+e.cost
-            if not distance[e.to] or d<distance[e.to] then
+            -- Budget extra time to reach a dock and leave it at intermediate
+            -- stops. Keep edge costs independent of how a node was reached.
+            local dock=e.kind=="Корабль" and ((here~=source and 2 or 0)+(e.to~=target and 2 or 0)) or 0
+            local d=distance[here]+e.cost+dock
+            -- A speculative flight must never be the reason to travel to a hub.
+            if (e.kind~="Проверь рейс" or here==source) and (not distance[e.to] or d<distance[e.to]) then
                 distance[e.to],via[e.to]=d,e
             end
         end

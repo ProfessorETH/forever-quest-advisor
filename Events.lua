@@ -180,6 +180,19 @@ local function theme(rows)
     return best
 end
 -- Only decorate addon-owned frames. Hiding these layers restores the original skin.
+function E.guideEvents()
+    local byName={}
+    for _,r in ipairs(E.list(true)) do
+        if r.active then
+            local event={name=r.name,icon=r.icon,left=r.left,time=timer(r)}
+            byName[r.id]=event
+            byName[r.name]=event
+            for _,key in ipairs(r.names or {}) do byName[key]=event end
+            for _,key in ipairs(r.aliases or {}) do byName[key]=event end
+        end
+    end
+    return byName
+end
 local winterLayers={}
 local trackerFills={}
 local function isWinter()

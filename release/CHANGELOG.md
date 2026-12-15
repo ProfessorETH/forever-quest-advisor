@@ -1,13 +1,13 @@
-## Forever Quest Advisor 0.1.1 — Winter Veil
+## Forever Quest Advisor 0.1.2
 
-- Праздничное оформление окон и лёгкий снег за списком заданий и портретами. Отключить оформление можно в **L → События**.
-- В карточке задания длинные списки целей прокручиваются отдельно от подсказки и кнопок.
-- Стрелка быстрее переключается на следующий поворот, если вы проехали мимо дорожной точки.
-- В задании «Смотри в оба» гид подскажет, где искать Глаз Дизи и с кого он падает.
+- Гид учитывает дальность перелёта, выход из столицы и дорогу до причала при пересадках. Исправлены возврат телепортом в Оргриммар и лишний крюк через Танарис при поездке в Хилсбрад.
+- Откройте карту полётов у распорядителя, чтобы обновить список рейсов. Гид больше не предлагает ехать в другую зону ради неподтверждённого рейса.
+- Задания активных праздников получают приоритет в гиде. В подсказке виден оставшийся срок события.
+- Для магов огня сравнение экипировки показывает, когда бонус к огню остаётся прежним при потере общей силы заклинаний.
 
 ### English
 
-- Winter Veil brings festive windows and gentle snowfall behind quest lists and portraits. Toggle the theme in **L → Events**.
-- Scroll long objective lists without moving the quest tips or action buttons.
-- The guide arrow advances sooner when you ride past a road waypoint.
-- Keep An Eye Out now tells you which pirates to hunt for Dizzy’s Eye and where to find them.
+- Travel estimates now account for flight distance, city exits and dock transfers. Fixed redundant teleports to Orgrimmar and a detour through Tanaris on the way to Hillsbrad.
+- Open the flight map at a flight master to refresh available routes. The guide no longer sends you to another zone for an unconfirmed flight.
+- The guide prioritizes active holiday quests and shows time remaining in the tooltip.
+- Fire mages can see when a swap preserves their fire bonus but reduces general spell power.

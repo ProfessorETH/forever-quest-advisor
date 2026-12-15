@@ -726,9 +726,15 @@ local function gearUpgrade(item, level, wornCache)
         table.sort(deltas, function(a, b) return a.impact > b.impact end)
         local fireDelta = role == "fire" and ((metrics.power or 0) + (metrics.fire or 0)
             - (oldMetrics.power or 0) - (oldMetrics.fire or 0)) or nil
-        local tradeoff=fireDelta and fireDelta<0
+        local sidegrade=fireDelta==0 and #worn>0
+        if sidegrade then
+            for _,stat in ipairs({"int","crit","hit","spellCritPct","spellHitPct"}) do
+                if (metrics[stat] or 0)>(oldMetrics[stat] or 0) then sidegrade=false; break end
+            end
+        end
+        local tradeoff=sidegrade or (fireDelta and fireDelta<0)
         return {id = item, name = name, link = link, icon = icon, equip = equip, gain = value - equipped, level = minimum,
-            oldMetrics=oldMetrics,tradeoff=tradeoff,
+            oldMetrics=oldMetrics,tradeoff=tradeoff,sidegrade=sidegrade,
             quality = quality, worn = worn, deltas = deltas, fireDelta = fireDelta, metrics = metrics,
             slotKey = table.concat(slots[equip], "/") .. (equip == "INVTYPE_2HWEAPON" and "/2H" or "")}
     end
@@ -1408,6 +1414,13 @@ function planning.localQuests(rows, context, guide)
         local x, y = start:GetXY()
         last = {map = context.map, x = x * 100, y = y * 100, world = context.world, continent = context.continent}
     end
+    local function tier(row)
+        if not guide then return 0 end
+        if row.escort then return 0 end
+        if row.event and (row.ready or (row.level<=context.level+3
+            and (not row.group or (IsInGroup and IsInGroup())))) then return 1 end
+        return 2
+    end
     while #candidates > 0 do
         local bestIndex, best, bestCost
         for i, row in ipairs(candidates) do
@@ -1426,8 +1439,14 @@ function planning.localQuests(rows, context, guide)
             if guide and row.escort then
                 cost = row.id == planning.guideID and -101 or -100
             end
-            if not best or cost < bestCost or (cost == bestCost and (row.priorityScore > best.priorityScore
-                or (row.priorityScore == best.priorityScore and row.id < best.id))) then
+            local order=tier(row)
+            local bestOrder=best and tier(best)
+            local deadline=order==1 and row.event.left or 0
+            local bestDeadline=bestOrder==1 and best.event.left or 0
+            if not best or order<bestOrder or (order==bestOrder and
+                (deadline<bestDeadline or (deadline==bestDeadline and
+                (cost<bestCost or (cost==bestCost and (row.priorityScore>best.priorityScore
+                or (row.priorityScore==best.priorityScore and row.id<best.id))))))) then
                 bestIndex, best, bestCost = i, row, cost
             end
         end
@@ -1442,8 +1461,14 @@ function planning.localQuests(rows, context, guide)
                 or (not row.handIn and planning.acceptedMaps[row.id]==context.map)) then
                 local copy={}
                 for k,v in pairs(row) do copy[k]=v end
-                copy.routeStep=#route+1
-                route[#route+1]=copy
+                local at=#route+1
+                if copy.event then
+                    for i,step in ipairs(route) do
+                        if not step.escort and (not step.event or step.event.left>copy.event.left) then at=i; break end
+                    end
+                end
+                table.insert(route,at,copy)
+                for i=at,#route do route[i].routeStep=i end
             end
         end
     end
@@ -1785,7 +1810,7 @@ function planning.zoneRoutes(rows, context)
     local byMap, routes = {}, {}
     for _, row in ipairs(rows) do
         if row.spot and (row.ready or (not row.group and row.level <= context.level + 3
-            and (row.xp > 0 or (row.gold or 0) > 0 or row.observedStart or row.liveOffer))) then
+            and (row.event or row.xp > 0 or (row.gold or 0) > 0 or row.observedStart or row.liveOffer))) then
             local map = C_Map.GetMapInfo(row.spot.map)
             for _ = 1, 5 do
                 if not map or map.mapType == Enum.UIMapType.Zone or not map.parentMapID then break end
@@ -2349,7 +2374,11 @@ function planning.gearComparison(gear)
     end
     local prediction=addon and addon.Damage and addon.Damage.line(gear)
     if prediction then lines[#lines+1]=prediction end
-    if gear.fireDelta and gear.fireDelta ~= 0 then
+    if gear.fireDelta==0 then
+        lines[#lines+1]=L("Огонь без изменений")
+        local loss=(gear.oldMetrics.power or 0)-(gear.metrics.power or 0)
+        if loss>0 then lines[#lines+1]=L("Общая сила заклинаний: -%d"):format(loss) end
+    elseif gear.fireDelta then
         local value = ("%+.1f"):format(gear.fireDelta):gsub("%.0$", "")
         local color = gear.fireDelta > 0 and "|cff9ce7c7" or "|cffffa27b"
         local before=gear.oldMetrics and ((gear.oldMetrics.power or 0)+(gear.oldMetrics.fire or 0))
@@ -2508,7 +2537,7 @@ function planning.populateCard(row)
         return
     end
     if mode == 4 then
-        local verdict=row.tradeoff and L("Потеря силы огня") or (row.projected or 0)<0 and L("Риск потери DPS") or row.bestNow and L("Лучший сейчас") or row.bestValue and L("Выгодно")
+        local verdict=row.sidegrade and L("Огонь без изменений") or row.tradeoff and L("Потеря силы огня") or (row.projected or 0)<0 and L("Риск потери DPS") or row.bestNow and L("Лучший сейчас") or row.bestValue and L("Выгодно")
             or row.future and L("На вырост") or row.affordable and L("по карману") or L("Аукцион")
         card.kicker:SetText(verdict.."   |cff93a6b0"..planning.priceAge(row).."|r")
         card.kicker:SetTextColor(.55,.89,.76)
@@ -2530,6 +2559,8 @@ function planning.populateCard(row)
             local cost = nextItem.priceFresh and nextItem.price - GetMoney()
             card.note:SetText(L("На ур. %d — %s (+%.1f)"):format(nextItem.level, nextItem.name, nextItem.gain - row.gain)
                 .. "\n" .. priceCaption(nextItem) .. (cost and cost > 0 and (" • " .. L("не хватает %s"):format(rewardCoins(cost))) or ""))
+        elseif row.sidegrade then
+            card.note:SetText(L("Бонус к огню тот же. Прирост DPS не подтверждён."))
         elseif row.tradeoff then
             card.note:SetText(L("Оценка статов выше, но бонус к огню ниже. Рост DPS не гарантирован."))
         elseif row.bestNow or row.bestValue then
@@ -4337,7 +4368,8 @@ local function showQuestTooltip(owner, quest)
         and not quest.manualZone and quest.category~="farm" and not quest.supply
         and (quest.liveOffer or not quest.observedStart)
     line(quest.title,"ffd181",0,GameFontNormalLarge)
-    if quest.winterMin then line(L("Зимний Покров").."   "..L("от ур. %d"):format(quest.winterMin),"99dfff",7) end
+    if quest.event then line(quest.event.name.."   "..quest.event.time,"99dfff",7)
+    elseif quest.winterMin then line(L("Зимний Покров").."   "..L("от ур. %d"):format(quest.winterMin),"99dfff",7) end
     if ready or pickup then
         line(ready and L("Готово к сдаче") or L("Возьми задание"),"83e8bc",8)
         line(spot and spot.npc,"fff4e0",10)
@@ -4645,7 +4677,7 @@ drawCompact = function(rows, emptyMessage)
             button.rail:SetColorTexture(r, g, b, 0.95)
             button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and not row.liveOffer and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
-            button.title:SetText(row.winterMin and ("|TInterface\\AddOns\\"..ADDON.."\\WinterGift:15:15|t  "..row.title) or row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
+            button.title:SetText(row.event and ("|T"..row.event.icon..":15:15|t  "..row.title) or row.winterMin and ("|TInterface\\AddOns\\"..ADDON.."\\WinterGift:15:15|t  "..row.title) or row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
                 or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
@@ -4670,13 +4702,19 @@ end
 function planning.travelLeg(context, target)
     local source = context.map
     if not source or source == target then return end
-    if source == 1454 and target ~= 1411 and target ~= 1454 then source = 1411 end
     local path = addon.travelPath(source, target, context.side)
     if not path then
         source = planning.localZone(source)
         path = addon.travelPath(source, target, context.side)
     end
-    if not path then return end
+    if not path or not path[1] or path[1].to==context.map then return end
+    -- Route from the real city. Only skip the generic exit when the next
+    -- Durotar landmark already gives us a usable waypoint (e.g. zeppelin).
+    if source==1454 and path[1].to==1411 and path[1].kind=="По дороге"
+        and path[2] and path[2].x and path[2].y then
+        source=1411
+        table.remove(path,1)
+    end
     local function describe(edge)
         local name = edge.name and L(edge.name) or C_Map.GetMapInfo(edge.to).name
         if edge.to == 1434 and edge.kind == "Дирижабль" then return L("Дирижабль до Гром’гола") end
@@ -4799,6 +4837,24 @@ end
 
 function planning.drawGuide(context)
     local route = planning.tripRoute(context) or planning.localQuests(compact.routeCandidates, context, true)
+    if context.map and not planning.trip and not (route[1] and (route[1].escort or route[1].event)) then
+        local remote
+        for _,q in ipairs(compact.routeCandidates) do
+            if q.event and q.active and q.spot and not planning.isNearby(q.spot,context)
+                and (q.ready or (not q.group and q.level<=context.level+3))
+                and (not remote or q.event.left<remote.event.left) then remote=q end
+        end
+        if remote then
+            local zone=planning.zoneRoutes({remote},context)[1]
+            if zone and zone.routeQuest then
+                local step=planning.tripStep(zone,context)
+                if step.leg then
+                    table.insert(route,1,step)
+                    for i=2,#route do route[i].routeStep=i end
+                end
+            end
+        end
+    end
     if not route[1] and context.map then
         local travel = {}
         for _, row in ipairs(compact.routeCandidates) do
@@ -4888,7 +4944,9 @@ local function refreshCompact()
         ringID, stage = nextRingStage(active, completeSet())
         if ringID then ring = gearUpgrade(275043, context.level) end
     end
+    local events=addon.Events and addon.Events.guideEvents() or {}
     local function prepare(row)
+        row.event=row.winterMin and events.winter or events[row.section]
         if row.active then
             row.itemUpgrade = questItemReward(row.id, context.level)
         end
@@ -4937,7 +4995,7 @@ local function refreshCompact()
             found[#found + 1] = row
             local previous = planning.previous[id]
             row.followUp = previous and done[previous]
-            if not full and row.level <= context.level + 3 and (row.followUp or row.priority < 3)
+            if not full and row.level <= context.level + 3 and (row.event or row.followUp or row.priority < 3)
                 and (not row.group or (IsInGroup and IsInGroup())) then
                 candidates[#candidates + 1] = row
             end
