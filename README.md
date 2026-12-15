@@ -14,6 +14,8 @@
 
 ## В игре
 
+**L → События** открывает календарь праздников, ярмарок и полей боя. Таймеры со знаком ~ рассчитаны по опубликованному расписанию. Праздничное оформление гида можно отключить в том же окне.
+
 | Маршруты по зонам | Экипировка |
 | --- | --- |
 | [![Зоны, порядок сдачи заданий и суммарные награды](https://raw.githubusercontent.com/ProfessorETH/forever-quest-advisor/main/.previews/world-routes.jpg)](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/.previews/world-routes.jpg) | [![Примерка, разница характеристик и давность цены](https://raw.githubusercontent.com/ProfessorETH/forever-quest-advisor/main/.previews/character-gear.jpg)](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/.previews/character-gear.jpg) |
@@ -37,7 +39,7 @@
 
 Во вкладке **Каналы** шестерёнка переключает выбор отображаемых чатов. Настройки сохраняются для персонажа. Нумерованные каналы берутся из текущих подписок игры. Скрытие канала не меняет подписки WoW. У друзей Battle.net отображаются доступные персонажи WoW, специализация зависит от данных осмотра.
 
-Встроенные база заданий и сканер аукциона работают самостоятельно. QuestieDB может дополнить метки, Auctionator — историю цен. Базовые функции доступны сразу после установки. На [CurseForge](https://www.curseforge.com/wow/addons/forever-quest-advisor) доступна публичная бета. Версия там может отставать от текущего кода в GitHub.
+Встроенные база заданий и сканер аукциона работают самостоятельно. QuestieDB может дополнить метки, Auctionator — историю цен. Базовые функции доступны сразу после установки. На [CurseForge](https://www.curseforge.com/wow/addons/forever-quest-advisor) выберите канал Release для стабильных обновлений. Версия там может отставать от текущего кода в GitHub.
 
 В текущей базе на GitHub **5 394 заданий**, **2 571 с точками выдачи или сдачи**, **1 165 с точками целей** и **185 наблюдавшихся мест фарма**. Метки взяты из игровых наблюдений. Если по заданию есть данные только об одном этапе, остальные точки появятся по мере подтверждения. [Как устроена база](https://github.com/ProfessorETH/forever-quest-advisor/blob/main/docs/project.md)
 

@@ -415,10 +415,12 @@ function planning.objectiveLocations(id, context, db)
         local point = mapPoint(map, x, y, context)
         if sample and sample[4] and item then
             point.lootKey = id..":"..item..":"..sample[4]
-            if sample[5] and sample[6] then
+            if sample[5] and sample[6] and sample[6]>0 then
+                point.drops,point.trials=sample[5],sample[6]
                 point.lootRate = ("~%d%% (%d/%d)"):format(math.floor(100*sample[5]/sample[6]+0.5),sample[5],sample[6])
             end
         end
+        point.done,point.need=noSecret(journal[index].numFulfilled),noSecret(journal[index].numRequired)
         point.itemGoal = noSecret(journal[index].type) == "item"
         point.objective = noSecret(journal[index].text)
         point.npcID, point.npc, point.approximate = npcID, npc, observed or nil
@@ -818,6 +820,42 @@ function planning.supplyFor(id,active,ready,left)
     return spec
 end
 
+-- Winter Veil. Quest levels in the catalog often describe scaling, not eligibility.
+-- Locations: https://azeroth.wiki/ru/forever/праздники/feast-of-winter-veil
+planning.winter={
+    [6961]=10,[6962]=10,[6963]=30,[6964]=10,[7021]=10,[7022]=10,[7023]=10,
+    [7024]=10,[7025]=10,[7042]=30,[7062]=10,[8744]=1,[8746]=40,[8762]=40,
+    [8767]=1,[8768]=20,[8769]=40,[8827]=1,[8828]=1,[79482]=25,[79483]=25,
+    [79492]=25,[79495]=25,[79637]=20,[99145]=1,
+}
+function planning.winterLevel(id,level,player)
+    local minimum=planning.winter[id]
+    if minimum then return math.max(minimum,math.min(level or player,player)) end
+    return level
+end
+function planning.winterHint(id)
+    if id==6962 or id==7025 then
+        return L("Имбирное печенье ×5 — кулинария или аукцион. Ледяное молоко ×1 — у торговца.")
+    elseif id==6963 or id==7042 then
+        return L("Найди Чудного снеговика в Альтеракских горах (35,4 / 72,5).")
+    end
+end
+function planning.winterSpot(id,ready,context)
+    local map,x,y,npc
+    if (ready and id==6962) or id==6961 or id==7021 or id==7024 then
+        map,x,y,npc=1454,52.5,69.2,"Дедушка Зима"
+    elseif (ready and id==7025) or id==7022 or id==7023 then
+        map,x,y,npc=1455,33.2,65.4,"Дедушка Зима"
+    elseif id==6963 or id==7042 then
+        map,x,y,npc=1416,35.4,72.5,"Чудной снеговик"
+    end
+    if map then
+        local point=mapPoint(map,x,y,context)
+        point.npc=L(npc)
+        return point
+    end
+end
+
 local function makeQuest(id, info, context, allowNoSpot)
     local db = provider and provider.Quest
     if db and not db.Exists(id) then db = nil end
@@ -827,6 +865,8 @@ local function makeQuest(id, info, context, allowNoSpot)
     local record = questRewards[id]
     local level = (info and (info.difficultyLevel or info.level)) or (river and river[1])
         or (db and db.questLevel(id)) or (observed and observed[1]) or (record and record[1]) or context.level
+    local festive=planning.winter[id]
+    if festive then level=planning.winterLevel(id,level,context.level) end
     local ready = active and C_QuestLog.ReadyForTurnIn(id) == true
     local left, total, lines, pending = 0, 0, {}, {}
     if active then left, total, lines, pending = collectProgress(id) end
@@ -854,6 +894,10 @@ local function makeQuest(id, info, context, allowNoSpot)
         end
     end
     if active and not spot and nativeQuestPoint then spot = nativeQuestPoint(id, context) end
+    if active and festive and not spot then
+        spot=planning.winterSpot(id,ready,context)
+        if ready then handIn=spot end
+    end
     if supply then
         spot,objectiveSpots=nil,nil
         handIn=handIn or (observed and planning.observedPoint(observed[7],context))
@@ -897,7 +941,7 @@ local function makeQuest(id, info, context, allowNoSpot)
         if level > context.level + 2 then minutes = minutes + (level - context.level - 2) * 1.6 end
     end
     return {
-        id = id, title = title, level = level, active = active, ready = ready, left = left, total = total,
+        id = id, title = title, level = level, active = active, ready = ready, left = left, total = total, winterMin=festive,
         lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots, supply=supply,
         xp = xp, gold = gold, group = group, minutes = minutes,
         estimateLimited = not active and not handIn and not (objectives and objectives[1] and #objectives[1][5] > 0) or nil,
@@ -954,6 +998,7 @@ end
 local function available(id, active, done, context)
     if done[id] or active[id] then return false end
     if context.liveOffers and context.liveOffers[id] then return true end
+    if planning.winter[id] then return false end
     local guide = planning.questGuides[id]
     for _, step in ipairs(guide and guide.requires or {}) do
         if not done[step] then return false end
@@ -1206,6 +1251,8 @@ local function rankQuest(row, level)
     local rank, short, reason
     if not row.ready and row.group then
         rank, short, reason = 2, L("Нужна группа"), L("Задание рассчитано на группу. Возьми его на заход с пати.")
+    elseif row.winterMin and not row.ready and (row.active or row.liveOffer) and level>=row.winterMin then
+        rank,short,reason=2,L("Зимний Покров"),planning.winterHint(row.id) or L("Праздничное задание доступно ограниченное время.")
     elseif not row.ready and row.level >= level + 4 then
         rank, short, reason = 2, L("Высокий уровень"), L("Задание на четыре уровня или больше выше твоего. Вернись позже.")
     elseif row.chainReward and distance and distance <= 6500 then
@@ -1344,6 +1391,8 @@ function planning.localQuests(rows, context, guide)
                 for key, value in pairs(row) do candidate[key] = value end
                 current.npc, current.npcID, current.approximate = spot.npc, spot.npcID, spot.approximate
                 current.lootKey, current.lootRate = spot.lootKey, spot.lootRate
+                current.drops,current.trials=spot.drops,spot.trials
+                current.done,current.need=spot.done,spot.need
                 current.itemGoal = spot.itemGoal
                 current.objective = spot.objective
                 candidate.spot = current
@@ -1679,7 +1728,7 @@ function planning.applyLiveOffer(row, spot, context)
     if spot.dialog then
         local offer = spot.dialog
         if offer.title and offer.title ~= "" then row.title = offer.title end
-        if type(offer.level) == "number" and offer.level > 0 then row.level=offer.level end
+        if not row.winterMin and type(offer.level) == "number" and offer.level > 0 then row.level=offer.level end
         spot.npc = offer.npc or spot.npc
     end
     row.spot, row.liveOffer = spot, true
@@ -1707,6 +1756,7 @@ local function scanNearby(context, active, isCurrent, finished, scope)
             local observed = planning.questDB.quests[id]
             local offered = offers[id] and not active[id] and not done[id] and offers[id]
             local questLevel = (observed and observed[1]) or (base and base[1]) or (offered and level)
+            if offered and planning.winter then questLevel=planning.winterLevel(id,questLevel,level) end
             local relevant = scope == "gold" and record and record[3] > 0
                 or scope ~= "gold" and (offered or (base and base[2] > 0) or (observed and #observed[6] > 0))
             if relevant and questLevel and questLevel >= level - (scope == "gold" and 8 or 5)
@@ -2924,6 +2974,7 @@ local function createPanel()
         languageMenu:SetShown(not languageMenu:IsShown())
     end)
     languageButton:SetPoint("RIGHT", atlas, "LEFT", -6, 0)
+    if addon.Events then addon.Events.attach(panel,header,languageButton,control,label,surface) end
     languageButton.label:SetPoint("CENTER", -5, 0)
     for i, tilt in ipairs({-math.pi / 4, math.pi / 4}) do
         local mark = languageButton:CreateTexture(nil, "ARTWORK")
@@ -3365,6 +3416,7 @@ local function createPanel()
     panel.updateLanguage = function()
         title:SetText(L("Куда дальше"))
         languageButton.label:SetText(addon.GetLanguage().badge)
+        if addon.Events and addon.Events.reload then addon.Events.reload() end
         bindLabel:SetText(key and L("Обзор на %s"):format(key) or L("Назначь клавишу журналу"))
         for i, name in ipairs(modes) do panel.tabs[i].label:SetText(L(name)) end
         panel.settings.refresh()
@@ -3965,7 +4017,20 @@ local function questInstructions(row)
         return {item, (spec.farm and "" or L("Для заказа").."  ")..L(spec[3]),spec[4] and L(spec[4]) or L("Отнеси заказчику")}
     end
     if row.category == "farm" then return row.lines end
-    if row.leg then return {row.leg.action, row.leg.coords, row.leg.nextStep} end
+    if row.leg then
+        local leg=row.leg
+        local steps={leg.action}
+        if leg.coords and leg.kind~="Камень возвращения" and leg.kind~="Телепорт" then
+            steps[#steps+1]=leg.coords
+        end
+        local nextStep=leg.lines and leg.lines[2]
+        if not nextStep and not row.manualZone then
+            nextStep=row.ready and L("Сдай задание") or (row.pending and row.pending[1])
+            if nextStep then nextStep=L("По прибытии").."  "..nextStep end
+        end
+        if nextStep then steps[#steps+1]=nextStep end
+        return steps
+    end
     if row.travelZone then
         return {L("Следующая зона — %s"):format(row.travelZone), row.travelSummary,
             row.ready and L("Сдай задание") or (row.pending and row.pending[1]) or L("Выполнить")}
@@ -4107,46 +4172,202 @@ function planning.refreshMapPanel()
     mapPanel:Show()
 end
 
+-- Separate from GameTooltip so tooltip skins cannot squeeze the guide into a narrow column.
+function planning.hideQuestTip()
+    if planning.questTip then planning.questTip:Hide() end
+end
+
 local function showQuestTooltip(owner, quest)
-    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
-    GameTooltip:SetText(quest.title)
-    GameTooltip:AddLine(L("Что сделать"), 0.62, 0.93, 0.81)
-    if quest.cellarGuide then
-        GameTooltip:AddLine(quest.cellarGuide, 0.93, 0.96, 1, true)
-        GameTooltip:AddLine(L("Вход в подвал — 49,9 / 46,0"), 0.71, 0.81, 0.86)
+    local tip=planning.questTip
+    if not tip then
+        tip=CreateFrame("Frame",nil,UIParent)
+        planning.questTip=tip
+        tip:SetClampedToScreen(true)
+        tip:EnableMouse(false)
+        tip.rows={}
+        local bg=tip:CreateTexture(nil,"BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(.065,.055,.05,.98)
+        local bar=tip:CreateTexture(nil,"BORDER")
+        bar:SetPoint("TOPLEFT");bar:SetPoint("TOPRIGHT");bar:SetHeight(2)
+        bar:SetColorTexture(.78,.55,.24,1)
     end
-    for _, line in ipairs(questInstructions(quest)) do
-        GameTooltip:AddLine("• " .. line, 0.93, 0.96, 1, true)
+    tip:Hide()
+    if not owner.fqaTipHook then
+        owner:HookScript("OnHide",function(self)
+            if tip:GetParent()==self then tip:Hide() end
+        end)
+        owner.fqaTipHook=true
     end
-    if quest.leg then
-        for i = 3, #quest.leg.lines do GameTooltip:AddLine(quest.leg.lines[i], 1, 0.83, 0.45, true) end
+    tip:SetParent(owner)
+    tip:SetFrameStrata("TOOLTIP")
+    tip:ClearAllPoints()
+    local textWidth=math.min(350,UIParent:GetWidth()*.48)
+    local spot=not quest.leg and quest.spot
+    local npc=spot and spot.npcID
+    local portrait=tip.rows.portrait
+    if portrait then portrait:Hide();portrait:ClearModel() end
+    local width=textWidth
+    if type(npc)=="number" and npc>0 and not quest.manualZone
+        and (quest.active or quest.ready or quest.liveOffer or quest.category=="farm" or not quest.observedStart)
+        and (not quest.supply or quest.ready or spot.lootKey) then
+        if not portrait then
+            portrait=CreateFrame("PlayerModel",nil,tip)
+            tip.rows.portrait=portrait
+            portrait:EnableMouse(false)
+            portrait:SetSize(134,182)
+            portrait:SetPoint("TOPRIGHT",tip,"TOPRIGHT",-8,-9)
+        end
+        local models=planning.questDB and planning.questDB.models
+        local display=models and models[npc]
+        width=textWidth+144
+        tip:SetWidth(width)
+        portrait:Show()
+        local ok,loaded
+        if display and portrait.SetDisplayInfo then
+            ok,loaded=pcall(portrait.SetDisplayInfo,portrait,display)
+        end
+        if not ok or loaded==false then
+            ok,loaded=pcall(portrait.SetCreature,portrait,npc)
+        end
+        if ok and loaded~=false then
+            portrait:SetPortraitZoom(.08)
+        else
+            portrait:Hide()
+            width=textWidth
+        end
     end
-    if quest.travelTarget == 2548 and quest.leg and quest.leg.spot and quest.leg.spot.map ~= 1446 then
-        GameTooltip:AddLine(L("Нет рейса? Из Танариса (68.6, 23.0) ходит корабль в Пороховой порт."), 1, 0.83, 0.45, true)
+    tip:SetWidth(width)
+    if (owner:GetLeft() or 0)>width+12 then
+        tip:SetPoint("TOPRIGHT",owner,"TOPLEFT",-10,0)
+    else
+        tip:SetPoint("TOPLEFT",owner,"TOPRIGHT",10,0)
     end
-    if quest.spot and not quest.leg then
-        local map = C_Map.GetMapInfo(quest.spot.map)
-        local place = quest.spot.npc or (map and map.name) or ""
-        if quest.spot.npc and map then place = place .. " / " .. map.name end
-        GameTooltip:AddLine(("%s  %.1f, %.1f"):format(place, quest.spot.x, quest.spot.y), 0.71, 0.81, 0.86, true)
+    local y,count,seen=15,0,{}
+    local function strip(key,w,h,r,g,b,a)
+        local tex=tip.rows[key] or tip:CreateTexture(nil,"ARTWORK")
+        tip.rows[key]=tex
+        tex:ClearAllPoints()
+        tex:SetPoint("TOPLEFT",16,-y)
+        tex:SetSize(w,h)
+        tex:SetColorTexture(r,g,b,a)
+        tex:Show()
     end
-    if quest.priorityReason then
-        GameTooltip:AddLine(" ")
-        local priority = priorities[quest.priority or 2]
-        local r, g, b = unpack(priority.color)
-        GameTooltip:AddLine(L(priority.label), r, g, b)
-        GameTooltip:AddLine(quest.priorityReason, 0.90, 0.93, 0.97, true)
+    for _,key in ipairs({"track","fill","divider"}) do
+        if tip.rows[key] then tip.rows[key]:Hide() end
     end
-    if quest.chainNote and quest.chainNote ~= quest.priorityReason then
-        GameTooltip:AddLine(quest.chainNote, 0.74, 0.85, 0.88, true)
+    local function line(value,color,gap,font)
+        if not value or value=="" or seen[value] then return end
+        seen[value]=true
+        count=count+1
+        local fs=tip.rows[count] or label(tip,"GameFontHighlight")
+        tip.rows[count]=fs
+        fs:SetFontObject(font or GameFontHighlight)
+        fs:SetWidth(textWidth-32)
+        fs:SetWordWrap(true)
+        fs:SetSpacing(3)
+        fs:ClearAllPoints()
+        y=y+(gap or 5)
+        fs:SetPoint("TOPLEFT",16,-y)
+        fs:SetText("|cff"..color..value.."|r")
+        fs:Show()
+        y=y+math.ceil(fs:GetStringHeight())
     end
-    local evidence = not quest.manualZone and planning.priorityEvidence(quest)
-    if evidence then
-        GameTooltip:AddLine(evidence, 0.71, 0.81, 0.86)
+    local coords=spot and spot.x and spot.y and coordinatePair(spot.x,spot.y)
+    local map=spot and spot.map and C_Map.GetMapInfo(spot.map)
+    local ready=quest.ready and not quest.leg and not quest.travelZone
+    local pickup=spot and not quest.active and not quest.ready and not quest.leg and not quest.travelZone
+        and not quest.manualZone and quest.category~="farm" and not quest.supply
+        and (quest.liveOffer or not quest.observedStart)
+    line(quest.title,"ffd181",0,GameFontNormalLarge)
+    if quest.winterMin then line(L("Зимний Покров").."   "..L("от ур. %d"):format(quest.winterMin),"99dfff",7) end
+    if ready or pickup then
+        line(ready and L("Готово к сдаче") or L("Возьми задание"),"83e8bc",8)
+        line(spot and spot.npc,"fff4e0",10)
+        if pickup then line(quest.fieldGuide,"ece5d9") end
+    else
+        local steps=questInstructions(quest)
+        if quest.cellarGuide then
+            line(quest.cellarGuide,"fff4e0",10)
+            line(L("Вход в подвал — 49,9 / 46,0"),"b7cbd4")
+        end
+        local objective=spot and spot.objective or (quest.pending and quest.pending[1])
+        local done,need
+        if objective then
+            done,need=objective:match("(%d+)%s*/%s*(%d+)%s*$")
+            done,need=tonumber(done),tonumber(need)
+        end
+        if spot and spot.objective and spot.done and spot.need and spot.need>0 then
+            done,need=spot.done,spot.need
+        end
+        local progress=quest.active and not quest.leg and not quest.travelZone and not quest.supply
+            and done and need and need>1 and done>=0 and done<=need and steps[1]==objective
+        for i,step in ipairs(steps or {}) do
+            if progress and i==1 then
+                local title=step:gsub("%s*:?%s*%d+%s*/%s*%d+%s*$","")
+                line(title.."   |cff88edbd"..done.." / "..need.."|r","f6eee1",10)
+                y=y+6
+                strip("track",textWidth-32,5,.24,.21,.17,1)
+                if done>0 then strip("fill",(textWidth-32)*done/need,5,.32,.82,.62,1) end
+                y=y+9
+                if spot and spot.npc then line(spot.npc,"fff4e0",8) end
+            elseif spot and spot.lootRate and step:sub(1,#spot.lootRate)==spot.lootRate then
+                local info=L("Шанс добычи").."  |cffffd27c"..spot.lootRate.."|r"
+                if progress and spot.itemGoal and spot.objective==objective and spot.npcID and spot.npcID>0
+                    and spot.drops and spot.trials and spot.drops>0 and spot.drops<=spot.trials and done<need then
+                    local kills=math.ceil((need-done)*spot.trials/spot.drops)
+                    info=info.."   "..L("~%d убийств"):format(kills)
+                end
+                line(info,"d6dfe4",6)
+                line(step:sub(#spot.lootRate+1):gsub("^%s+",""),"b9d1df",4,GameFontHighlightSmall)
+            elseif quest.leg and i==1 then
+                local icon=quest.leg.kind=="Камень возвращения" and "|T134414:18:18:0:0|t  " or ""
+                line(icon..step,"83e8bc",11)
+            elseif not (coords and step:find(coords,1,true) and
+                (step==coords or step=="~ "..coords or (spot.npc and step:find(spot.npc,1,true)))) then
+                line(step,"f6eee1",7)
+            end
+        end
+        if quest.leg then
+            for i=3,#quest.leg.lines do line(quest.leg.lines[i],"ffd181") end
+            if quest.travelTarget==2548 and quest.leg.spot and quest.leg.spot.map~=1446 then
+                line(L("Нет рейса? Из Танариса (68.6, 23.0) ходит корабль в Пороховой порт."),"ffd181")
+            end
+        elseif spot then line(spot.npc,"fff4e0") end
     end
-    if not quest.manualZone then GameTooltip:AddLine(L("Shift + ЛКМ — ссылка в чат"), 1, 0.82, 0.4) end
-    GameTooltip:AddLine(L("ЛКМ — раскрыть задание. ПКМ — маршрут."), 0.82, 0.75, 0.62, true)
-    GameTooltip:Show()
+    if coords then
+        line((map and map.name.."   " or "")..(spot.approximate and "~ " or "")..coords,"b9d1df")
+    end
+    local gear=quest.itemUpgrade or quest.chainReward or quest.upgrade
+    local why=quest.priorityReason
+    if not quest.ready and not quest.leg and why
+        and not (gear and gear.name and why:find(gear.name,1,true))
+        and why~=L("Расстояние до цели неизвестно, темп пока оценить нельзя.") then
+        line(why,"d8c6a9",10)
+    end
+    line(quest.chainNote,"b9d1df",8)
+    local rewards=quest.xp and not quest.manualZone and questRewardCaption(quest,13) or ""
+    if not quest.manualZone and not ready and not quest.leg and spot and spot.measured
+        and not quest.estimateLimited and quest.minutes then
+        rewards=rewards..(rewards~="" and "     " or "")..L("~%d мин."):format(math.max(1,math.floor(quest.minutes+.5)))
+    end
+    if gear or rewards~="" then
+        y=y+12
+        strip("divider",textWidth-32,1,.85,.66,.35,.42)
+        if gear and gear.name then
+            local color=ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[gear.quality or 1]
+            local hex=color and color.hex or "|cff86e6ad"
+            local icon=gear.icon and ("|T%s:20:20:0:0|t  "):format(gear.icon) or ""
+            line(icon..hex..gear.name.."|r   "..L(gear==quest.chainReward and "За цепочку" or "Улучшение"),"83e8bc",10)
+        end
+        line(rewards,"b9d1df",9)
+    end
+    local keys=L("ЛКМ  Подробнее     ПКМ  Маршрут")
+    if not quest.manualZone then keys=keys.."     "..L("Shift + ЛКМ  В чат") end
+    line(keys,"ad9e88",14,GameFontHighlightSmall)
+    for i=count+1,#tip.rows do tip.rows[i]:Hide() end
+    tip:SetHeight(math.max(y+13,width>textWidth and 200 or 0))
+    tip:Show()
 end
 
 function planning.trackerDifficulty(level, playerLevel)
@@ -4367,7 +4588,7 @@ drawCompact = function(rows, emptyMessage)
             button.rail:SetColorTexture(r, g, b, 0.95)
             button.symbol:SetText(row.ready and "?" or (row.active and "-" or (row.observedStart and not row.liveOffer and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
-            button.title:SetText(row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
+            button.title:SetText(row.winterMin and ("|T134419:15:15|t  "..row.title) or row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
                 or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
@@ -4422,7 +4643,7 @@ function planning.travelLeg(context, target)
     for i,edge in ipairs(path) do
         lines[i] = i .. ". " .. describe(edge) .. (edge.x and ("  %.1f, %.1f"):format(edge.x,edge.y) or "")
     end
-    return {key = table.concat(lines,"/") .. source, spot = spot, action = describe(e), coords = coords,
+    return {key = table.concat(lines,"/") .. source, spot = spot, kind = e.kind, action = describe(e), coords = coords,
         lines = lines, nextStep = lines[2] or L("После прибытия следуй гиду")}
 end
 
@@ -4853,6 +5074,7 @@ local function createCompact()
     heading:SetPoint("LEFT", 10, 0)
     heading:SetText(L("Задания"))
     heading:SetTextColor(0.99, 0.84, 0.59)
+    if addon.Events then addon.Events.tracker(header,heading) end
     compact.count = label(header, "GameFontHighlightSmall", 102)
     compact.count:SetPoint("LEFT", heading, "RIGHT", 11, 0)
     compact.count:SetTextColor(0.65, 0.77, 0.81)
@@ -4903,6 +5125,7 @@ local function createCompact()
     end
     compact.updateLanguage = function()
         heading:SetText(L("Задания"))
+        if addon.Events then addon.Events.paint() end
         for _, spec in ipairs(sections) do compact.tabs[spec[1]].label:SetText(L(spec[2])) end
     end
     compact.message = label(compact.body, "GameFontHighlightSmall", 270)
@@ -4941,7 +5164,7 @@ local function createCompact()
     arrivalCard.status:SetShadowOffset(0, 0)
     arrivalCard:EnableMouse(true)
     arrivalCard:SetScript("OnEnter", function(self) if arrival then showQuestTooltip(self, arrival) end end)
-    arrivalCard:SetScript("OnLeave", GameTooltip_Hide)
+    arrivalCard:SetScript("OnLeave", planning.hideQuestTip)
     local closeArrival = control(arrivalCard, "×", 22, function()
         arrival = nil
         drawCompact(visibleRows)
@@ -5043,7 +5266,7 @@ local function createCompact()
         row.item = item
         row:SetScript("OnClick", function(_, button) clickQuest(button) end)
         row:SetScript("OnEnter", function(self) if self.data then showQuestTooltip(self, self.data) end end)
-        row:SetScript("OnLeave", GameTooltip_Hide)
+        row:SetScript("OnLeave", planning.hideQuestTip)
         compact.rows[i] = row
     end
     compact.previous = control(compact.body, "‹", 25, function() scrollCompact(-(compact.rowLimit or MINI_ROWS)) end)

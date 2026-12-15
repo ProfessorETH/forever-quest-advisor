@@ -1,6 +1,20 @@
 local _, addon = ...
 
 local translations = {
+    ["Праздничное задание доступно ограниченное время."]={"This holiday quest is time-limited.","Diese Festquest ist zeitlich begrenzt."},
+    ["Найди Чудного снеговика в Альтеракских горах (35,4 / 72,5)."]={"Find the Strange Snowman in Alterac Mountains (35.4 / 72.5).","Finde den seltsamen Schneemann im Alteracgebirge (35,4 / 72,5)."},
+    ["Имбирное печенье ×5 — кулинария или аукцион. Ледяное молоко ×1 — у торговца."]={"Cook or buy 5 Gingerbread Cookies. Buy 1 Ice Cold Milk from a vendor.","5 Lebkuchen backen oder kaufen. 1 eiskalte Milch beim Händler kaufen."},
+    ["от ур. %d"]={"Level %d+","Ab Stufe %d"},
+    ["Чудной снеговик"]={"Strange Snowman","Seltsamer Schneemann"},
+    ["Дедушка Зима"]={"Greatfather Winter","Altvater Winter"},
+    ["Зимний Покров"]={"Winter Veil","Winterhauchfest"},
+    ["Улучшение"]={"Upgrade","Verbesserung"},
+    ["За цепочку"]={"Chain reward","Reihenbelohnung"},
+    ["~%d убийств"]={"~%d kills","~%d Kills"},
+    ["Шанс добычи"]={"Drop chance","Beutechance"},
+    ["По прибытии"]={"On arrival","Nach Ankunft"},
+    ["ЛКМ  Подробнее     ПКМ  Маршрут"]={"Left  Details     Right  Route","Links  Details     Rechts  Route"},
+    ["Shift + ЛКМ  В чат"]={"Shift + click  Link in chat","Umschalt + Klick  Chatlink"},
     ["Замер A сохранён. Проведи второй бой."]={"A saved. Run the second test.","A gespeichert. Zweiten Test starten."},
     ["Слотов изменено"]={"Slots changed","Geänderte Plätze"},
     ["Особый эффект: /fqadps a"]={"Special effect: /fqadps a","Sondereffekt: /fqadps a"},

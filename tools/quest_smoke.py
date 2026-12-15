@@ -767,3 +767,153 @@ print("World buff UI, announcements, reminders, deduplication, cancellation, pri
 # Exercise the damage module in the same CI job as the Lua compilation check.
 import runpy
 runpy.run_path(str(Path(__file__).with_name("damage_smoke.py")))
+
+lua.execute("""
+local planning={}
+local rows={}
+local noop=function() end
+local mock={GetWidth=function()return 1200 end, GetLeft=function()return 900 end,
+ GetStringHeight=function()return 16 end, SetText=function(self,v) self.text=v end,
+ Show=function(self) self.visible=true end,Hide=function(self)self.visible=false end}
+local function widget()return setmetatable({},{__index=function(_,k)return mock[k] or noop end})end
+mock.CreateTexture=widget
+local CreateFrame,label=widget,widget
+local UIParent=widget()
+local C_Map={GetMapInfo=function()return {name="Тернистая долина"}end}
+local function L(k)return k end
+local function coordinatePair()return "32,1 / 29,2" end
+local function questRewardCaption()return "3600 XP   60s" end
+local function questInstructions(row)
+ if row.leg or row.pending then return instructions(row) end
+ return {"Цель","Цель"}
+end
+planning.priorityEvidence=noop
+"""+part("local function questInstructions(row)","function planning.questStory").replace("local function questInstructions(row)","function instructions(row)")+part("function planning.hideQuestTip","function planning.trackerDifficulty")+"""
+local owner=widget()
+showQuestTooltip(owner,{title="Чары Мок'тардина",ready=true,priorityReason="Отложить",spot={map=1,x=32.1,y=29.2,npc="Провозвестник"}})
+local function visible()
+ local out={}
+ for _,r in ipairs(planning.questTip.rows) do if r.visible then out[#out+1]=r.text end end
+ return table.concat(out," ")
+end
+local v=visible()
+assert(v:find("Готово к сдаче") and not v:find("Отложить"))
+assert(select(2,v:gsub("Провозвестник",""))==1 and select(2,v:gsub("32,1 / 29,2",""))==1)
+showQuestTooltip(owner,{title="Test",active=true})
+assert(not visible():find("Провозвестник") and select(2,visible():gsub("Цель",""))==1)
+local travel={title="Лихорадка Тернистой долины",leg={kind="Камень возвращения",action="Камень возвращения — Пиратская бухта",coords="Используй камень из сумки",lines={"1"},nextStep="После прибытия следуй гиду"},priorityReason="Расстояние до цели неизвестно, темп пока оценить нельзя.",pending={"Цель 0/1"}}
+showQuestTooltip(owner,travel)
+assert(visible():find("Пиратская бухта") and visible():find("Цель 0/1"))
+assert(not visible():find("неизвестно") and not visible():find("из сумки") and not visible():find("следуй гиду"))
+travel.leg.lines[2]="2. Корабль"
+showQuestTooltip(owner,travel)
+assert(visible():find("Корабль") and not visible():find("Цель 0/1"))
+local loaded,cleared
+mock.SetCreature=function(_,id)loaded=id end
+mock.ClearModel=function()cleared=true; loaded=nil end
+mock.SetDisplayInfo=function(_,id)loaded=-id end
+planning.questDB={models={[123]=987}}
+showQuestTooltip(owner,{title="Turn in",ready=true,spot={npcID=123}})
+local portrait=planning.questTip.rows.portrait
+assert(portrait.visible and loaded==-987)
+showQuestTooltip(owner,{title="Kill",active=true,spot={npcID=555}})
+assert(loaded==555 and cleared and portrait.visible and portrait==planning.questTip.rows.portrait)
+showQuestTooltip(owner,{title="Object",active=true,spot={npcID=-7}})
+assert(not portrait.visible and not loaded)
+local akiris={active=true,id=617,title="Кипы акириса",xp=3600,gold=6000,minutes=4.2,
+ pending={"Стебли акириса: 5/10"},itemUpgrade={name="Обжигающий кушак",icon=1234,quality=2},
+ priorityReason="Подходящая награда для твоей экипировки: Обжигающий кушак.",
+ spot={npcID=1907,npc="Добыча: Нага-исследователь",objective="Стебли акириса: 5/10",itemGoal=true,
+ done=5,need=10,measured=true,lootKey="617:4029:1907",lootRate="~40% (4/10)",drops=4,trials=10}}
+showQuestTooltip(owner,akiris)
+local result=visible()
+assert(result:find("5 / 10") and result:find("~13 ") and result:find("3600 XP") and result:find("~4 мин"))
+assert(result:find("|T1234:") and select(2,result:gsub("Обжигающий кушак",""))==1)
+assert(planning.questTip.rows.fill.visible and planning.questTip.rows.divider.visible)
+akiris.spot.npcID=nil
+showQuestTooltip(owner,akiris)
+assert(not visible():find("~13 "))
+mock.SetCreature=function()error("unknown creature")end
+showQuestTooltip(owner,{title="Missing",active=true,spot={npcID=66}})
+assert(not portrait.visible)
+assert(not planning.questTip.rows.fill.visible and not planning.questTip.rows.divider.visible)
+planning.hideQuestTip()
+assert(not planning.questTip.visible)
+print("Tracker tooltip: unique NPC, location, status and row reuse OK")
+""")
+
+lua.execute("""
+local planning={}
+local function L(k)return k end
+local function mapPoint(map,x,y) return {map=map,x=x,y=y} end
+"""+part("planning.winter={","local function makeQuest(")+part("local function available(id, active, done, context)","    local guide = planning.questGuides[id]")+"""
+end
+assert(planning.winterLevel(6962,60,44)==44 and planning.winterLevel(123,60,44)==60)
+assert(planning.winterLevel(8746,60,20)==40)
+assert(not available(6962,{},{},{}))
+assert(available(6962,{},{},{liveOffers={[6962]=true}}))
+assert(not available(6962,{[6962]=true},{},{liveOffers={[6962]=true}}))
+assert(not planning.winterSpot(6962,false,{}))
+assert(planning.winterSpot(6962,true,{}).map==1454)
+assert(planning.winterSpot(7025,true,{}).map==1455)
+assert(planning.winterSpot(7042,false,{}).map==1416)
+print("Winter Veil: verified offers, scaling and faction turn-ins OK")
+""")
+
+lua.execute("""
+local idx,side,level=nil,"Horde",44
+local a={GetLanguage=function()return {index=idx}end,L=function(k)return k end}
+function UnitFactionGroup()return side end
+function UnitLevel()return level end
+local today={year=2026,month=12,monthDay=15,hour=6,minute=0,weekday=3}
+C_DateAndTime={GetCurrentCalendarTime=function()return today end}
+C_Timer={NewTicker=function()end}
+local methods={}
+local function widget()return setmetatable({scripts={},shown=true},{__index=function(_,k)return methods[k] or function()end end})end
+function methods:GetFrameLevel()return 1 end
+function methods:SetScript(k,v)self.scripts[k]=v end
+function methods:Show()self.shown=true;if self.scripts.OnShow then self.scripts.OnShow() end end
+function methods:SetShown(v)self.shown=v;if v then self:Show() end end
+function methods:IsShown()return self.shown end
+function methods:Hide()self.shown=false end
+function methods:CreateTexture()return widget()end
+function methods:SetText(v)self.value=v end
+CreateFrame=widget
+ForeverQuestAdvisorDB={}
+assert(loadfile("Events.lua"))("",a)
+local E=a.Events
+local function get(id,list)
+ for _,r in ipairs(list or E.list())do if r.id==id then return r end end
+end
+assert(#E.list()==14)
+local win=get("winter")
+assert(win.active and win.left==18*1440 and win.hint:find("Оргриммар"))
+today.hour=5;today.minute=59
+assert(not get("winter").active and get("winter").left==1)
+today.year=2027;today.month=1;today.monthDay=2
+assert(get("winter").left==1)
+today.hour=6;today.minute=0
+assert(not get("winter").active)
+side="Alliance";idx=1;level=15
+assert(get("winter").hint:find("Ironforge") and get("winter").hint:find("level 40"))
+idx=2;assert(get("winter").name=="Winterhauchfest")
+C_Calendar={GetMonthInfo=function()return {year=2027,month=1,numDays=31}end,
+ GetNumDayEvents=function(m,d)if m==0 and d==2 then return 3 end return 0 end,
+ GetDayEvent=function(m,d,i)return {calendarType=i==3 and "PLAYER" or "HOLIDAY"}end,
+ GetHolidayInfo=function(m,d,i)return {name=i==1 and "Winter Veil" or "Other"..i,
+ startTime={year=2027,month=1,monthDay=1},endTime={year=2027,month=1,monthDay=3}}end}
+local live=E.list()
+assert(#live==15 and get("winter",live).active and not get("winter",live).approx)
+assert(get("winter",E.list(true)).left==1080)
+local buttons={}
+local function control(_,name,w,fn)local b=widget();b.label=widget();b.click=fn;buttons[#buttons+1]=b;return b end
+local panel=widget();panel.settings=widget()
+E.tracker(widget(),widget())
+E.attach(panel,widget(),widget(),control,widget,function()end)
+buttons[1].click();buttons[10].click();buttons[2].click();buttons[9].click()
+assert(E.trim.shown);E.toggle.click();assert(not E.trim.shown)
+E.close.click()
+C_DateAndTime=nil
+assert(#E.list()==14 and not get("winter").active)
+print("Events: 14 entries, locales, dates, native overrides, privacy, pagination and theme OK")
+""")
