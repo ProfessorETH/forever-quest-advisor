@@ -55,4 +55,58 @@ for id,p in ipairs(a.roads) do
 end
 print("Verified real routes",n)
 assert(n>60)
+local incoming={}
+for i,p in ipairs(a.roads) do
+ for k=5,#p do
+    local j=p[k]
+    incoming[j]=incoming[j] or {}
+    table.insert(incoming[j],i)
+ end
+end
+local tested,short,total=0,0,0
+for id,q in ipairs(a.roads) do
+ if q[4]==1 or q[4]==2 or q[4]==4 then
+    total=total+1
+    local queue,seen={{id,0}},{[id]=true}
+    local idx=1
+    while queue[idx] do
+        local i,d=unpack(queue[idx])
+        local p=a.roads[i]
+        local dist=math.sqrt((p[2]-q[2])^2+(p[3]-q[3])^2)
+        if dist>=40 and d<dist*5+480 then
+            local dest={spot={world=CreateVector2D(q[2],q[3]),continent=p[1]}}
+            a.AutoRoad(dest,p[1],CreateVector2D(p[2],p[3]))
+            while #jobs>0 do table.remove(jobs,1)() end
+            local last=dest.turns and a.roads[dest.turns[#dest.turns].node]
+            assert(last and last[2]==q[2] and last[3]==q[3] and last[4]==q[4],id)
+            tested=tested+1
+            break
+        end
+        for _,j in ipairs(incoming[i] or {}) do
+            if not seen[j] then
+                local b=a.roads[j]
+                queue[#queue+1]={j,d+math.sqrt((p[2]-b[2])^2+(p[3]-b[3])^2)}
+                seen[j]=true
+            end
+        end
+        idx=idx+1
+    end
+    if not queue[idx] then short=short+1 end
+ end
+end
+assert(tested>0 and tested+short==total)
+print("Gate routes, no qualifying approach, total",tested,short,total)
+""")
+
+lua.execute("""
+local a={roads={{1,0,0,0,2},{1,80,0,0,3},{1,100,0,1}}}
+function a.CurrentRoad() return true end
+assert(loadfile("RoadGuide.lua"))("",a)
+local target={spot={world=CreateVector2D(112,0),continent=1}}
+a.AutoRoad(target,1,CreateVector2D(0,0))
+assert(target.turns and target.turns[#target.turns].node==3,"route stopped before the gate")
+a.AutoRoad(target,1,CreateVector2D(0,0))
+a.AutoRoad(target,1,CreateVector2D(0,90))
+assert(not target.turns and not target.auto,"stale path survived deviation")
+print("Road endpoint and deviation OK")
 """)

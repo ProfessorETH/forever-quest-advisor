@@ -1,8 +1,8 @@
 import { writeFile } from "node:fs/promises";
 
-const revision = "43c4fad7a951768df74451aa78a1afc411db26d8";
+const revision = "4b50025901f5978b3316423de0987830645e38ad";
 const root = `https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/${revision}/data/wowf`;
-const builds = ["1.60.1.71309", "1.60.1.71346"];
+const builds = ["1.60.1.71309", "1.60.1.71346", "1.60.1.71427"];
 const historicalBuilds = ["1.60.1.70790", "1.60.1.70840", "1.60.1.70862", "1.60.1.70888", "1.60.1.70938", "1.60.1.70959", "1.60.1.71037", "1.60.1.71091", "1.60.1.71139"];
 const quests = {}, entities = {}, farms = {};
 const sightings = {}, drops = new Map(), progress = {}, displays = {};

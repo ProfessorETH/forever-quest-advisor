@@ -1,8 +1,8 @@
 import { writeFile } from "node:fs/promises";
 
-const revision = "43c4fad7a951768df74451aa78a1afc411db26d8";
+const revision = "4b50025901f5978b3316423de0987830645e38ad";
 const root = `https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/${revision}/data/wowf`;
-const builds = ["1.60.1.71309", "1.60.1.71346"];
+const builds = ["1.60.1.71309", "1.60.1.71346", "1.60.1.71427"];
 const datasets = await Promise.all(builds.map(async build => {
     const response = await fetch(`${root}/${build}/quests.enUS.json`);
     if (!response.ok) throw new Error(`Quest data for ${build}: HTTP ${response.status}`);

@@ -8,24 +8,38 @@ end
 local function path(cont,x,y,tx,ty)
     local direct=length(x-tx,y-ty)
     local starts,ends={},{}
+    local radius=math.min(230,direct*.48)
     local function consider(t,i,d)
-        if d>math.min(135,direct*.45) or (#t>=6 and d>=t[6][2]) then return end
+        if d>radius or (#t>=10 and d>=t[10][2]) then return end
         local k=#t+1
         while k>1 and t[k-1][2]>d do t[k]=t[k-1];k=k-1 end
         t[k]={i,d}
-        t[7]=nil
+        t[11]=nil
     end
     for i,n in ipairs(nodes) do
         if n[1]==cont then
-            if math.abs(n[2]-x)<136 then consider(starts,i,length(n[2]-x,n[3]-y)) end
-            if math.abs(n[2]-tx)<136 then consider(ends,i,length(n[2]-tx,n[3]-ty)) end
+            if math.abs(n[2]-x)<=radius then consider(starts,i,length(n[2]-x,n[3]-y)) end
+            if math.abs(n[2]-tx)<=radius then consider(ends,i,length(n[2]-tx,n[3]-ty)) end
         end
         if i%1500==0 then coroutine.yield() end
     end
     if not starts[1] or not ends[1] then return end
+    -- Do not snap through a wall to an underground alternative. A player
+    -- already standing on an interior trail can follow it out in reverse.
+    local function compatible(t,v,origin)
+        local first=t[1]
+        local feature=nodes[first[1]][4]
+        local kind=nodes[v[1]][4]
+        if first[2]<1 or (first[2]<10 and (feature==1 or feature==2 or feature==4)) then
+            return v[2]==first[2] and feature==kind
+        end
+        if feature==3 and first[2] <= (origin and 9 or 30) then return kind==3 end
+        if kind==3 then return false end
+        return true
+    end
     local goals,prev,cost,heap={},{},{},{}
     for _,v in ipairs(ends) do
-        if v[2]<=ends[1][2]+18 then goals[v[1]]=v[2] end
+        if compatible(ends,v,false) and v[2]<=ends[1][2]+30 then goals[v[1]]=v[2] end
     end
     local function push(i,g,parent)
         if cost[i] and cost[i]<=g then return end
@@ -41,9 +55,10 @@ local function path(cont,x,y,tx,ty)
         heap[k]={f,i,g}
     end
     for _,v in ipairs(starts) do
-        if v[2]<=starts[1][2]+18 then push(v[1],v[2]*2) end
+        if compatible(starts,v,true) and v[2]<=starts[1][2]+30 then push(v[1],v[2]*2) end
     end
     local count=0
+    local finish,score
     while #heap>0 do
         local top,last=heap[1],table.remove(heap)
         if #heap>0 then
@@ -57,19 +72,12 @@ local function path(cont,x,y,tx,ty)
             heap[k]=last
         end
         local i,g=top[2],top[3]
-        if g>direct*4+300 then break end
-        if goals[i] and prev[i] then
-            local result={}
-            while i do
-                local n=nodes[i]
-                result[#result+1]={world=CreateVector2D(n[2],n[3]),continent=cont,feature=n[4],node=i}
-                i=prev[i]
-            end
-            for j=1,math.floor(#result/2) do
-                local k=#result+1-j
-                result[j],result[k]=result[k],result[j]
-            end
-            return result
+        if top[1]>direct*5+480 or (score and top[1]>=score) then break end
+        if goals[i] and prev[i] and cost[i]==g then
+            -- Treat the unsurveyed last stretch like the first. Reaching the
+            -- first eligible node can otherwise cut off a bend or entrance.
+            local total=g+2*goals[i]
+            if not score or total<score then finish,score=i,total end
         end
         if cost[i]==g then
             local n=nodes[i]
@@ -82,17 +90,41 @@ local function path(cont,x,y,tx,ty)
         count=count+1
         if count%120==0 then coroutine.yield() end
     end
+    if not finish then return end
+    local i=finish
+    local result={}
+    while i do
+        local n=nodes[i]
+        result[#result+1]={world=CreateVector2D(n[2],n[3]),continent=cont,feature=n[4],node=i}
+        i=prev[i]
+    end
+    for j=1,math.floor(#result/2) do
+        local k=#result+1-j
+        result[j],result[k]=result[k],result[j]
+    end
+    return result
 end
 
 function addon.AutoRoad(dest,cont,world)
-    if dest.manual or dest.turns or not world or not dest.spot.world or cont~=dest.spot.continent then return end
+    if dest.manual or not world or not dest.spot.world or cont~=dest.spot.continent then return end
     if cont~=0 and cont~=1 then return end
     local x,y=world:GetXY()
     local tx,ty=dest.spot.world:GetXY()
     if issecretvalue and (issecretvalue(x) or issecretvalue(y) or issecretvalue(tx) or issecretvalue(ty)) then return end
     if not x or not y or not tx or not ty then return end
+    if dest.turns then
+        if not dest.auto then return end
+        local first=dest.turns[1]
+        if not first then return end
+        local nx,ny=first.world:GetXY()
+        local gap=length(x-nx,y-ny)
+        if dest.watchNode~=first then dest.watchNode=first;dest.bestGap=gap end
+        dest.bestGap=math.min(dest.bestGap,gap)
+        if gap<dest.bestGap+55 then return end
+        dest.turns,dest.auto,dest.tried,dest.watchNode=nil,nil,nil,nil
+    end
     local d=length(x-tx,y-ty)
-    if d<38 or dest.searching or (dest.tried and length(x-dest.tried[1],y-dest.tried[2])<100) then return end
+    if d<38 or dest.searching or (dest.tried and length(x-dest.tried[1],y-dest.tried[2])<55) then return end
     dest.tried={x,y}
     dest.searching=true
     local co=coroutine.create(path)
@@ -118,7 +150,7 @@ function addon.PassedRoadTurn(dest,current)
     local node=turns[1]
     local distance=current.yards
     if distance<=7 then return true end
-    if node.feature==1 then return false end
+    if node.feature and node.feature~=0 then return false end
     if distance<=13 then return true end
     if distance>32 then return false end
     local nextSpot=turns[2] or dest.spot

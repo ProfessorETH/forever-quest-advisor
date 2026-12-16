@@ -1,13 +1,13 @@
-## Forever Quest Advisor 0.1.3
+## Forever Quest Advisor 0.1.4
 
-- Наведите мышь на XPM внизу гида, чтобы сравнить два десятиминутных отрезка и посмотреть прогноз по зонам. Первый замер доступен через минуту.
-- Прогноз учитывает личный темп в зоне, длительность одиночных боёв и завершённых поездок с гидом. Данные хранятся локально для персонажа. Прогноз приблизительный.
-- Гид показывает принятые праздничные задания без метки и отдельно считает печенье и молоко для Дедушки Зимы.
-- В Танарисе путь к Метцену проходит через прибрежный тоннель.
+- Гид точнее ведёт к проходам и пещерам, пересчитывает дорогу при отклонении и отмечает непроверенные участки. Высота рельефа остаётся неизвестной.
+- Счётчики и подсказки обновляются во время прохождения. Можно переключаться между вкладками в пути. ЛКМ по стрелке отменяет маршрут.
+- Гид пропускает проваленные задания и недоступные сезонные сдачи. Во вкладке «Сдать» показаны дата и место следующего события, когда они известны. Знак ~ обозначает ориентировочную дату.
+- В базу добавлено 103 задания. Обновлены награды, координаты целей и места фарма по данным WoW Forever 1.60.1.71427.
 
 ### English
 
-- Hover over XPM at the bottom of the guide for a comparison of two ten-minute windows and zone estimates. The first reading appears after one minute.
-- Estimates use local per-character zone XP history, solo combat time and completed guided trips. Actual XP may vary.
-- Accepted seasonal quests stay visible without map pins. Winter Veil treats have separate cookie and milk counters.
-- In Tanaris the guide directs you through the coastal tunnel to Metzen.
+- Improved routing near passes and cave entrances. The guide recalculates after a detour and labels unverified stretches. Elevation data is unavailable.
+- Progress and instructions stay in sync. Switching tabs keeps your trip active. Left-click the arrow to cancel navigation.
+- The guide skips failed quests and unavailable seasonal turn-ins. Check the Turn in tab for the next known date and venue. A ~ marks an estimated date.
+- Added 103 quests and updated rewards, objectives and farming spots using WoW Forever 1.60.1.71427 observations.

@@ -163,6 +163,31 @@ navigation={Show=function() end}
 r.active=true
 planning.drawGuide(ctx)
 assert(compact.guideStep=='5/work/' and destination.id==5)
+r.pending={'Pearls 1/9'}
+planning.drawGuide(ctx)
+local initial=destination
+r.pending={'Pearls 2/9'}
+planning.drawGuide(ctx)
+assert(arrival.pending[1]=='Pearls 2/9' and destination==initial,'stale progress or reset arrow')
+arrival=nil
+compact.reopenGuide=true
+planning.drawGuide(ctx)
+assert(arrival.id==5 and destination==initial,'tab switch restarted navigation')
+r.waitEvent={when='later'}
+planning.drawGuide(ctx)
+assert(not arrival and not destination and #visible==0,'inactive holiday still routed')
+r.waitEvent=nil
+planning.followGuide=true
+planning.drawGuide(ctx)
+r.spot=mapPoint(1411,15,12,ctx)
+planning.drawGuide(ctx)
+assert(destination.spot.x==15 and arrival.spot.x==15,'same objective moved')
+r.failed=true
+planning.drawGuide(ctx)
+assert(not arrival and not destination and #visible==0,'failed quest still routed')
+r.failed=nil
+r.pending=nil
+planning.followGuide=true
 r.ready=true
 planning.drawGuide(ctx)
 assert(compact.guideStep=='5/ready')
@@ -171,6 +196,9 @@ r.xp=200
 planning.drawGuide(ctx)
 assert(not planning.followGuide and not destination)
 assert(arrival.travelZone=='Zone 1420' and not arrival.routeStep)
+arrival=r
+planning.drawGuide(ctx)
+assert(arrival.travelZone=='Zone 1420','refresh lost transport details')
 compact.routeCandidates={}
 planning.drawGuide(ctx)
 assert(arrival==nil and #visible==0)
@@ -995,6 +1023,38 @@ for _,event in ipairs(realList()) do
     if event.id=="fair1" then assert(guide["Darkmoon Faire"]) end
 end
 E.list=realList
+local fair={id=7926,ready=true,spot={map=1412,npc="Gelvas"},section="Mulgore"}
+E.filter(fair)
+assert(fair.waitEvent and not fair.spot and fair.waitEvent.where=="Элвиннский лес")
+assert(fair.waitEvent.when:find("04.01.2027",1,true))
+assert(not E.check({id=123456,section="Мулгор"}))
+assert(not E.check({id=123456,section="Arathi Basin"}))
+assert(E.check({id=8767}).when:find("25.12",1,true))
+assert(not E.check({id=8746}))
+for _,key in ipairs({171,8149,1657,8619,8897,9324,8193}) do assert(E.check({id=key}),key) end
+assert(E.check({section="Noblegarden"}))
+today.weekday=1; today.hour=15
+assert(not E.check({id=8221}))
+today.hour=16
+assert(E.check({id=8221}))
+today.weekday=3; today.hour=6
+today.monthDay=13
+assert(not E.check({id=7926,ready=true,spot={map=1412}}))
+today.monthDay=14; today.hour=4
+assert(E.check({id=7926,ready=true,spot={map=1412}}))
+today.hour=6
+today.monthDay=25
+assert(not E.check({id=8767}))
+today.year=2027;today.month=1;today.monthDay=5
+assert(E.check({id=7905,ready=true,spot={map=1412}}))
+assert(not E.check({id=7905,ready=true,spot={map=1429}}))
+local changed={id=7926,ready=true,handIn={map=1412}}
+E.filter(changed,{},function(map,x,y) return {map=map,x=x,y=y} end)
+assert(changed.spot.map==1429 and changed.handIn==changed.spot and not changed.waitEvent)
+assert(E.check({id=7894,offerMap=1412}))
+assert(not E.check({id=7894,offerMap=1429}))
+assert(E.check({id=8746}))
+today.year=2026;today.month=12;today.monthDay=15
 print("14 calendar entries, journal names and fair exclusions OK")
 local win=get("winter")
 assert(win.active and win.left==18*1440 and win.hint:find("Оргриммар"))
@@ -1113,4 +1173,26 @@ planning.finishClock(t)
 local learned=planning.paceZones({q,q},{map=1454,level=44})
 assert(learned[1].id==-1 and learned[1].travel==3 and learned[2].personal==300 and learned[2].rate==233)
 print("Rolling XPM, level-up, personal zone, combat and travel history OK")
+""")
+
+lua.execute("""
+local destination,hidden,owned,cleared,combat
+local function hideNavigation() hidden=true end
+local function ownsWaypoint() return owned end
+local function InCombatLockdown() return combat end
+local C_Map={ClearUserWaypoint=function() cleared=true end}
+local planning={}
+"""+part("function planning.clearDestination()", "local function coordinatePair")+"""
+for _,isMine in ipairs({true,false}) do
+    destination={spot={},waypoint=true}
+    owned,cleared,hidden=isMine,false,false
+    planning.clearDestination()
+    assert(hidden and not destination and cleared==owned)
+end
+combat=true
+local saved={}
+destination={spot=saved,waypoint=true}
+planning.clearDestination()
+assert(not destination and planning.deferredRouteWaypoint==saved)
+print("Cancel route, preserve foreign pins and defer combat cleanup OK")
 """)

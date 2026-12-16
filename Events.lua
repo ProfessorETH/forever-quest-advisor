@@ -149,8 +149,8 @@ function E.list(useCache)
             if b>now then r.a,r.b,r.date,r.approx=a,b,date,true end
         elseif r.id=="fish" and not r.a and t.weekday then
             local start=now-t.hour*60-t.minute+840+(8-t.weekday)%7*1440
-            if now<start then r.a,r.approx=start,true
-            elseif now>=start+600 then r.a,r.approx=start+10080,true end
+            if now>=start+120 then start=start+10080 end
+            r.a,r.b,r.approx=start,start+120,true
         end
         r.active=r.a and r.b and r.a<=now and now<r.b or false
         r.left=r.a and ((r.active and r.b or r.a)-now)
@@ -198,6 +198,103 @@ function E.guideEvents()
     end
     return byName
 end
+-- Classic holiday quest IDs cross-checked against Questie holiday records.
+-- Journal headers also cover realm additions. PvP bonus weekends do not
+-- determine whether permanent battleground quest givers are present.
+local holidayIDs={}
+for key,ids in pairs({
+    winter={6961,6962,6963,6964,6983,6984,7021,7022,7023,7024,7025,7042,7043,7045,7061,7062,7063,8744,8746,8762,8763,8767,8768,8769,8788,8799,8803,8827,8828,8860,8861},
+    fair={7881,7882,7883,7884,7885,7889,7890,7891,7892,7893,7894,7895,7896,7897,7898,7899,7900,7901,7902,7903,7905,7907,7926,7927,7928,7929,7930,7931,7932,7933,7934,7935,7936,7937,7938,7939,7940,7941,7942,7943,7944,7945,7946,7981,8222,8223,9249},
+    love={8897,8898,8899,8900,8901,8902,8903,8904,8979,8980,8981,8982,8983,8984,8993,9024,9025,9026,9027,9028,9029},
+    summer={9319,9322,9323,9324,9325,9326,9330,9331,9332,9339,9365,9367,9368,9386,9388,9389},
+    children={171,172,558,910,911,915,925,1468,1479,1558,1687,1800,4822,5502},
+    lunar={8619,8635,8636,8642,8643,8644,8645,8646,8647,8648,8649,8650,8651,8652,8653,8654,8670,8671,8672,8673,8674,8675,8676,8677,8678,8679,8680,8681,8682,8683,8684,8685,8686,8688,8713,8714,8715,8716,8717,8718,8719,8720,8721,8722,8723,8724,8725,8726,8727,8862,8863,8864,8865,8866,8867,8868,8870,8871,8872,8873,8874,8875,8876,8877,8878,8879,8880,8881,8882,8883},
+    hallow={1657,1658,8311,8312,8322,8353,8354,8355,8356,8357,8358,8359,8360,8373,8409},
+    harvest={8149,8150},
+    fish={8193,8194,8221,8224,8225},
+}) do
+    for _,id in ipairs(ids) do holidayIDs[id]=key end
+end
+local index,at,source,language
+local function schedules()
+    local now=stamp(clock())
+    local lang=addon.GetLanguage().index
+    if index and at==now and source==cache and language==lang then return index end
+    index={}
+    for _,r in ipairs(E.list(true)) do
+        if r.id:sub(1,3)~="pvp" then
+            index[r.id]=r
+            index[r.name]=r
+            for _,name in ipairs(r.names or {}) do index[name]=r end
+            if r.id=="fair1" or r.id=="fair2" then
+                if not index.fair then index.fair=r end
+            else
+                for _,name in ipairs(r.aliases or {}) do index[name]=r end
+            end
+        end
+    end
+    for _,name in ipairs({"Ярмарка Новолуния","Darkmoon Faire","The Darkmoon Faire","Dunkelmond-Jahrmarkt"}) do index[name]=index.fair end
+    at,source,language=now,cache,lang
+    return index
+end
+
+function E.check(row)
+    local key=holidayIDs[row.id] or (row.winterMin and "winter") or row.seasonKey or row.section
+    if not key then return end
+    local r=schedules()[key]
+    if not r then return end
+    local fair=r.id=="fair1" or r.id=="fair2"
+    local place=row.handIn or (row.ready and row.spot)
+    local map=place and place.map
+    local venue=r.id=="fair1" and 1412 or 1429
+    local wrong=fair and ((row.ready and map~=venue) or (not row.ready and map and (map==1412 or map==1429) and map~=venue) or
+        (not row.active and row.offerMap and (row.offerMap==1412 or row.offerMap==1429) and row.offerMap~=venue))
+    local gifts=row.id==8744 or row.id==8767 or row.id==8768 or row.id==8769 or row.id==8803 or row.id==8788 or row.id==8827 or row.id==8828
+    local date=r.date
+    if gifts and date and date.month==12 and date.monthDay<25 then
+        date={year=date.year,month=12,monthDay=25}
+    end
+    local early=gifts and date and at and at<stamp(date)
+    if r.active and not wrong and not early then return nil,r end
+    local when=tr("Дата уточняется","Date pending","Termin offen")
+    if r.active and not early then
+        when=tr("Уточни точку","Check location","Ort prüfen")
+    elseif date then
+        when=(r.approx and "~" or "")..("%02d.%02d.%04d"):format(date.monthDay,date.month,date.year)
+        if date.hour and not r.approx then when=when..(" %02d:%02d"):format(date.hour,date.minute or 0) end
+    elseif r.left then when=timer(r) end
+    local info=map and C_Map and C_Map.GetMapInfo(map)
+    local where=info and info.name or tr("Место уточняется","Venue pending","Ort offen")
+    if r.id=="fish" then where=tr("Пиратская Бухта","Booty Bay","Beutebucht") end
+    if fair then
+        where=not r.date and tr("Место уточняется","Venue pending","Ort offen") or
+            r.id=="fair1" and tr("Мулгор","Mulgore","Mulgore") or tr("Элвиннский лес","Elwynn Forest","Wald von Elwynn")
+    end
+    return {when=when,where=where,npc=place and place.npc,short=when.."  "..where},r
+end
+
+function E.filter(row,context,point)
+    local wait,r=E.check(row)
+    -- Gelvas moves with the Faire. Do not reuse the previous venue's pin.
+    if r and r.active and row.ready and point and (row.id==7905 or row.id==7926) then
+        local old=row.handIn or row.spot
+        local map=r.id=="fair1" and 1412 or 1429
+        if not old or old.map~=map then
+            local dest=point(map,map==1412 and 37.24 or 41.5,map==1412 and 37.67 or 68.87,context)
+            dest.approximate,dest.npcID=true,14828
+            dest.npc=old and old.npc or tr("Гелвас Углешлюз","Gelvas Grimegate","Gelvas Rußgatter")
+            row.spot,row.handIn=dest,dest
+            wait=nil
+        end
+    end
+    if not r then return end
+    row.seasonKey=(r.id=="fair1" or r.id=="fair2") and "fair" or r.id
+    row.waitEvent=wait
+    if wait then
+        row.spot,row.handIn,row.objectiveSpots,row.mapID=nil,nil,nil,nil
+    end
+end
+
 local winterLayers={}
 local trackerFills={}
 local function isWinter()
@@ -497,4 +594,7 @@ local function refresh()
 end
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:SetScript("OnEvent",function() cache=nil;C_Timer.After(2,refresh) end)
-C_Timer.NewTicker(60,refresh)
+C_Timer.NewTicker(60,function()
+    refresh()
+    if addon.RefreshEventRoutes then addon.RefreshEventRoutes() end
+end)
