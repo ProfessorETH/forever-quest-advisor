@@ -776,8 +776,8 @@ local C_QuestLog={GetQuestObjectives=function() return journal end}
 local function noSecret(x) return x end
 local function L(x) return x end
 local function mapPoint(map,x,y) return {map=map,x=x,y=y,yards=x+y} end
-""" + part("function planning.objectiveLocations", "local function collectProgress") + """
-local total,named,areas=0,0,0
+""" + part("-- Feralas farming areas", "local function collectProgress") + """
+local total,named,areas,checkedFarms=0,0,0,0
 for id,entries in pairs(planning.questDB.objectives) do
     assert(planning.questDB.quests[id])
     journal={}
@@ -799,6 +799,31 @@ for id,entries in pairs(planning.questDB.objectives) do
         end
     end
     local points=planning.objectiveLocations(id,{})
+    local checked={}
+    for _,p in ipairs(points) do
+        local key=p.farmGroup and (p.map..":"..p.farmGroup)
+        if key and not checked[key] then
+            checked[key]=true
+            local localPoints={}
+            for _,other in ipairs(points) do
+                if other.map==p.map and other.farmGroup==p.farmGroup then
+                    localPoints[#localPoints+1]=other
+                    other.measured=true
+                    other.yards=30
+                end
+            end
+            if #localPoints>=2 then
+                local ctx={map=p.map}
+                planning.keepFarm(id,localPoints,ctx)
+                local held=localPoints[1]
+                localPoints[1],localPoints[2]=localPoints[2],held
+                planning.keepFarm(id,localPoints,ctx)
+                assert(localPoints[1]==held and held.farmRadius)
+                planning.keepFarm(id,{},ctx)
+                checkedFarms=checkedFarms+1
+            end
+        end
+    end
     if id==617 then
         assert(#points>0)
         for _,p in ipairs(points) do assert(p.npcID==1907 and p.npc:find("Нага")) end
@@ -815,6 +840,37 @@ for id,entries in pairs(planning.questDB.objectives) do
         for _,p in ipairs(points) do assert((p.map==1432)==(id==94466)) end
     end
 end
+journal={}
+for _,e in ipairs(planning.questDB.objectives[3128]) do
+ journal[e[1]]={type="item",itemID=e[4],numRequired=e[3],text=tostring(e[4]),finished=e[1]<3}
+end
+mapPoint=function(map,x,y)
+ return {map=map,x=x,y=y,yards=map==1444 and math.sqrt(((x-55.6)*76)^2+((y-60.5)*51)^2) or 24000}
+end
+local natural=planning.objectiveLocations(3128,{})
+assert(natural[1].npcID==5300 and natural[1].farmItem==9591 and natural[1].farmRadius)
+journal[3].finished=true
+natural=planning.objectiveLocations(3128,{})
+assert(natural[1].npcID==5304 and natural[1].farmItem==9592)
+journal[4].finished=true
+assert(#planning.objectiveLocations(3128,{})==0)
+-- Walk back and forth across a midpoint, complete the objective, then leave the area.
+local function farmPoint(x,d,group)
+    return {map=1444,x=x,y=50,yards=d,measured=true,farmGroup=group}
+end
+local function choose(points)
+    planning.keepFarm(123456,points,{map=1444})
+    return points[1]
+end
+assert(choose({farmPoint(1,30,"a"),farmPoint(2,50,"a")}).farmRadius==65)
+assert(choose({farmPoint(2,28,"a"),farmPoint(1,52,"a")}).x==1)
+assert(choose({farmPoint(2,28,"a"),farmPoint(1,140,"a")}).x==2)
+assert(choose({farmPoint(4,30,"b"),farmPoint(2,50,"b")}).x==4)
+assert(not choose({farmPoint(5,25,nil)}).farmRadius)
+assert(not choose({farmPoint(5,25,"solo")}).farmRadius)
+assert(checkedFarms>0)
+print("Farm quest/map groups checked",checkedFarms)
+print("Farm anchor hysteresis, departure and objective switch OK")
 print("Item goals",total,"named",named,"area only",areas,"no local points",total-named-areas)
 local ForeverQuestAdvisorDB={}
 local guid="Creature-0-1-2-3-1907-abc"

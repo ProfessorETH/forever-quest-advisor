@@ -1,7 +1,7 @@
 local _,addon=...
 local D={}
 addon.Damage=D
--- Session only. Talent, level and equipment changes discard incompatible samples.
+-- Restore only compatible fights, without unit GUIDs or names.
 local frame=CreateFrame("Frame")
 local history, fight, sample={},nil,nil
 local schools={[2]="holy",[4]="fire",[8]="nature",[16]="frost",[32]="shadow",[64]="arcane"}
@@ -19,7 +19,18 @@ local reference
 local function talents()
     local t=C_Traits
     local config=C_ClassTalents and read(C_ClassTalents.GetActiveConfigID)
-    if not (config and t and t.GetConfigInfo and t.GetTreeNodes and t.GetNodeInfo) then return end
+    if not (config and t and t.GetConfigInfo and t.GetTreeNodes and t.GetNodeInfo) then
+        if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return end
+        local ranks={}
+        for tab=1,GetNumTalentTabs() do
+            for i=1,GetNumTalents(tab) do
+                local _,_,_,_,rank=GetTalentInfo(tab,i)
+                if number(rank) and rank>0 then ranks[#ranks+1]=tab..":"..i..":"..rank end
+            end
+        end
+        if #ranks>0 then return table.concat(ranks,",") end
+        return
+    end
     local info=t.GetConfigInfo(config)
     local nodes={}
     for _,tree in ipairs(info and info.treeIDs or {}) do
@@ -265,38 +276,96 @@ function D.compare()
     end
     return reference.dps,sample.dps,changes
 end
+local restored,reason
 local function finish()
     local t=fight
     fight=nil
     if not t then return end
     t.duration=GetTime()-t.at
-    if t.duration<2 or t.total<=0 then return end
+    if t.total<=0 then reason="DPS: нет урона в журнале";return end
+    if t.duration<.5 then return end
+    reason=nil
     t.tagged=nil
-    if t.kills and addon.recordKills then addon.recordKills(t.kills,t.duration) end
+    if t.kills and addon.recordKills then pcall(addon.recordKills,t.kills,t.duration) end
     history[#history+1]=t
-    if #history>12 then table.remove(history,1) end
+    local seconds,events=0,0
+    for i=#history,1,-1 do
+        seconds,events=seconds+history[i].duration,events+history[i].events
+        if #history-i+1>=12 and seconds>=60 and events>=20 then
+            for j=1,i-1 do table.remove(history,1) end
+            break
+        end
+    end
+    if #history>120 then table.remove(history,1) end
     sample=build(merge())
 end
+local function fingerprint()
+    local ok,key=pcall(talents)
+    return ok and key or nil
+end
+local function sameGear(a,b)
+    if not a or not b then return false end
+    for i=1,18 do
+        if i~=4 and a[i]~=b[i] then return false end
+    end
+    return true
+end
+local function status()
+    if not CombatLogGetCurrentEventInfo or D.unavailable then return addon.L("DPS: журнал боя недоступен") end
+    if fight then return addon.L("DPS: идёт бой") end
+    return addon.L(reason or "DPS: 0/60 сек.  0/20 попаданий")
+end
 local function handle(_,event,unit)
-    if event=="COMBAT_LOG_EVENT_UNFILTERED" then
+    if event=="PLAYER_LOGOUT" then
+        local db=ForeverQuestAdvisorDB
+        if not db then return end
+        db.damageHistory=nil
+        if sample and sample.key and sample.key==fingerprint() and sameGear(sample.gear,equipment()) then
+            local entries={}
+            for i,v in ipairs(history) do
+                entries[i]={key=v.key,level=v.level,targets=v.targets,other=v.other,auras=v.auras,
+                    at=v.at,duration=v.duration,total=v.total,petDamage=v.petDamage,events=v.events,groups=v.groups}
+            end
+            db.damageHistory={key=sample.key,level=sample.level,gear=sample.gear,entries=entries}
+        end
+    elseif event=="PLAYER_ENTERING_WORLD" then
+        if restored or sample or fight then return end
+        restored=true
+        local saved=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.damageHistory
+        if saved and saved.key and saved.key==fingerprint() and saved.level==read(UnitLevel,"player")
+            and sameGear(saved.gear,equipment()) and saved.entries and #saved.entries>0 then
+            history=saved.entries
+            sample=build(merge())
+        end
+    elseif event=="COMBAT_LOG_EVENT_UNFILTERED" then
         if fight then log(CombatLogGetCurrentEventInfo()) end
     elseif event=="PLAYER_REGEN_DISABLED" then start()
     elseif event=="PLAYER_REGEN_ENABLED" then finish()
     elseif event=="UNIT_PET" then
         if unit=="player" and fight then fight.pet=UnitGUID("pet") end
     else
-        if event~="PLAYER_EQUIPMENT_CHANGED" then reference=nil end
+        if event=="PLAYER_EQUIPMENT_CHANGED" then
+            if unit and (unit==4 or unit>18) then return end
+            if unit and sample and sameGear(sample.gear,equipment()) then return end
+            reason="DPS: смена экипировки"
+        else
+            local current=fight or sample
+            if event~="PLAYER_LEVEL_UP" and current and current.key and current.key==fingerprint() then return end
+            reason="DPS: новый уровень или таланты"
+            reference=nil
+        end
         fight,sample,history=nil,nil,{}
     end
 end
 if CombatLogGetCurrentEventInfo then
-    for _,event in ipairs({"COMBAT_LOG_EVENT_UNFILTERED","PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED","UNIT_PET",
+    for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_LOGOUT","COMBAT_LOG_EVENT_UNFILTERED","PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED","UNIT_PET",
         "PLAYER_TALENT_UPDATE","TRAIT_CONFIG_UPDATED","ACTIVE_TALENT_GROUP_CHANGED","PLAYER_LEVEL_UP","PLAYER_EQUIPMENT_CHANGED"}) do
-        pcall(frame.RegisterEvent,frame,event)
+        local ok,result=pcall(frame.RegisterEvent,frame,event)
+        if event=="COMBAT_LOG_EVENT_UNFILTERED" and (not ok or result==false) then D.unavailable=true end
     end
     frame:SetScript("OnEvent",function(self,event,unit)
         local ok=pcall(handle,self,event,unit)
-        if not ok then fight=nil;sample=nil;history={};reference=nil end
+        if not ok then fight=nil;reason="DPS: ошибка замера" end
     end)
 end
 
@@ -305,8 +374,8 @@ function D.line(item)
     if item.metrics.special or item.oldMetrics.special then return addon.L("Особый эффект: /fqadps a") end
     local delta,base,partial=D.predict(item.metrics,item.oldMetrics)
     if not delta then
-        return sample and ("DPS %.1f  (%ds / 60s, %d/20)"):format(sample.dps,sample.seconds,sample.events)
-            or addon.L("DPS: нужны бои")
+        return sample and ("DPS %.1f  (%d/60s, %d/20)"):format(sample.dps,math.min(60,sample.seconds),math.min(20,sample.events))
+            or status()
     end
     if math.abs(delta)<.05 and partial then return ("DPS %.1f  /  ?"):format(base) end
     return ("DPS %.1f  |cff%s~%+.1f|r%s"):format(base,delta<0 and "ff967b" or "8ee4af",delta,partial and " *" or "")
@@ -328,8 +397,12 @@ if SlashCmdList then
             if a then print(("A %.1f  B %.1f  DPS %+.1f%%  /  %s %d"):format(a,b,100*(b-a)/a,addon.L("Слотов изменено"),n))
             else print(addon.L("Для B повтори замер на том же виде цели.")) end
         end
-        if not sample then print(addon.L("DPS: нужны бои"));return end
+        if not sample then print(status());return end
         print(("DPS %.1f  /  %ds  /  %d"):format(sample.dps,sample.seconds,sample.events))
+        if not sample.ready then
+            print(addon.L("Осталось для прогноза: %d сек., попаданий: %d"):format(
+                math.max(0,math.ceil(60-sample.seconds)),math.max(0,20-sample.events)))
+        end
         local list={}
         for id,t in pairs(sample.groups) do
             if t.damage>0 then list[#list+1]={id=id,d=t.damage} end

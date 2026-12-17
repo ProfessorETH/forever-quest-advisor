@@ -2,13 +2,201 @@ local _, addon = ...
 local L=addon.L
 local market = {rows={}, revision=0}
 addon.Market = market
+-- General storage only. Never suggest replacing the backpack or a profession bag.
+market.bagSizes = {[4496]=6,[4238]=6,[4498]=8,[4240]=8,[4245]=10,[4497]=10,
+    [10050]=12,[4499]=12,[14046]=14,[3914]=14,[14155]=16,[4500]=16,[14156]=18}
+
+-- Known Classic sizes are fallbacks. Prefer the actual realm tooltip.
+local specialSizes={[22246]=16,[22248]=20,[22249]=24,[22250]=12,[22251]=20,[22252]=24,
+    [21340]=20,[21341]=24,[21342]=28,[7371]=14,[7372]=14,[8217]=16,[8218]=16}
+local reagentSizes={[253667]=8,[253973]=10,[254035]=12,[254079]=14,[254133]=18,[254139]=20}
+for id,n in pairs(reagentSizes) do specialSizes[id]=n end
+market.specialBags={}
+for id in pairs(specialSizes) do market.specialBags[id]=true end
+local jobs={[2]={182,171,773},[3]={333},[4]={202},[5]={755},[6]={186,164,202,755},
+    [7]={165,393},[8]={773},[9]={356},[10]={185}}
+local function bagKind(class,sub,equip)
+    if equip=="INVTYPE_REAGENTBAG" then return "reagent" end
+    if class==11 and sub then return "ammo"..sub end
+    if class==1 and sub and sub>0 then return sub end
+end
+function market.indexBag(id,equip,class,sub)
+    if reagentSizes[id] or bagKind(class,sub,equip) then market.specialBags[id]=true;return true end
+    if class==1 and sub==0 then market.bagSizes[id]=market.bagSizes[id] or false;return true end
+end
+local function capacity(link,fallback)
+    local tip=C_TooltipInfo and C_TooltipInfo.GetHyperlink and link and C_TooltipInfo.GetHyperlink(link)
+    for _,line in ipairs(tip and tip.lines or {}) do
+        local t=line.leftText or ""
+        local n=t:match("(%d+)%s*яч") or t:match("(%d+)%s*[Ss]lot") or t:match("(%d+)%s*Plätze")
+            or t:match("(%d+)%s*Platz") or t:match("(%d+)%s*отдел")
+        if n then return tonumber(n) end
+    end
+    return fallback
+end
+
+function market.specialOptions(state,now,cash,level,all)
+    local db=ForeverQuestAdvisorDB or {}
+    local skills=addon.workshop and addon.workshop.skills() or {}
+    if not next(skills) and GetNumSkillLines and GetSkillLineInfo then
+        for i=1,GetNumSkillLines() do
+            local name,header,_,rank=GetSkillLineInfo(i)
+            if name and not header and rank and rank>0 then skills[name]=true end
+        end
+    end
+    local _,player=UnitClass("player")
+    local rows,loading={},false
+    for id in pairs(market.specialBags) do
+        local priceRow=db.marketSnapshot and db.marketSnapshot[id]
+        local stamp=priceRow and (priceRow.at or db.fullMarketAt)
+        local fresh=stamp and stamp>=math.max(db.fullMarketAt or 0,now-86400) and stamp<=now+120
+        local name,link,_,_,need,_,category,_,equip,icon,_,class,sub=C_Item.GetItemInfo(id)
+        local kind=reagentSizes[id] and "reagent" or bagKind(class,sub,equip)
+        if not name then
+            loading=true
+            if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+        elseif kind and (need or 0)<=level then
+            local size=capacity(link,specialSizes[id])
+            local worn=state.special and state.special[kind]
+            local match=kind=="reagent" or (kind==1 and player=="WARLOCK") or (class==11 and player=="HUNTER")
+            for _,job in ipairs(jobs[kind] or {}) do
+                if skills[job] then match=true;break end
+                local fn=C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName
+                if fn then
+                    local ok,title=pcall(fn,job)
+                    if ok and title and skills[title] then match=true;break end
+                end
+            end
+            local price=fresh and priceRow.price or nil
+            local gain=size and worn and size-worn.size
+            local useful=match or worn~=nil
+            if all or ((useful or (not next(skills) and class==1 and kind~=1)) and (not gain or gain>0)) then
+                rows[#rows+1]={id=id,name=name,icon=icon,size=size,category=category or L("Особые"),
+                    slot=worn and worn.slot or (kind~="reagent" and state.slot or nil),
+                    loss=kind~="reagent" and not worn and state.small or nil,
+                    gain=gain,price=price,priceSeconds=price and math.max(0,now-stamp),
+                    affordable=not price or price<=cash,priority=kind=="reagent" and 0 or useful and 1 or 2,
+                    restricted=(kind==1 and player~="WARLOCK") or (class==11 and player~="HUNTER")}
+            end
+        end
+    end
+    table.sort(rows,function(a,b)
+        if a.priority~=b.priority then return a.priority<b.priority end
+        if (not not a.price)~=(not not b.price) then return a.price~=nil end
+        if a.affordable~=b.affordable then return a.affordable end
+        local x=(a.price or 0)/math.max(1,a.gain or a.size or 1)
+        local y=(b.price or 0)/math.max(1,b.gain or b.size or 1)
+        if x~=y then return x<y end
+        return a.id<b.id
+    end)
+    return rows,loading
+end
+
+function market.storage()
+    local api=C_Container or _G
+    if not api.GetContainerNumSlots or not api.GetContainerNumFreeSlots then return end
+    local free,total,small,slot=0,0
+    local special={}
+    local reagent=Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag
+    local extraID=GetInventoryItemID and GetInventoryItemID("player",24)
+    local hasExtra=reagent==5 and NUM_REAGENTBAG_SLOTS and NUM_REAGENTBAG_SLOTS>0
+    if not hasExtra and reagentSizes[extraID] then special.reagent={slot=5,size=reagentSizes[extraID]} end
+    for i=0,hasExtra and 5 or 4 do
+        local n=api.GetContainerNumSlots(i)
+        local left,family=api.GetContainerNumFreeSlots(i)
+        if not n then return end
+        local kind
+        if i==5 then kind="reagent"
+        elseif i>0 and n>0 and GetInventoryItemID and C_Item then
+            local item=GetInventoryItemID("player",19+i)
+            if item then
+                local _,_,_,equip,_,class,sub=C_Item.GetItemInfoInstant(item)
+                kind=reagentSizes[item] and "reagent" or bagKind(class,sub,equip)
+            end
+        end
+        if kind then
+            if not special[kind] or n<special[kind].size then special[kind]={slot=i,size=n} end
+        elseif n==0 and i>0 then
+            if not GetInventoryItemID("player",19+i) then small,slot=0,i end
+        elseif left and (family or 0)==0 then
+            free,total=free+left,total+n
+            if i>0 and (not small or n<small) then small,slot=n,i end
+        end
+    end
+    if total>0 then return {free=free,total=total,small=small,slot=slot,special=special} end
+end
+
+function market.bagOptions(state,now,cash,level,allowSearch,all)
+    local db=ForeverQuestAdvisorDB or {}
+    local result,loading={},false
+    if not state or (not state.small and not all) then return result end
+    local base=state.small or 0
+    for id,fallback in pairs(market.bagSizes) do
+        local row=db.marketSnapshot and db.marketSnapshot[id]
+        local stamp=row and (row.at or db.fullMarketAt)
+        if stamp and (row.price or 0)>0 and stamp>=math.max(db.fullMarketAt or 0,now-86400) and stamp<=now+120 then
+            local name,link,_,_,required,_,_,_,equip,icon,_,class,sub=C_Item.GetItemInfo(id)
+            -- Full and instant cache records may expose different slot tokens.
+            -- Known general bags need no equip token. Never infer a new bag from its name.
+            local known=type(fallback)=="number"
+            if not known and (not class or sub==nil or equip~="INVTYPE_BAG") then
+                local _,_,_,slot,_,kind,category=C_Item.GetItemInfoInstant(id)
+                equip,class,sub=slot,kind,category
+            end
+            if not name then
+                loading=true
+                if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+            elseif (required or 0)<=level and (
+                (known and (not class or class==1) and (not sub or sub==0))
+                or (class==1 and sub==0 and equip=="INVTYPE_BAG")) then
+                local size=tonumber(fallback)
+                local tip=not known and C_TooltipInfo and C_TooltipInfo.GetHyperlink and link and C_TooltipInfo.GetHyperlink(link)
+                for _,line in ipairs(tip and tip.lines or {}) do
+                    local t=line.leftText or ""
+                    local count=t:match("(%d+)%s*яч") or t:match("(%d+)%s*[Ss]lot") or t:match("(%d+)%s*Plätze")
+                    if count then size=tonumber(count);break end
+                end
+                if size and (all or size>base) then
+                    result[#result+1]={id=id,name=name,icon=icon,size=size,gain=state.small and size-base,
+                        price=row.price,priceSeconds=math.max(0,now-stamp),affordable=row.price<=cash}
+                end
+            end
+        end
+    end
+    table.sort(result,function(a,b)
+        if a.affordable~=b.affordable then return a.affordable end
+        if all and a.size~=b.size then return a.size>b.size end
+        if not all and a.price*b.gain~=b.price*a.gain then return a.price*b.gain<b.price*a.gain end
+        if a.gain~=b.gain then return a.gain>b.gain end
+        if a.price~=b.price then return a.price<b.price end
+        return a.id<b.id
+    end)
+    -- Search targets only. These are never ranked against actual buyouts.
+    if allowSearch and #result==0 and not loading then
+        for _,id in ipairs({4245,10050,14046,4500,14155,14156}) do
+            local size=market.bagSizes[id]
+            if (all or size>base) then
+                local name,_,_,_,required,_,_,_,_,icon,_,class,sub=C_Item.GetItemInfo(id)
+                if name and (required or 0)<=level and not (class==1 and sub and sub~=0) then
+                    result[#result+1]={id=id,name=name,icon=icon,size=size,gain=size-base}
+                elseif not name and C_Item.RequestLoadItemDataByID then
+                    loading=true
+                    C_Item.RequestLoadItemDataByID(id)
+                end
+            end
+        end
+    end
+    return result,loading
+end
+
 
 -- Use the complete scan when available. Auctionator's price history alone
 -- cannot tell whether an item was absent from the latest scan.
 function market.record(prices, id, link, quantity, buyout)
     if type(id)~="number" or id <= 0 or not quantity or quantity <= 0 or not buyout or buyout <= 0 then return end
-    local _,_,_,equip = C_Item.GetItemInfoInstant(id)
-    if not (addon.materials and addon.materials[id]) and (not equip or equip == "" or equip=="INVTYPE_NON_EQUIP_IGNORE") then return end
+    local _,_,_,equip,_,class,sub = C_Item.GetItemInfoInstant(id)
+    local bag=market.indexBag(id,equip,class,sub)
+    if not bag and not (addon.materials and addon.materials[id]) and (not equip or equip == "" or equip=="INVTYPE_NON_EQUIP_IGNORE") then return end
     local suffix = link and tonumber(link:match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([%-0-9]+)")) or 0
     local key = suffix ~= 0 and (id .. "/" .. suffix) or id
     local unit = math.ceil(buyout / quantity)
@@ -305,8 +493,8 @@ function market.readNative()
             elseif not id or id==0 then
                 waiting[#waiting+1]=i
             elseif buyout and buyout>0 then
-                local _,_,_,equip=C_Item.GetItemInfoInstant(id)
-                if addon.materials and addon.materials[id] then
+                local _,_,_,equip,_,class,sub=C_Item.GetItemInfoInstant(id)
+                if class==1 or class==11 or (addon.materials and addon.materials[id]) then
                     market.record(prices,id,nil,qty,buyout)
                 elseif equip and equip~="" and equip~="INVTYPE_NON_EQUIP_IGNORE" then
                     local link

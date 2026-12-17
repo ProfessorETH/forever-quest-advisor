@@ -405,12 +405,67 @@ local function entityPoint(groups, context)
     return best
 end
 
+-- Feralas farming areas, not individual kills. Keep the other maps intact.
+-- https://www.foreverdb.app/en/forever/quests/3128/natural-materials
+do
+    local groups=planning.questDB and planning.questDB.objectives and planning.questDB.objectives[3128]
+    local areas={
+        [9590]={{1444,3840,2250,7584},{1444,7390,5350,7584},{1444,7380,5820,7584}},
+        [9589]={{1444,6700,4720,5278},{1444,6930,4590,5278}},
+        [9591]={{1444,5610,6230,5300},{1444,5580,6330,5304}},
+        [9592]={{1444,5580,6330,5304},{1444,5610,6230,5300},{1444,3840,2250,7584},
+            {1444,7390,5350,7584},{1444,3880,2350,5358},{1444,3940,2200,5357}},
+    }
+    for _,entry in ipairs(groups or {}) do
+        local list=areas[entry[4]]
+        if list then
+            for _,pt in ipairs(entry[5]) do if pt[1]~=1444 then list[#list+1]=pt end end
+            entry[5]=list
+        end
+    end
+end
+
+-- Retain one real spawn, not a centroid that could land across a ridge.
+local farmAnchors={}
+function planning.keepFarm(id,points,context)
+    local first=points[1]
+    local old=farmAnchors[id]
+    if not first or not first.measured or first.map~=context.map then
+        farmAnchors[id]=nil
+        return
+    end
+    local counts={}
+    for _,p in ipairs(points) do
+        if p.map==context.map and p.farmGroup then
+            counts[p.farmGroup]=(counts[p.farmGroup] or 0)+1
+        end
+    end
+    local retained
+    for i,p in ipairs(points) do
+        if p.map==context.map and p.measured and p.farmGroup then
+            if counts[p.farmGroup]>1 then p.farmRadius=p.farmRadius or 65 end
+            if p.farmRadius and old and old.map==p.map and old.group==p.farmGroup
+                and old.x==p.x and old.y==p.y and p.yards<=p.farmRadius+45 then
+                retained=i
+            end
+        end
+    end
+    if retained and retained>1 then
+        first=table.remove(points,retained)
+        table.insert(points,1,first)
+    end
+    if first.farmGroup and first.farmRadius and first.yards<=first.farmRadius+45 then
+        farmAnchors[id]={map=first.map,group=first.farmGroup,x=first.x,y=first.y}
+    else farmAnchors[id]=nil end
+end
+
 function planning.objectiveLocations(id, context, db)
     local journal = C_QuestLog.GetQuestObjectives(id) or {}
     local points, cells = {}, {}
     local function add(index, map, x, y, npcID, npc, observed, sample, item)
         if not map or map <= 0 or not x or not y or x <= 0 or x > 100 or y <= 0 or y > 100 then return end
         local cell = ("%d:%d:%d:%d"):format(index, map, math.floor(x / 2), math.floor(y / 2))
+        if id==3128 and map==1444 and npcID then cell=cell..":"..npcID end
         if cells[cell] then return end
         cells[cell] = true
         local point = mapPoint(map, x, y, context)
@@ -421,8 +476,17 @@ function planning.objectiveLocations(id, context, db)
                 point.lootRate = ("~%d%% (%d/%d)"):format(math.floor(100*sample[5]/sample[6]+0.5),sample[5],sample[6])
             end
         end
+        if id==3128 and map==1444 and item then
+            point.farmRadius=(npcID==5300 or npcID==5304) and 110 or 65
+            point.farmItem=item
+        end
         point.done,point.need=noSecret(journal[index].numFulfilled),noSecret(journal[index].numRequired)
         point.itemGoal = noSecret(journal[index].type) == "item"
+        local kind=noSecret(journal[index].type)
+        if (point.need or 0)>1 and (kind=="monster" or kind=="object" or kind=="gameObject"
+            or (point.itemGoal and (item or npcID))) then
+            point.farmGroup=index..":"..kind..":"..(item or npcID or 0)
+        end
         point.objective = noSecret(journal[index].text)
         point.npcID, point.npc, point.approximate = npcID, npc, observed or nil
         points[#points + 1] = point
@@ -496,7 +560,23 @@ function planning.objectiveLocations(id, context, db)
             end
         end
     end
-    table.sort(points, function(a, b) return a.yards < b.yards end)
+    if id==3128 then
+        local sinew=pending(journal[3])
+        local function cost(p)
+            if not p.farmRadius then return p.yards end
+            -- Favour the herd that supplies both items, then switch to stagwings.
+            local penalty=0
+            if p.npcID==5300 or p.npcID==5304 then
+                if p.npcID~=(sinew and 5300 or 5304) then penalty=140 end
+                if sinew and p.farmItem==9592 then penalty=penalty+1 end
+            elseif p.npcID==7584 and p.farmItem==9592 then penalty=1 end
+            return p.yards+penalty
+        end
+        table.sort(points,function(a,b) return cost(a)<cost(b) end)
+    else
+        table.sort(points, function(a, b) return a.yards < b.yards end)
+    end
+    planning.keepFarm(id,points,context)
     return points
 end
 
@@ -671,6 +751,7 @@ end
 
 function planning.marketEligible(id, level)
     local _,_,_,equip,_,class,subclass = C_Item.GetItemInfoInstant(id)
+    if market.indexBag(id,equip,class,subclass) then return false end
     local _, profile = playerRole()
     return canUseGear(equip,class,subclass,profile.class,level)
 end
@@ -894,7 +975,9 @@ local function makeQuest(id, info, context, allowNoSpot)
     if active then left, total, lines, pending, kills = collectProgress(id) end
     local supply=planning.supplyFor(id,active,ready,left)
     local spot, handIn, objectiveSpots
-    if active and not ready and not supply and left > 0 then objectiveSpots = planning.objectiveLocations(id, context, db) end
+    if active and not ready and not supply and left > 0 then
+        objectiveSpots = planning.objectiveLocations(id, context, db)
+    elseif active and farmAnchors then farmAnchors[id]=nil end
     if river then
         spot = riverPoint(id, river, active, ready, context)
         handIn = riverPoint(id, river, true, true, context)
@@ -1433,6 +1516,7 @@ function planning.localQuests(rows, context, guide)
                 current.lootKey, current.lootRate = spot.lootKey, spot.lootRate
                 current.drops,current.trials=spot.drops,spot.trials
                 current.done,current.need=spot.done,spot.need
+                current.farmRadius,current.farmItem=spot.farmRadius,spot.farmItem
                 current.itemGoal = spot.itemGoal
                 current.objective = spot.objective
                 candidate.spot = current
@@ -1473,6 +1557,8 @@ function planning.localQuests(rows, context, guide)
             if guide and row.escort then
                 cost = row.id == planning.guideID and -101 or -100
             end
+            if guide and #route==0 and row.id==planning.guideID and row.spot.farmRadius
+                and row.spot.measured and row.spot.yards<=row.spot.farmRadius+45 then cost=-1 end
             local order=tier(row)
             local bestOrder=best and tier(best)
             local deadline=order==1 and row.event.left or 0
@@ -3017,6 +3103,166 @@ StaticPopupDialogs.FOREVER_QUEST_ADVISOR_HD = {
     EditBoxOnEscapePressed = function() StaticPopup_Hide("FOREVER_QUEST_ADVISOR_HD") end,
 }
 
+function planning.mountBags(parent,anchor)
+    local tab,page,pages=1,1,1
+    local function options()
+        local state=market.storage()
+        if not state then return nil,{},true end
+        local now,cash,level=GetServerTime(),GetMoney(),UnitLevel("player")
+        local rows,loading={},false
+        if tab~=2 then rows,loading=market.bagOptions(state,now,cash,level,true,tab==3) end
+        if tab~=1 then
+            local extra,pending=market.specialOptions(state,now,cash,level,tab==3)
+            for _,r in ipairs(extra) do rows[#rows+1]=r end
+            loading=loading or pending
+        end
+        return state,rows,loading
+    end
+    local picker=CreateFrame("Frame",nil,parent)
+    picker:SetFrameLevel(parent:GetFrameLevel()+80)
+    picker:SetSize(356,246)
+    picker:EnableMouse(true)
+    surface(picker,{.05,.065,.06,1})
+    buttonEdge(picker,.9,.67,.31)
+    picker:Hide()
+    local title=label(picker,"GameFontNormal",302)
+    title:SetPoint("TOPLEFT",13,-12)
+    local hint=label(picker,"GameFontHighlightSmall",329)
+    hint:SetPoint("TOPLEFT",13,-66)
+    hint:SetTextColor(.76,.88,.84)
+    local close=control(picker,"×",24,function() picker:Hide() end)
+    close:SetSize(24,22)
+    close:SetPoint("TOPRIGHT",-6,-6)
+    local choices={}
+    for i=1,3 do
+        local c=control(picker,"",336,function(self)
+            if self.item then auctionSearch(self.item) end
+        end)
+        c:SetPoint("TOPLEFT",10,-89-(i-1)*59)
+        c:SetHeight(55)
+        c.fill:SetColorTexture(i==1 and .085 or .12,i==1 and .21 or .115,.105,1)
+        c.icon=c:CreateTexture(nil,"ARTWORK")
+        c.icon:SetSize(34,34)
+        c.icon:SetPoint("LEFT",9,0)
+        c.name=label(c,"GameFontNormal",222)
+        c.name:SetPoint("TOPLEFT",51,-8)
+        c.name:SetWordWrap(false)
+        c.gain=label(c,"GameFontHighlight",53)
+        c.gain:SetPoint("TOPRIGHT",-9,-8)
+        c.gain:SetJustifyH("RIGHT")
+        c.gain:SetTextColor(.51,1,.75)
+        c.cost=label(c,"GameFontHighlightSmall",279)
+        c.cost:SetPoint("BOTTOMLEFT",51,9)
+        c.cost:SetWordWrap(false)
+        c:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_LEFT")
+            GameTooltip:AddLine(self.item.name)
+            local r=self.item
+            if r.category then
+                GameTooltip:AddLine(r.category,.56,1,.8)
+                if r.restricted then GameTooltip:AddLine(L("Для другого класса"),1,.58,.35)
+                elseif r.loss and r.loss>0 then
+                    GameTooltip:AddLine(L("Замена сумки %d отнимет %d обычных ячеек"):format(r.slot,r.loss),1,.64,.32,true)
+                elseif r.slot then GameTooltip:AddLine(L("Сумка %d  /  %d яч."):format(r.slot,r.gain and r.size-r.gain or 0)) end
+            end
+            GameTooltip:AddLine(self.item.price and planning.priceAge(self.item) or L("Нет свежей цены. Проверить на аукционе"),.8,.85,.85)
+            if self.item.price and not self.item.affordable then
+                GameTooltip:AddLine(L("Не хватает").."  "..rewardCoins(math.max(0,self.item.price-GetMoney())),1,.65,.38)
+            end
+            GameTooltip:AddLine(L("Поиск на аукционе"),.5,1,.78)
+            GameTooltip:Show()
+        end)
+        c:SetScript("OnLeave",GameTooltip_Hide)
+        choices[i]=c
+    end
+    local redraw
+    local tabs={}
+    for i,caption in ipairs({"Обычные","По профессии","Все сумки"}) do
+        tabs[i]=control(picker,L(caption),110,function() tab=i;page=1;redraw() end)
+        tabs[i]:SetHeight(24)
+        tabs[i]:SetPoint("TOPLEFT",10+(i-1)*113,-33)
+    end
+    local prev=control(picker,"<",36,function() page=math.max(1,page-1);redraw() end)
+    local nextPage=control(picker,">",36,function() page=math.min(pages,page+1);redraw() end)
+    local counter=label(picker,"GameFontNormalSmall",90)
+    prev:SetPoint("BOTTOMLEFT",10,6)
+    nextPage:SetPoint("BOTTOMRIGHT",-10,6)
+    counter:SetPoint("BOTTOM",0,14)
+    counter:SetJustifyH("CENTER")
+    redraw=function()
+        local s,rows,loading=options()
+        title:SetText(L("Сумки").."    "..(s and L("Свободно %d из %d"):format(s.free,s.total) or ""))
+        local msg=loading and "Данные загружаются" or not s and "Данные загружаются"
+            or not s.small and "Нет обычных сумок для замены."
+            or (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.fullMarketAt or 0)>GetServerTime()-86400 and "В свежем скане нет подходящих улучшений."
+            or "Для цен на сумки запусти полный скан аукциона."
+        for i,t in ipairs(tabs) do t.fill:SetColorTexture(i==tab and .37 or .13,i==tab and .24 or .11,.08,1) end
+        pages=math.max(1,math.ceil(#rows/3))
+        page=math.min(page,pages)
+        prev:SetShown(pages>1);nextPage:SetShown(pages>1);counter:SetShown(pages>1)
+        prev:SetEnabled(page>1);nextPage:SetEnabled(page<pages)
+        counter:SetText(page.." / "..pages)
+        if tab==2 and not loading then msg="Нет подходящих специальных сумок" end
+        local info=tab==1 and s and s.slot and L("Сумка %d  /  %d яч."):format(s.slot,s.small) or L("По назначению")
+        hint:SetText(rows[1] and (info.."    "..L("ЛКМ по сумке — поиск на аукционе")) or L(msg))
+        picker:SetHeight(99+59*math.min(3,#rows)+(pages>1 and 36 or 0))
+        for i,c in ipairs(choices) do
+            local r=rows[i+(page-1)*3]
+            c.item=r
+            c:SetShown(r~=nil)
+            if r then
+                c.icon:SetTexture(r.icon or 134400)
+                c.name:SetText(r.name)
+                planning.fit(c.name,222)
+                c.gain:SetText(r.gain and ("%+d"):format(r.gain) or r.size and L("%d яч."):format(r.size) or "?")
+                c.gain:SetTextColor(.56,r.gain and r.gain<=0 and .63 or 1,.78)
+                local text=r.price and rewardCoins(r.price) or L("Нет цены")
+                if r.category then
+                    local note=r.restricted and L("Для другого класса") or r.loss and r.loss>0 and L("-%d обычн."):format(r.loss) or ""
+                    text=r.category.."   "..text.."   |cffffb57a"..note.."|r"
+                elseif r.size then
+                    text=L("%d яч."):format(r.size).."   "..text
+                    if r.price and r.gain and r.gain>0 then text=text.."   "..L("За ячейку").." "..rewardCoins(math.ceil(r.price/r.gain)) end
+                end
+                c.cost:SetText(text)
+                planning.fit(c.cost,279)
+                c.name:SetTextColor(1,r.affordable==false and .55 or .85,r.affordable==false and .38 or .48)
+            end
+        end
+    end
+    local b=control(parent,"",143,function()
+        picker:SetShown(not picker:IsShown())
+    end)
+    b:SetHeight(22)
+    b:SetPoint("RIGHT",anchor,"LEFT",-6,0)
+    picker:SetPoint("TOPRIGHT",b,"BOTTOMRIGHT",0,-3)
+    picker:SetScript("OnShow",redraw)
+    picker.refresh=redraw
+    picker:SetScript("OnHide",GameTooltip_Hide)
+    b:SetScript("OnHide",function() picker:Hide() end)
+    parent.bags=picker
+    local function refresh()
+        local s=market.storage()
+        local low=s and s.small and (s.small==0 or s.free<=math.max(3,math.floor(s.total*.1)))
+        b.label:SetText("|TInterface\\Icons\\INV_Misc_Bag_08:16:16|t "..L("Сумки")..(low and " !" or ""))
+        b.label:SetTextColor(1,low and .69 or .92,low and .25 or .78)
+    end
+    b:SetScript("OnShow",refresh)
+    for _,e in ipairs({"BAG_UPDATE_DELAYED","PLAYER_MONEY","GET_ITEM_INFO_RECEIVED"}) do b:RegisterEvent(e) end
+    b:SetScript("OnEvent",function(self,event,unit)
+        if event=="GET_ITEM_INFO_RECEIVED" and market.bagSizes[unit]==nil and not market.specialBags[unit] then return end
+        if not self:IsVisible() or self.pending then return end
+        self.pending=true
+        C_Timer.After(.3,function()
+            refresh()
+            if picker:IsVisible() then redraw() end
+            self.pending=nil
+        end)
+    end)
+    refresh()
+    return b
+end
+
 local function createPanel()
     panel = CreateFrame("Frame", "ForeverQuestAdvisorFrame", UIParent)
     panel:SetSize(712, 478)
@@ -3216,6 +3462,7 @@ local function createPanel()
     local toggle,ench=addon.workshop.mount(panel,control,label,surface,rewardCoins,auctionSearch,planning,playerRole,gearUpgrade,menu,
         auctionRows,collect,slots,setMode,showPoint)
     panel.workshop=ench
+    local bags=planning.mountBags(panel,toggle)
     ench:HookScript("OnShow",function()
         panel.card:Hide()
         for _,b in ipairs(panel.rows) do b:Hide() end
@@ -3237,7 +3484,7 @@ local function createPanel()
     end)
     scan:SetSize(132,21)
     local bar=CreateFrame("Frame",nil,panel)
-    bar:SetPoint("LEFT",scan,"RIGHT",9,0)
+    bar:SetPoint("TOPLEFT",14,-80)
     bar:SetSize(260,22)
     surface(bar,{.045,.060,.055,1})
     local fill=bar:CreateTexture(nil,"ARTWORK")
@@ -3261,7 +3508,9 @@ local function createPanel()
         self.tick=0
         local fraction,caption,remaining=market.scanStatus()
         bar:SetShown(fraction~=nil)
-        toggle:SetShown(fraction==nil and mode==4)
+        filter:SetShown(fraction==nil and mode==4)
+        fast:SetShown(fraction==nil and mode==4)
+        if fraction then menu:Hide() end
         panel.status:SetShown(fraction==nil)
         if fraction then
             fill:SetWidth(math.max(1,258*fraction))
@@ -3274,13 +3523,14 @@ local function createPanel()
     panel.updateScopes = function()
         planning.gearFocus(mode==4 or mode==3)
         toggle:SetShown(mode==4 or mode==3)
-        fast:SetShown(mode==4)
+        bags:SetShown(mode==4)
+        fast:SetShown(mode==4 and not bar:IsShown())
         fast:SetEnabled(not market.native and not market.pending)
         if mode~=4 then ench:Hide() end
         scan:SetShown(mode==4)
         scan:SetEnabled(not market.pending)
         scan.label:SetText(L(market.native and "Отменить" or "Полный скан"))
-        filter:SetShown(mode==4)
+        filter:SetShown(mode==4 and not bar:IsShown())
         filter.label:SetText(L(planning.slotNames[planning.slotFilter] or "Все слоты"))
         filter.symbol:SetTexture("Interface\\Icons\\"..icons[planning.slotFilter or 0])
         if mode~=4 then menu:Hide() end
@@ -3296,8 +3546,10 @@ local function createPanel()
                 selected and 0.21 or 0.10, selected and 0.11 or 0.067, 1)
         end
         local left = mode==4 and 430 or captions and 18 + #captions * 105 or 15
-        panel.status:SetPoint("TOPLEFT", left, -86)
-        panel.status:SetWidth(((mode==4 or mode==3) and 580 or 698) - left)
+        panel.status:ClearAllPoints()
+        if mode==4 then panel.status:SetPoint("BOTTOMLEFT",390,21)
+        else panel.status:SetPoint("TOPLEFT",left,-86) end
+        panel.status:SetWidth(mode==4 and 105 or (mode==3 and 580 or 698)-left)
     end
 
     if addon.Events then addon.Events.decorate(panel,"advisorSnow") end
@@ -3478,11 +3730,11 @@ local function createPanel()
     card.preview:SetPoint("TOPRIGHT", -10, -12)
     card.preview:SetSize(107, 226)
     surface(card.preview, {0.037, 0.062, 0.079, 1})
-    if addon.Events then addon.Events.decorate(card.preview,"portrait") end
     card.hero = CreateFrame("DressUpModel", nil, card.preview)
-    card.hero:SetPoint("TOPLEFT", 2, -2)
+    card.hero:SetPoint("TOPLEFT", 2, -10)
     card.hero:SetPoint("BOTTOMRIGHT", -2, 2)
     card.hero:SetKeepModelOnHide(true)
+    if addon.Events then addon.Events.decorate(card.preview,"portrait",card.hero) end
     card.hero:SetScript("OnModelLoaded", function(self)
         C_Timer.After(0, function() tryCardItem(self) end)
     end)
@@ -3900,6 +4152,21 @@ local function updateNavigation()
     local inside=map==1446 and planning.metzenStep(destination.row,map,mapPosition)=="К Метцену"
     if addon.AutoRoad and not inside then addon.AutoRoad(destination,continent,world) end
     local turns=destination.turns
+    local farm=destination.spot
+    if turns and destination.auto and farm and farm.farmRadius and farm.map==map and world and farm.world and continent==farm.continent then
+        local px,py=world:GetXY()
+        local tx,ty=farm.world:GetXY()
+        if noSecret(px) and noSecret(py) and noSecret(tx) and noSecret(ty)
+            and (px-tx)^2+(py-ty)^2<=farm.farmRadius^2 then
+            local clear=true
+            for _,node in ipairs(turns) do
+                if node.feature~=0 or not node.world then clear=false;break end
+                local x,y=node.world:GetXY()
+                if not noSecret(x) or not noSecret(y) or (px-x)^2+(py-y)^2>farm.farmRadius^2 then clear=false;break end
+            end
+            if clear then turns=nil end
+        end
+    end
     local spot = turns and turns[1] or destination.spot
     local mapInfo = C_Map.GetMapInfo(destination.map)
     local text = mapInfo and mapInfo.name or ""
@@ -3933,7 +4200,7 @@ local function updateNavigation()
         -- Keep smoothing through consecutive road nodes.
         return updateNavigation()
     end
-    if not turns and current and current.yards <= ARRIVAL_RADIUS then
+    if not turns and current and current.yards <= (spot.farmRadius or ARRIVAL_RADIUS) then
         local reached = destination
         destination = nil
         hideNavigation()
@@ -4188,7 +4455,7 @@ startNavigation = function(row, followGuide)
     updateCoordinates()
 end
 
-local ARRIVAL_HEIGHT = 91
+local ARRIVAL_HEIGHT = 146
 
 local function questInstructions(row)
     if row.failed then return {L("Задание провалено"),L("Проверь журнал перед повторной попыткой.")} end
@@ -4274,6 +4541,13 @@ local function questInstructions(row)
     if row.pending and #row.pending > 0 then
         local first = spot and spot.objective or row.pending[1]
         local lines = {first}
+        if spot and spot.farmRadius then
+            local here=spot.measured and spot.yards<=spot.farmRadius
+            lines[2]=spot.itemGoal and not spot.npc and L("Область поиска, источник не подтверждён")
+                or (here and L("Ты в районе добычи. Ищи цель вокруг.") or L("Стрелка ведёт в район добычи."))
+            lines[3]=place
+            return lines
+        end
         if spot and spot.lootKey then
             local counts = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.lootCounts
             local mine = counts and counts[spot.lootKey]
@@ -4641,7 +4915,7 @@ do
             dirty, button.row = false, arrival
             local id, texture = resolve(arrival)
             button.id = id
-            card.goal:SetWidth(id and 264 or 295)
+            card.goal:SetWidth(id and 258 or 296)
             button:SetAttribute("item1", id and ("item:" .. id) or nil)
             combatButton.id = id
             combatButton:SetAttribute("item1", id and ("item:" .. id) or nil)
@@ -4661,7 +4935,7 @@ do
             button.x, button.y, button.scale = x, y, scale
             button:SetScale(scale)
             button:ClearAllPoints()
-            button:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", x - 10, y - 25)
+            button:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", x - 12, y - 40)
         end
         button:Show()
     end
@@ -4767,7 +5041,7 @@ drawCompact = function(rows, emptyMessage)
         if not arrival.travelZone and arrival.cellarGuide then instructions[#instructions + 1] = arrival.cellarGuide end
         for i = 1, math.min(3 - #instructions, #goals) do instructions[#instructions + 1] = goals[i] end
         card.goal:SetText(table.concat(instructions, "\n"))
-        planning.fit(card.goal,295,3)
+        planning.fit(card.goal,card.goal:GetWidth(),4)
         planning.fit(card.title,169)
         local showStory = compact.detailStoryID == arrival.id
         card.goal:SetShown(not showStory)
@@ -4779,6 +5053,7 @@ drawCompact = function(rows, emptyMessage)
         local detailKind = compact.detailKind
         card.status:SetText(arrival.waitEvent and "" or arrival.supply and arrival.supply.treats and L("Зимний Покров") or arrival.supply and L(arrival.supply.farm and "Снятие шкур" or "Отнеси заказчику") or arrival.leg and (planning.trip and L("В пути") or L("ПКМ — маршрут")) or arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
             (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
+        planning.fit(card.status,128)
     end
     compact.arrival:SetShown(arrival ~= nil)
     local shownRows = math.min(limit, #rows)
@@ -5969,8 +6244,8 @@ local function createCompact()
     local arrivalCard = CreateFrame("Frame", nil, compact.body)
     arrivalCard:SetSize(MINI_WIDTH - 18, ARRIVAL_HEIGHT - 4)
     addon.CreateParchment(arrivalCard)
-    arrivalCard.title = label(arrivalCard, "GameFontHighlightSmall", 270)
-    arrivalCard.title:SetPoint("TOPLEFT", 9, -5)
+    arrivalCard.title = label(arrivalCard, "GameFontNormal", 169)
+    arrivalCard.title:SetPoint("TOPLEFT", 14, -11)
     arrivalCard.title:SetTextColor(0.24, 0.13, 0.06)
     arrivalCard.title:SetShadowOffset(0, 0)
     arrivalCard.title:SetWordWrap(false)
@@ -5985,17 +6260,27 @@ local function createCompact()
         StaticPopup_Show("FQA_ABANDON", entry.title, nil, {id=id, title=entry.title})
     end)
     arrivalCard.drop:SetHeight(19)
-    arrivalCard.drop:SetPoint("TOPRIGHT", -30, -3)
+    arrivalCard.drop:SetPoint("TOPRIGHT", -37, -8)
     arrivalCard.goal = label(arrivalCard, "GameFontHighlight", 295)
-    arrivalCard.goal:SetPoint("TOPLEFT", 9, -21)
-    arrivalCard.goal:SetMaxLines(3)
+    arrivalCard.goal:SetPoint("TOPLEFT", 14, -39)
+    arrivalCard.goal:SetSpacing(3)
+    for _,y in ipairs({-31,-101}) do
+        local rule=arrivalCard:CreateTexture(nil,"ARTWORK")
+        rule:SetPoint("TOPLEFT",12,y)
+        rule:SetPoint("TOPRIGHT",-12,y)
+        rule:SetHeight(1)
+        rule:SetColorTexture(.38,.19,.05,.33)
+    end
+    arrivalCard.goal:SetMaxLines(4)
     arrivalCard.goal:SetTextColor(0.20, 0.10, 0.04)
     arrivalCard.goal:SetShadowOffset(0, 0)
-    arrivalCard.story = addon.CreateQuestReader(arrivalCard, 290, 42)
-    arrivalCard.story:SetPoint("TOPLEFT", 9, -21)
+    arrivalCard.story = addon.CreateQuestReader(arrivalCard, 296, 60)
+    arrivalCard.story:SetPoint("TOPLEFT", 14, -36)
     arrivalCard.story:Hide()
     arrivalCard.status = label(arrivalCard, "GameFontHighlightSmall", 142)
-    arrivalCard.status:SetPoint("BOTTOMLEFT", 9, 7)
+    arrivalCard.status:SetPoint("BOTTOMLEFT", 14, 15)
+    arrivalCard.status:SetWidth(128)
+    arrivalCard.status:SetMaxLines(1)
     arrivalCard.status:SetTextColor(0.24, 0.13, 0.06)
     arrivalCard.status:SetShadowOffset(0, 0)
     arrivalCard:EnableMouse(true)
@@ -6006,7 +6291,7 @@ local function createCompact()
         drawCompact(visibleRows)
     end)
     closeArrival:SetSize(22, 19)
-    closeArrival:SetPoint("TOPRIGHT", -4, -3)
+    closeArrival:SetPoint("TOPRIGHT", -9, -8)
     local questMap = control(arrivalCard, "", 78, function()
         if arrival and arrival.supply then
             local id=arrival.supply[1]
@@ -6015,8 +6300,8 @@ local function createCompact()
         elseif arrival and arrival.manualZone then addon.OpenAtlas(arrival.travelTarget, nil, planning.atlasActions)
         elseif arrival then planning.openQuestMap(arrival) end
     end)
-    questMap:SetHeight(22)
-    questMap:SetPoint("BOTTOMRIGHT", -6, 5)
+    questMap:SetHeight(24)
+    questMap:SetPoint("BOTTOMRIGHT", -10, 9)
     arrivalCard.mapButton = questMap
     arrivalCard.storyButton = control(arrivalCard, "", 84, function()
         if not arrival then return end
@@ -6028,7 +6313,7 @@ local function createCompact()
         else compact.detailStoryID = arrival.id end
         drawCompact(visibleRows)
     end)
-    arrivalCard.storyButton:SetHeight(22)
+    arrivalCard.storyButton:SetHeight(24)
     arrivalCard.storyButton:SetPoint("RIGHT", questMap, "LEFT", -5, 0)
     arrivalCard:Hide()
     compact.arrival = arrivalCard
@@ -6229,6 +6514,12 @@ expandReview = function(nextMode)
     if nextMode then setMode(nextMode) else render() end
 end
 
+SLASH_FQABAGS1="/fqabags"
+SlashCmdList.FQABAGS=function()
+    expandReview(4)
+    panel.bags:Show()
+end
+
 updateLocale = function()
     GameTooltip_Hide()
     if panel then panel.updateLanguage() end
@@ -6377,6 +6668,7 @@ local function captureAuctionPage(event, itemKey)
 end
 
 market.changed = function()
+    if panel and panel.bags and panel.bags:IsVisible() then panel.bags.refresh() end
     if mode == CHARACTER or mode == 4 then render() end
 end
 
@@ -6545,6 +6837,7 @@ events:SetScript("OnEvent", function(_, event, item)
         end
         return
     end
+    if event=="QUEST_REMOVED" and item then farmAnchors[item]=nil end
     if event == "PLAYER_LOGIN" or event == "AUCTION_HOUSE_SHOW" then trackAuctionUpdates() end
     if event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "ACTIVE_TALENT_GROUP_CHANGED"
         or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED" then
@@ -6662,4 +6955,24 @@ do
     local loot = CreateFrame("Frame")
     loot:RegisterEvent("LOOT_OPENED")
     loot:SetScript("OnEvent", planning.recordLoot)
+end
+
+do
+    local reminder=CreateFrame("Frame")
+    reminder:RegisterEvent("PLAYER_ENTERING_WORLD")
+    reminder:RegisterEvent("BAG_UPDATE_DELAYED")
+    reminder:RegisterEvent("PLAYER_REGEN_ENABLED")
+    reminder:SetScript("OnEvent",function(self)
+        if self.pending or market.bagWarned then return end
+        self.pending=true
+        C_Timer.After(2,function()
+            self.pending=nil
+            local s=market.storage()
+            local low=s and s.small and (s.small==0 or s.free<=math.max(3,math.floor(s.total*.1)))
+            if low and not market.bagWarned and not InCombatLockdown() then
+                market.bagWarned=true
+                print("|cffffcc66FQA|r  "..L("Свободно %d из %d. Шмот — Сумки  /fqabags"):format(s.free,s.total))
+            end
+        end)
+    end)
 end

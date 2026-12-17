@@ -336,7 +336,7 @@ local function snowfall(frame,layer,portrait,tracker)
         end)
         return
     end
-    local far,near=layer("ARTWORK"),layer("ARTWORK")
+    local far,near=layer("ARTWORK"),layer("ARTWORK",portrait)
     for _,t in ipairs({far,near}) do
         t:SetTexture(art.."WinterSnow")
         if portrait then
@@ -347,8 +347,8 @@ local function snowfall(frame,layer,portrait,tracker)
             t:SetSize(165,33)
         end
     end
-    far:SetAlpha(portrait and .45 or .31)
-    near:SetAlpha(portrait and .78 or .58)
+    far:SetAlpha(portrait and .22 or .31)
+    near:SetAlpha(portrait and .28 or .58)
     local time,elapsed=0,0
     local function draw()
         local x=.05+.036*math.sin(time*.57)
@@ -368,8 +368,10 @@ local function snowfall(frame,layer,portrait,tracker)
     end)
 end
 function E.decorate(frame,kind,fill)
-    local function layer(order)
-        local t=frame:CreateTexture(nil,order,nil,2)
+    local front
+    local function layer(order,foreground)
+        local owner=foreground and front or frame
+        local t=owner:CreateTexture(nil,order,nil,2)
         winterLayers[#winterLayers+1]=t
         t:SetShown(isWinter())
         return t
@@ -386,13 +388,22 @@ function E.decorate(frame,kind,fill)
         local forest=layer("BACKGROUND")
         forest:SetAllPoints()
         forest:SetTexture(art.."WinterForest")
+        -- Keep the snow on two depth planes, below the equipment icons.
+        if fill then
+            front=CreateFrame("Frame",nil,frame)
+            front:SetAllPoints(frame)
+            front:SetFrameLevel(fill:GetFrameLevel()+1)
+            front:EnableMouse(false)
+            -- Soft contact shadow in the clearing just above the item tiles.
+            for i=1,10 do
+                local shadow=layer("BORDER")
+                shadow:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+                shadow:SetVertexColor(.005,.025,.07,.095)
+                shadow:SetSize(22+i*5,3+i*1.35)
+                shadow:SetPoint("BOTTOM",frame,"BOTTOM",0,49)
+            end
+        end
         snowfall(frame,layer,true)
-        local sprig=layer("OVERLAY")
-        sprig:SetTexture(art.."WinterTrim")
-        sprig:SetTexCoord(.15,.55,0,1)
-        sprig:SetPoint("TOPLEFT",-2,6)
-        sprig:SetPoint("TOPRIGHT",2,6)
-        sprig:SetHeight(18)
         return
     end
     if kind=="card" then

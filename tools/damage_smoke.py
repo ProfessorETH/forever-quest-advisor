@@ -97,6 +97,25 @@ hit("UNIT_DIED","other",0,0,0)
 now=509
 fire("PLAYER_REGEN_ENABLED")
 assert(counted==1)
+local saved=D.current()
+event(nil,"PLAYER_EQUIPMENT_CHANGED",20)
+assert(saved==D.current(),"bag wiped DPS")
+fire("TRAIT_CONFIG_UPDATED")
+assert(saved==D.current(),"same talents wiped DPS")
+ForeverQuestAdvisorDB={}
+fire("PLAYER_LOGOUT")
+assert(loadfile("Damage.lua"))("",a)
+D=a.Damage
+fire("PLAYER_ENTERING_WORLD")
+assert(D.current() and D.current().total==saved.total,"reload lost DPS")
+fire("PLAYER_LEVEL_UP")
+a.recordKills=nil
+for i=1,20 do
+ now=600+4*i;fire("PLAYER_REGEN_DISABLED")
+ hit("SPELL_DAMAGE","player",133,4,50,-1)
+ now=now+3;fire("PLAYER_REGEN_ENABLED")
+end
+assert(D.current().ready,"short fights never qualify")
 print("Talent isolation, proc duration, A/B gear swap and target guards OK")
 print("27 role bindings, damage, pets, overkill, swing, DoT, sample gate and reset OK")
 """)

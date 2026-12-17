@@ -1,13 +1,13 @@
-## Forever Quest Advisor 0.1.6
+## Forever Quest Advisor 0.1.7
 
-- В гиде нажми «Сменить локацию», чтобы сравнить зоны по прогнозу опыта в минуту с учётом дороги. Наведи курсор на XPM для сравнения двух последних десятиминутных отрезков.
-- На миникарте видно направление маршрута. На карте аддона ЛКМ по распорядителю полётов включает навигацию, ПКМ ставит метку.
-- Расширена база переходов между зонами. Вне дорог можно переключить стрелку на прямое направление правой кнопкой мыши.
-- Гид показывает подсказки о заданиях рядом и отмечает, что нужно уточнить у NPC. Уточнены цели в Фераласе и упрощены подписи расстояний.
+- Гид удерживает выбранный район фарма при перемещении между соседними точками. Уточнены источники «Природных материалов» в Фераласе. Увеличена карточка задания.
+- «Шмот» → «Сумки» или /fqabags открывает сравнение обычных и специальных сумок. Учитываются вместимость, профессии и цены скана. Нажми на сумку для поиска у аукциониста.
+- Короткие бои накапливаются для оценки DPS. Совместимые замеры восстанавливаются после перезагрузки интерфейса. /fqadps показывает прогресс.
+- Новый фон с ёлкой и подарками для зимней примерочной.
 
 ## English
 
-- Click Change zone in the Guide to compare predicted XP per minute including travel. Hover over XPM to compare the last two ten-minute periods.
-- Follow the route on the minimap. On the addon map, left-click a flight master for directions or right-click to place a pin.
-- Expanded zone crossing data. Right-click the arrow for a direct bearing off road.
-- Added nearby quest leads with prompts to check availability at the NPC, refined Feralas objectives and simplified distance labels.
+- The guide keeps a stable farming area as you move between nearby spawns. Updated Natural Materials in Feralas and expanded the quest card.
+- Gear → Bags or /fqabags compares general and specialty bags by capacity, professions and scanned prices. Click a bag to search at the auction house.
+- Short fights accumulate toward DPS estimates. Compatible samples survive UI reloads. Use /fqadps to view progress.
+- A festive winter backdrop for equipment previews.

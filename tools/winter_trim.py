@@ -71,7 +71,7 @@ for x,j in [(33,105),(211,157),(60,220),(190,83)]:
     for k in range(6):
         a=k*pi/3
         d.line((x,j,x+13*cos(a),j+13*sin(a)),"#caf5ff",2)
-sky.save("WinterForest.tga")
+# WinterForest.tga is now standalone painted artwork. Preserve the seed sequence above.
 
 # Repeat the tile vertically so scrolling stays within the texture bounds.
 tile=Image.new("RGBA",(256,256))
