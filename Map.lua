@@ -314,7 +314,7 @@ function addon.AtlasTurnLayout(turns,map,width,height)
     local marks={}
     if not turns or not map or width<=0 or height<=0 then return marks end
     local continent,north,west,south,east
-    if turns[1] and turns[1].node then
+    if turns[1] and (turns[1].node or turns[1].personal) then
         local c,a=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(0,0))
         local _,b=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(1,1))
         if not a or not b then return marks end
@@ -325,7 +325,7 @@ function addon.AtlasTurnLayout(turns,map,width,height)
     end
     for i,p in ipairs(turns) do
         local x,y,number
-        if p.node then
+        if p.node or p.personal then
             if continent and p.continent==continent and p.world then
                 local n,w=p.world:GetXY()
                 x,y=(w-west)/(east-west),(n-north)/(south-north)

@@ -416,8 +416,8 @@ do
     local areas={
         [9590]={{1444,3840,2250,7584},{1444,7390,5350,7584},{1444,7380,5820,7584}},
         [9589]={{1444,6700,4720,5278},{1444,6930,4590,5278}},
-        [9591]={{1444,5610,6230,5300},{1444,5580,6330,5304}},
-        [9592]={{1444,5580,6330,5304},{1444,5610,6230,5300},{1444,3840,2250,7584},
+        [9591]={{1444,5410,6880,5300},{1444,5610,6230,5300},{1444,5580,6330,5304}},
+        [9592]={{1444,5410,6880,5300},{1444,5580,6330,5304},{1444,5610,6230,5300},{1444,3840,2250,7584},
             {1444,7390,5350,7584},{1444,3880,2350,5358},{1444,3940,2200,5357}},
     }
     for _,entry in ipairs(groups or {}) do
@@ -449,7 +449,7 @@ function planning.keepFarm(id,points,context)
         if p.map==context.map and p.measured and p.farmGroup then
             if counts[p.farmGroup]>1 then p.farmRadius=p.farmRadius or 65 end
             if p.farmRadius and old and old.map==p.map and old.group==p.farmGroup
-                and old.x==p.x and old.y==p.y and p.yards<=p.farmRadius+45 then
+                and old.x==p.x and old.y==p.y and (p.yards<=p.farmRadius+45 or (old.alternate and p.yards<=1200)) then
                 retained=i
             end
         end
@@ -458,6 +458,7 @@ function planning.keepFarm(id,points,context)
         first=table.remove(points,retained)
         table.insert(points,1,first)
     end
+    if retained and old.alternate and first.yards>first.farmRadius+45 then return end
     if first.farmGroup and first.farmRadius and first.yards<=first.farmRadius+45 then
         farmAnchors[id]={map=first.map,group=first.farmGroup,x=first.x,y=first.y}
     else farmAnchors[id]=nil end
@@ -593,6 +594,7 @@ function planning.objectiveLocations(id, context, db)
             or (point.itemGoal and (item or npcID))) then
             point.farmGroup=index..":"..kind..":"..(item or npcID or 0)
         end
+        point.index=index
         point.objective = noSecret(journal[index].text)
         point.npcID, point.npc, point.approximate = npcID, npc, observed or nil
         if planning.loot and item and not (source and source<0) then planning.loot.attach(point,id,item,npcID) end
@@ -697,6 +699,20 @@ function planning.objectiveLocations(id, context, db)
             return p.yards+penalty
         end
         table.sort(points,function(a,b) return cost(a)<cost(b) end)
+    elseif id==82084 then
+        -- The central resin sighting has no known source. Use the two verified
+        -- camps when their coordinates exist, retaining normal distance order.
+        local known=false
+        for _,p in ipairs(points) do
+            if p.map==1444 and (p.npcID==5245 or p.npcID==5246) then known=true end
+        end
+        if known then
+            for i=#points,1,-1 do
+                local p=points[i]
+                if p.map==1444 and p.lootItem==221361 and not p.npcID then table.remove(points,i) end
+            end
+        end
+        table.sort(points,function(a,b) return a.yards<b.yards end)
     else
         table.sort(points, function(a, b) return a.yards < b.yards end)
     end
@@ -1625,6 +1641,53 @@ function planning.isEscort(row)
     return false
 end
 
+-- Match live progress to the specific unfinished objective, including when
+-- its database spawn lies beyond the level-based recommendation cutoff.
+function planning.workFocus(rows,ctx,npc,now)
+    local counts=planning.workCounts or {}
+    local nextCounts,best,bestScore={},nil,0
+    local old=planning.currentWork
+    for _,q in ipairs(rows) do
+        if q.active and not q.ready and not q.failed and not q.waitEvent then
+            local seen={}
+            nextCounts[q.id]=seen
+            for _,p in ipairs(q.objectiveSpots or {}) do
+                local index=p.index
+                if index and p.map==ctx.map and not p.site and (p.farmGroup or (p.npcID and p.itemGoal)) then
+                    seen[index]=p.done
+                    local last=counts[q.id] and counts[q.id][index]
+                    local progress=last and p.done and p.done>last
+                    local match=npc and npc==p.npcID
+                    local keep=old and old.id==q.id and old.index==index and old.map==ctx.map
+                        and now<old.expires
+                    local score=(progress and 4 or 0)+(match and 2 or 0)+(keep and 1 or 0)
+                    if score>bestScore then
+                        local x,y
+                        if ctx.point then x,y=ctx.point:GetXY() end
+                        if noSecret(x) and noSecret(y) then
+                            local anchor=keep and old
+                            if progress or match then
+                                anchor={id=q.id,index=index,map=p.map,x=x*100,y=y*100,expires=now+90}
+                            end
+                            local spot=mapPoint(p.map,anchor.x,anchor.y,ctx)
+                            if spot.measured and spot.yards<=120 then
+                                for k,v in pairs(p) do if spot[k]==nil then spot[k]=v end end
+                                spot.farmRadius=math.max(65,p.farmRadius or 0)
+                                spot.working=true
+                                bestScore=score
+                                best={row=q,spot=spot,anchor=anchor}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    planning.workCounts=nextCounts
+    planning.currentWork=best and best.anchor
+    return best
+end
+
 function planning.localQuests(rows, context, guide)
     local candidates, route = {}, {}
     for _, row in ipairs(rows) do
@@ -1641,7 +1704,7 @@ function planning.localQuests(rows, context, guide)
                 current.lootKey, current.lootRate, current.lootItem = spot.lootKey, spot.lootRate, spot.lootItem
                 current.drops,current.trials=spot.drops,spot.trials
                 current.done,current.need=spot.done,spot.need
-                current.farmRadius,current.farmItem=spot.farmRadius,spot.farmItem
+                current.farmRadius,current.farmItem,current.farmGroup=spot.farmRadius,spot.farmItem,spot.farmGroup
                 current.searchOnly=spot.searchOnly
                 current.site,current.index,current.objectID=spot.site,spot.index,spot.objectID
                 current.itemGoal = spot.itemGoal
@@ -3751,7 +3814,7 @@ local function createPanel()
     whispers:SetScript("OnEnter",function(self)
         GameTooltip:SetOwner(self,"ANCHOR_TOP")
         GameTooltip:AddLine(L("Личные сообщения"))
-        GameTooltip:AddLine(L("Друзья WoW и переписка до перезагрузки интерфейса. Открыть — /fqa chat"),.92,.84,.69,true)
+        GameTooltip:AddLine(L("Друзья, каналы и личные сообщения. Открыть — /fqa chat"),.92,.84,.69,true)
         GameTooltip:Show()
     end)
     whispers:SetScript("OnLeave",GameTooltip_Hide)
@@ -4101,14 +4164,19 @@ local function relativeBearing(point, facing)
 end
 
 local function updateArrow(delta)
+    local title=not planning.returning and destination and destination.row and destination.row.title or ""
+    if navigation.routeTitle and navigation.routeTitle:GetText()~=title then navigation.routeTitle:SetText(title) end
     local facing = noSecret(GetPlayerFacing())
+    if navigation.gapMark then navigation.gapMark:SetShown(navigation.point and navigation.point.gap or false) end
     if not navigation.point then
         navigation.arrow:Hide()
         addon.minimapDirection(nil)
         return
     end
     local bearing = facing and relativeBearing(navigation.point, facing) or navigation.displayBearing
-    addon.minimapDirection(relativeBearing(navigation.point,0),bearing,delta)
+    local gap=navigation.point.gap
+    addon.minimapDirection(relativeBearing(navigation.point,0),bearing,delta,gap)
+    if gap then navigation.arrow:Hide();navigation.displayBearing=nil;return end
     navigation.arrow:SetShown(bearing ~= nil)
     if not bearing then return end
     local angle = navigation.displayBearing or bearing
@@ -4184,6 +4252,19 @@ local function updateCoordinates()
 end
 
 function addon.CurrentRoad(d) return d==destination end
+function addon.UseFarmApproach(d,p)
+    if d~=destination or not planning.followGuide or d.manual or d.direct or d.blocks
+        or InCombatLockdown() or planning.returning or planning.trip or d.row.escort then return false end
+    if d.waypoint then
+        if not ownsWaypoint(d.spot) then return false end
+        showPoint(p)
+        d.waypoint=ownsWaypoint(p)
+    end
+    d.spot,d.row.spot=p,p
+    farmAnchors[d.id]={map=p.map,group=p.farmGroup,x=p.x,y=p.y,alternate=true}
+    if compact then compact.guideTarget=p end
+    return true
+end
 
 function addon.RouteTurns()
     return destination and destination.turns, destination ~= nil
@@ -4297,24 +4378,55 @@ local function updateNavigation()
         return
     end
     local inside=map==1446 and planning.metzenStep(destination.row,map,mapPosition)=="К Метцену"
+    if addon.HighWilderness then
+        local ax,ay=addon.HighWilderness(destination,map,mapPosition)
+        local old=destination.approach
+        if (ax and (not old or old.x~=ax or old.y~=ay)) or (old and not ax) then
+            local anchor=ax and mapPoint(map,ax,ay,{map=map,continent=continent,world=world})
+            destination.approach=anchor and anchor.world and anchor or nil
+            if destination.auto then destination.turns,destination.auto=nil,nil end
+            destination.tried,destination.searching,destination.motion=nil,nil,nil
+        end
+    end
     if addon.AutoRoad and not inside then addon.AutoRoad(destination,continent,world) end
     local turns=destination.turns
     local farm=destination.spot
-    if turns and destination.auto and farm and farm.farmRadius and farm.map==map and world and farm.world and continent==farm.continent then
+    if turns and destination.auto and not destination.approach and not destination.blocks and farm and farm.farmRadius and farm.map==map and world and farm.world and continent==farm.continent then
         local px,py=world:GetXY()
         local tx,ty=farm.world:GetXY()
+        local near=farm.farmRadius+22
         if noSecret(px) and noSecret(py) and noSecret(tx) and noSecret(ty)
-            and (px-tx)^2+(py-ty)^2<=farm.farmRadius^2 then
+            and (px-tx)^2+(py-ty)^2<=near^2 then
             local clear=true
             for _,node in ipairs(turns) do
-                if node.feature~=0 or not node.world then clear=false;break end
+                if node.marker or node.bend or node.feature~=0 or not node.world then clear=false;break end
                 local x,y=node.world:GetXY()
-                if not noSecret(x) or not noSecret(y) or (px-x)^2+(py-y)^2>farm.farmRadius^2 then clear=false;break end
+                if not noSecret(x) or not noSecret(y) or (px-x)^2+(py-y)^2>near^2 then clear=false;break end
             end
-            if clear then turns=nil end
+            if clear then
+                turns=nil
+                destination.turns,destination.auto,destination.tried=nil,nil,{px,py}
+            end
         end
     end
-    local spot = turns and turns[1] or destination.spot
+    local spot = turns and turns[1] or destination.approach or destination.spot
+    -- A failed search must not turn the northern road approach into a
+    -- straight bearing through the very ridge it was meant to avoid.
+    local fallback
+    if not turns and destination.approach and destination.approach.x==61.8 and mapPosition then
+        local x,y=mapPosition:GetXY()
+        if noSecret(x) and noSecret(y) and x>=.65 and y>.51 then
+            local ax,ay=68,50.1
+            if y>.57 then ax,ay=70,56.5
+            elseif y>.54 then ax,ay=69.4,53 end
+            fallback=destination.fallback
+            if not fallback or fallback.x~=ax or fallback.y~=ay then
+                fallback=mapPoint(map,ax,ay,{map=map,continent=continent,world=world})
+            end
+            if fallback.world then spot=fallback else fallback=nil end
+        end
+    end
+    destination.fallback=fallback
     local mapInfo = C_Map.GetMapInfo(destination.map)
     local text = mapInfo and mapInfo.name or ""
     local current
@@ -4347,8 +4459,9 @@ local function updateNavigation()
         -- Keep smoothing through consecutive road nodes.
         return updateNavigation()
     end
-    if not turns and current and current.yards <= (spot.farmRadius or ARRIVAL_RADIUS) then
+    if not turns and not destination.approach and current and current.yards <= (spot.farmRadius or ARRIVAL_RADIUS) then
         local reached = destination
+        if addon.SaveApproach then addon.SaveApproach(reached,continent,world) end
         destination = nil
         hideNavigation()
         if InCombatLockdown() then
@@ -4365,6 +4478,12 @@ local function updateNavigation()
         arrival = reached.row
         compact.detailKind = "arrived"
         if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
+        return
+    end
+    if current and destination.blocks and not destination.direct and not destination.manual
+        and addon.RoadObstructed(destination,world,spot) then
+        navigation.point,navigation.displayBearing=nil,nil
+        navigation.detail:SetText(L(destination.searching and "Ищу обход" or "Проход не найден. Обойди препятствие."))
         return
     end
     navigation.point = current
@@ -4388,11 +4507,27 @@ local function updateNavigation()
     elseif navigation.point then
         text = ("%.1f, %.1f"):format(spot.x, spot.y)
     end
-    if turns then
-        local hint=spot.feature==1 and "Вход в пещеру" or spot.feature==2 and "Проход"
+    if (navigation.point and addon.RoadGap and addon.RoadGap(destination,spot,current)) or
+        (not current and navigation.point and not destination.direct and not destination.manual) then
+        navigation.point.gap=true
+        local bearing=addon.RoadBearing and addon.RoadBearing(navigation.point)
+        local hint=spot.marker and "Ориентир на тропе" or "Нет пути. ПКМ — прямо"
+        if bearing then
+            text=L(bearing).."  "..text
+            if not spot.marker then hint="Без пути. ПКМ" end
+        end
+        text=destination.searching and L("Ищу путь") or (L(hint).."  "..text)
+        if current and not turns and spot.farmRadius and not destination.searching and
+            current.yards>spot.farmRadius and current.yards<=spot.farmRadius+40 then
+            text=L("До края района").."  "..L("%d м"):format(math.ceil((current.yards-spot.farmRadius)*.9144))
+        end
+    elseif turns then
+        local hint=spot.personal and "Знакомый путь" or spot.partial and "До конца пути" or spot.feature==1 and "Вход в пещеру" or spot.feature==2 and "Проход"
             or spot.feature==3 and "Внутри пещеры" or spot.feature==4 and "Вход в подземелье"
             or spot.feature==5 and "Подход к пещере" or "До поворота"
-        text=L(destination.auto and hint or "Обход").."  "..text
+        text=L(destination.auto and not destination.blocks and hint or "Обход").."  "..text
+    elseif destination.approach then
+        text=L("К проходу").."  "..text
     elseif destination.direct then
         text=L("По прямой").."  "..text
     elseif addon.AutoRoad and current and current.yards>38 then
@@ -4552,6 +4687,8 @@ startNavigation = function(row, followGuide)
         return
     end
     planning.cancelTrip()
+    planning.currentWork=nil
+    if compact then compact.focus=nil end
     planning.followGuide = followGuide or nil
     planning.gatherFocus=row.spot and row.spot.site and row or nil
     local context = questContext(false)
@@ -4640,6 +4777,20 @@ end
 
 local ARRIVAL_HEIGHT = 146
 
+function planning.alphaTimer()
+    if C_QuestLog.GetQuestTimers then
+        local ok,list=pcall(C_QuestLog.GetQuestTimers)
+        if ok and type(list)=="table" then
+            for _,t in ipairs(list) do
+                local sec=noSecret(t.questTimer)
+                if noSecret(t.questID)==2863 and type(sec)=="number" and sec>=0 then
+                    return ("%d:%02d"):format(math.floor(sec/60),math.floor(sec%60))
+                end
+            end
+        end
+    end
+end
+
 local function questInstructions(row)
     if row.failed then return {L("Задание провалено"),L("Проверь журнал перед повторной попыткой.")} end
     if row.waitEvent then
@@ -4706,6 +4857,16 @@ local function questInstructions(row)
                 row.pending and row.pending[1] or place}
         end
     end
+    if spot and spot.working and row.id~=2863 then
+        return {spot.objective or row.pending[1],L("Ты в районе добычи. Ищи цель вокруг."),place}
+    end
+    if row.id==2863 and row.active and not row.ready then
+        local timer=planning.alphaTimer()
+        return {row.pending and row.pending[1] or L("Вожак стаи Древолапов"),
+            IsInRaid and IsInRaid() and L("Проверь рейд и зачёт убийств") or
+            (timer and L("Осталось").." "..timer or L("Лимит 1 ч. Проверь таймер.")),
+            L("Нет зачёта? Выбери вожака и введи /fqa2863")}
+    end
     if row.id==576 and row.active and not row.ready then
         return {row.pending and row.pending[1] or L("Глаз Дизи"),
             L("Сорвиголова из шайки Кровавого Паруса"),
@@ -4737,7 +4898,7 @@ local function questInstructions(row)
         if spot and spot.farmRadius then
             local here=spot.measured and spot.yards<=spot.farmRadius
             lines[2]=spot.itemGoal and not spot.npc and L("Область поиска, источник не подтверждён")
-                or (here and L("Ты в районе добычи. Ищи цель вокруг.") or L("Стрелка ведёт в район добычи."))
+                or (here and L("Ты в районе добычи. Ищи цель вокруг.") or L("Ищи цель в отмеченном районе."))
             if spot.lootRate then lines[2]=spot.lootRate end
             lines[3]=place
             return lines
@@ -5257,6 +5418,12 @@ drawCompact = function(rows, emptyMessage)
         local detailKind = compact.detailKind
         card.status:SetText(arrival.waitEvent and "" or arrival.supply and arrival.supply.treats and L("Зимний Покров") or arrival.supply and L(arrival.supply.farm and "Снятие шкур" or "Отнеси заказчику") or arrival.leg and (planning.trip and L("В пути") or L("ПКМ — маршрут")) or arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
             (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
+        local canRoute=arrival.active and arrival.spot and not arrival.waitEvent and not arrival.supply
+            and not arrival.travelZone and not arrival.leg and not planning.returning and not planning.trip
+            and detailKind~="arrived" and (not destination or destination.id~=arrival.id)
+        card.routeHere:SetShown(not not canRoute)
+        card.status:SetShown(not canRoute)
+        if destination and destination.id==arrival.id and not arrival.leg then card.status:SetText(L("Маршрут выбран")) end
         planning.fit(card.status,128)
     end
     compact.arrival:SetShown(arrival ~= nil)
@@ -5501,11 +5668,36 @@ function planning.tripRoute(context)
     return {step}
 end
 
+function planning.applyFocus(route,context)
+    local focus=compact.focus
+    if focus and focus.anchor.map==context.map and not planning.trip and not planning.returning
+        and not (route[1] and route[1].escort) and not (destination and (destination.manual or destination.transport or not (destination.row and destination.row.active)))
+        and GetTime()<focus.anchor.expires then
+        local spot=mapPoint(focus.spot.map,focus.spot.x,focus.spot.y,context)
+        if spot.measured and spot.yards<=120 then
+            for i=#route,1,-1 do if route[i].id==focus.row.id then table.remove(route,i) end end
+            local work={}
+            for k,v in pairs(focus.row) do work[k]=v end
+            work.spot=focus.spot
+            work.spot.yards=spot.yards
+            table.insert(route,1,work)
+            for i,q in ipairs(route) do q.routeStep=i end
+            if destination and destination.row and destination.row.active then planning.clearDestination() end
+            if not destination then
+                arrival,compact.detailKind=work,"guide"
+                planning.gatherFocus=nil
+                return true
+            end
+        end
+    end
+end
+
 function planning.drawGuide(context)
     compact.routeContext=context
     compact.routeCandidates=compact.routeCandidates or {}
     local route = planning.tripRoute(context) or planning.localQuests(compact.routeCandidates, context, true)
-    if context.map and not planning.trip and not (route[1] and (route[1].escort or route[1].event)) then
+    planning.applyFocus(route,context)
+    if context.map and not planning.trip and not (route[1] and (route[1].escort or route[1].event or (route[1].spot and route[1].spot.working))) then
         local remote
         for _,q in ipairs(compact.routeCandidates) do
             if not q.failed and not q.waitEvent and q.event and q.active and q.spot and not planning.isNearby(q.spot,context)
@@ -5576,7 +5768,7 @@ function planning.drawGuide(context)
         end
         compact.previousGuideID = first and first.id
     end
-    if planning.returning or (destination and destination.manual) then advance=false end
+    if planning.returning or (destination and destination.manual) or (target and target.working) then advance=false end
     if advance and (not first or first.travelZone) then planning.followGuide = nil end
     if advance then
         -- Continue only after a deliberate right click on step one. Never replace
@@ -5733,6 +5925,24 @@ function planning.updatePaceZones(rows,ctx)
     b.zone:SetText(L("Сменить локацию"))
 end
 
+function planning.combatFocus()
+    if tab~="now" or not compact or not compact:IsShown() or not compact.body:IsShown()
+        or not compact.savedTabs or not compact.routeCandidates or planning.trip or planning.returning then return end
+    local guid=noSecret(UnitGUID("target"))
+    local npc=guid and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-") or "")
+    if not npc then return end
+    local ctx=questContext(false)
+    local f=planning.workFocus(compact.routeCandidates,ctx,npc,GetTime())
+    if not f or f.spot.npcID~=npc then return end
+    compact.focus=f
+    local route=compact.savedTabs.now
+    if route and planning.applyFocus(route,ctx) then
+        offset=0
+        planning.guideID=f.row.id
+        drawCompact(route)
+    end
+end
+
 local function refreshCompact()
     if not compact or not compact:IsShown() or not compact.body:IsShown() then return end
     if InCombatLockdown() then
@@ -5743,6 +5953,9 @@ local function refreshCompact()
     local context = questContext(false)
     local rows, active, total = activeRows(context)
     planning.atlasActiveSnapshot = rows
+    local guid=UnitGUID and noSecret(UnitGUID("target"))
+    local npc=guid and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-") or "")
+    compact.focus=planning.workFocus(rows,context,npc,GetTime())
     if arrival and arrival.active then
         local fresh=active[arrival.id]
         if not fresh then arrival=nil
@@ -6487,6 +6700,19 @@ local function createCompact()
     arrivalCard.status:SetMaxLines(1)
     arrivalCard.status:SetTextColor(0.24, 0.13, 0.06)
     arrivalCard.status:SetShadowOffset(0, 0)
+    arrivalCard.routeHere=control(arrivalCard,L("Вести сюда"),126,function()
+        if arrival and arrival.spot and not planning.returning and not planning.trip then
+            local chosen=arrival
+            startNavigation(chosen,false)
+            if destination and destination.id==chosen.id then
+                arrival,compact.detailKind=chosen,"selected"
+                drawCompact(visibleRows)
+            end
+        end
+    end)
+    arrivalCard.routeHere:SetSize(126,24)
+    arrivalCard.routeHere:SetPoint("BOTTOMLEFT",12,9)
+    arrivalCard.routeHere:Hide()
     arrivalCard:EnableMouse(true)
     arrivalCard:SetScript("OnEnter", function(self) if arrival then showQuestTooltip(self, arrival) end end)
     arrivalCard:SetScript("OnLeave", planning.hideQuestTip)
@@ -6618,11 +6844,22 @@ local function createCompact()
     navigation:SetMovable(true)
     navigation:SetClampedToScreen(true)
     navigation.arrow = navigation:CreateTexture(nil, "ARTWORK")
+    navigation.gapMark=navigation:CreateTexture(nil,"ARTWORK")
+    navigation.gapMark:SetSize(32,32)
+    navigation.gapMark:SetPoint("CENTER",0,6)
+    navigation.gapMark:SetTexture("Interface\\AddOns\\"..ADDON.."\\AtlasObjectiveDot.tga")
+    navigation.gapMark:SetVertexColor(1,.8,.32)
+    navigation.gapMark:Hide()
     navigation.arrow:SetSize(91, 91)
     navigation.arrow:SetPoint("CENTER", 0, 6)
     navigation.arrow:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\RouteArrow.tga")
     navigation.arrow:SetSnapToPixelGrid(false)
     navigation.arrow:SetTexelSnappingBias(0)
+    navigation.routeTitle=label(navigation,"GameFontNormal",330)
+    navigation.routeTitle:SetPoint("BOTTOM",navigation,"TOP",0,0)
+    navigation.routeTitle:SetJustifyH("CENTER")
+    navigation.routeTitle:SetWordWrap(false)
+    navigation.routeTitle:SetShadowOffset(1,-1)
     navigation.detail = label(navigation, "GameFontHighlightLarge", 336)
     navigation.detail:SetPoint("BOTTOM", 0, 3)
     navigation.detail:SetJustifyH("CENTER")
@@ -6641,6 +6878,7 @@ local function createCompact()
         GameTooltip:SetText(L("Маршрут"))
         GameTooltip:AddLine(L("Стрелка исчезнет у цели. ЛКМ — скрыть раньше."), 0.83, 0.91, 0.93, true)
         if destination and not destination.manual and not planning.returning then
+            GameTooltip:AddLine(L("Shift + ПКМ — искать обход"),.48,1,.76)
             GameTooltip:AddLine(L(destination.direct and "ПКМ — вернуть маршрут" or "ПКМ — по прямой к цели"),.48,1,.76)
         end
         GameTooltip:AddLine(L("Shift + перетаскивание — переместить стрелку."), 0.85, 0.76, 0.59, true)
@@ -6677,7 +6915,12 @@ local function createCompact()
         if not destination then return end
         if button=="RightButton" and not destination.manual then
             GameTooltip_Hide()
-            addon.toggleDirect(destination)
+            if IsShiftKeyDown() and addon.BlockApproach then
+                local _,cont,world=playerLocation()
+                addon.BlockApproach(destination,cont,world)
+            else
+                addon.toggleDirect(destination)
+            end
             updateNavigation()
             return
         end
@@ -6716,6 +6959,21 @@ expandReview = function(nextMode)
     if not panel then createPanel() end
     panel:Show()
     if nextMode then setMode(nextMode) else render() end
+end
+
+SLASH_FQA2863A1="/fqa2863"
+SlashCmdList.FQA2863A=function()
+    local q=C_QuestLog
+    local guid=noSecret(UnitGUID("target"))
+    local npc=guid and guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    local obj=(q.GetQuestObjectives(2863) or {})[1]
+    local failed=q.IsFailed and noSecret(q.IsFailed(2863))
+    local progress=obj and noSecret(obj.numFulfilled)
+    print("FQA #2863  "..(failed and L("Задание провалено") or tostring(progress or "?").."/5")
+        .."  "..L("Осталось").." "..(planning.alphaTimer() or "?"))
+    print(L("Цель").." "..(npc or "?").."  /  "..L("Вожак стаи Древолапов").." 5258")
+    if IsInRaid and IsInRaid() then print(L("Проверь рейд и зачёт убийств")) end
+    if UnitIsTapDenied and noSecret(UnitIsTapDenied("target")) then print(L("Цель занята другим игроком")) end
 end
 
 SLASH_FQABAGS1="/fqabags"
@@ -6822,9 +7080,12 @@ events:SetScript("OnUpdate", function(_, delta)
         planning.markerClock=0
         local active=planning.activeGather()
         local sites=active and active.objectiveSpots and active.objectiveSpots.gatherSites
-        if sites then addon.gatherMarkers(sites,playerLocation())
+        local area=active and active.active and not active.ready and not active.leg and active.spot
+        if area and not (area.farmRadius or area.farmGroup or area.searchOnly
+            or (area.itemGoal and not area.site and area.approximate)) then area=nil end
+        if sites or area then addon.gatherMarkers(sites,area,playerLocation())
         elseif planning.hadSites then addon.gatherMarkers(nil) end
-        planning.hadSites=sites~=nil
+        planning.hadSites=not not (sites or area)
     end
     if not destination and not planning.trip and not (compact and compact:IsShown()) then return end
     if destination then
@@ -6854,7 +7115,7 @@ events:SetScript("OnUpdate", function(_, delta)
         planning.updateLocalRoutePosition()
     end
 end)
-for _, event in ipairs({"PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+for _, event in ipairs({"PLAYER_TARGET_CHANGED","PLAYER_REGEN_DISABLED","PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
     "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_FINISHED", "QUEST_GREETING", "QUEST_PROGRESS", "QUEST_COMPLETE",
     "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "QUEST_REMOVED", "ZONE_CHANGED_NEW_AREA", "GET_ITEM_INFO_RECEIVED",
     "AUCTION_HOUSE_SHOW", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
@@ -6971,6 +7232,10 @@ function planning.autoQuest(event)
 end
 
 events:SetScript("OnEvent", function(_, event, item)
+    if event=="PLAYER_TARGET_CHANGED" or event=="PLAYER_REGEN_DISABLED" then
+        if InCombatLockdown() or event=="PLAYER_REGEN_DISABLED" then planning.combatFocus() end
+        return
+    end
     if event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
         addon.gatherMarkers(nil)
         planning.refreshDeath()

@@ -681,6 +681,18 @@ assert(label=="183 м")
 distance=100
 updateNavigation()
 assert(label=="91 м" and navigation.point.yards==100)
+local original=destination
+distance=79
+destination={id=42,row={active=true},auto=true,map=1,
+    spot={world=CreateVector2D(0,0),map=1,continent=1,farmRadius=65},
+    turns={{world=CreateVector2D(130,0),continent=1,feature=0}}}
+addon.RoadGap=function(d,s,c) return not d.turns end
+updateNavigation()
+assert(not destination.turns and navigation.point.gap and label=="До края района  13 м",label)
+destination=original
+distance=100
+addon.RoadGap=nil
+updateNavigation()
 local oldMap=C_Map
 local dead,body=true,nil
 local saved=destination
@@ -761,6 +773,8 @@ local marks=addon.AtlasTurnLayout(manual,1418,638,410)
 assert(#marks==2 and marks[1].number==1 and marks[2].number==3)
 assert(#addon.AtlasTurnLayout(manual,1434,638,410)==0)
 assert(#nodes==15 and nodes[1].node==1)
+local trail={{personal=true,continent=0,world=v(60,40)}}
+assert(#addon.AtlasTurnLayout(trail,1418,638,410)==1)
 print("Atlas turn spacing, manual numbering and map boundaries OK")
 """)
 
@@ -805,6 +819,16 @@ for id,entries in pairs(planning.questDB.objectives) do
         end
     end
     local points=planning.objectiveLocations(id,{})
+    if id==82084 then
+        local found={}
+        for _,pt in ipairs(points) do
+            if pt.map==1444 then
+                assert(pt.npcID and pt.lootItem==221361)
+                found[pt.npcID]=pt.lootRate
+            end
+        end
+        assert(found[5245]:find("3/6") and found[5246]:find("2/7"))
+    end
     if id==2862 then
         assert(#points>0 and not points.gatherPath)
         for _,pt in ipairs(points) do assert(pt.lootItem==9237 and not pt.trials and not pt.npcID) end
@@ -1608,3 +1632,101 @@ ForeverQuestAdvisorDB=nil
 C_QuestLog=nil
 print("Per-mob loot, small samples, group, personal, language and live item checks OK")
 """)
+
+lua.execute("""
+local addon,state={},{}
+local shape="ROUND"
+local function GetMinimapShape()return shape end
+local C_Minimap={GetViewRadius=function()return 100 end}
+local function pos(n,e)return {GetXY=function()return n,-e end} end
+local Minimap={IsVisible=function()return true end,GetWidth=function()return 200 end,GetSize=function()return 200,200 end}
+function Minimap:CreateTexture()
+ return {ClearAllPoints=function()end, SetColorTexture=function()end,
+ SetPoint=function(self,_,_,_,x,y) self.x=x;self.y=y end,
+ SetSize=function(self,w,h)self.w=w;self.h=h end,
+ Show=function(self) self.shown=true end,Hide=function(self)self.shown=false end}
+end
+""" + mini[mini.index("local function searchDisk"):mini.index("local function followsAnchor")] + """
+local function check(area)
+ addon.gatherMarkers(nil,area,1444,1,pos(0,0))
+ local count=0
+ for _,tex in ipairs(state.searchDisk) do
+    if tex.shown then
+        count=count+1
+        local x,y=math.abs(tex.x)+tex.w/2,math.abs(tex.y)+tex.h/2
+        assert(x<=100 and y<=100 and (shape=="SQUARE" or x*x+y*y<=10000))
+    end
+ end
+ return count
+end
+local a={world=pos(0,115),map=1444,continent=1,farmRadius=45}
+assert(check(a)>0)
+shape="SQUARE"
+assert(check(a)>0)
+a.map=1445
+assert(check(a)==0)
+a.map=1444
+assert(check(a)>0 and check(nil)==0)
+print("Minimap quest disk, clipping, map change and cleanup OK")
+""")
+
+lua.execute("""
+local planning,SlashCmdList,lines={},{},{}
+local function L(x)return x end
+local function noSecret(x)return x end
+local function print(x)lines[#lines+1]=x end
+local function UnitGUID()return "Creature-0-1-2-3-5258-ABC" end
+local function UnitIsTapDenied()return true end
+local function IsInRaid()return true end
+local C_QuestLog={GetQuestTimers=function()return {{questID=2863,questTimer=185}} end,
+ GetQuestObjectives=function()return {{numFulfilled=0}} end}
+"""+part("function planning.alphaTimer()", "local function questInstructions")+part("SLASH_FQA2863A1=", "SLASH_FQABAGS1=")+"""
+SlashCmdList.FQA2863A()
+assert(lines[1]:find("0/5") and lines[1]:find("3:05") and lines[2]:find("5258") and #lines==4)
+C_QuestLog.GetQuestTimers=nil
+assert(not planning.alphaTimer())
+""")
+print("Quest 2863 timer, kill count, target, tap and raid checks OK")
+
+lua.execute("""
+local planning,compact={},{}
+local arrival,destination
+local function GetTime()return 110 end
+local function mapPoint(map,x,y,ctx)
+ return {map=map,x=x,y=y,measured=true,yards=0}
+end
+function planning.clearDestination()destination=nil end
+local tab,offset,ctx="now",0
+local function UnitGUID() return "Creature-0-1-2-3-5300-abc" end
+local function noSecret(x)return x end
+local function questContext() return ctx end
+local function drawCompact(route) assert(route[1].id==3128) end
+"""+part("function planning.workFocus","function planning.localQuests")+part("function planning.applyFocus","function planning.drawGuide")+part("function planning.combatFocus()", "local function refreshCompact()")+"""
+ctx={level=46,map=1444,point=CreateVector2D(.541,.688)}
+local p={index=3,map=1444,npcID=5300,done=8,farmGroup="3:item:9591",objective="8/20"}
+local q={active=true,id=3128,level=50,objectiveSpots={p}}
+local ogre={id=99,active=true}
+assert(not planning.workFocus({q},ctx,nil,95))
+compact.focus=planning.workFocus({q},ctx,5300,100)
+local route={ogre}
+destination={row=ogre,id=99,manual=true}
+assert(not planning.applyFocus(route,ctx) and route[1]==ogre)
+destination.manual=nil
+assert(not planning.applyFocus({{escort=true}},ctx))
+assert(planning.applyFocus(route,ctx) and route[1].id==3128 and not destination)
+assert(arrival==route[1] and math.abs(arrival.spot.x-54.1)<.01)
+p.done=9
+assert(planning.workFocus({q},ctx,nil,195).row.id==3128)
+assert(not planning.workFocus({q},ctx,nil,290))
+q.ready=true
+assert(not planning.workFocus({q},ctx,5300,291))
+q.ready=false
+compact.IsShown=function()return true end
+compact.body=compact
+compact.savedTabs={now={ogre}}
+compact.routeCandidates={q}
+destination={row=ogre,id=99}
+planning.combatFocus()
+assert(not destination and planning.guideID==3128)
+""")
+print("Feralas focus, progress, expiry, escort, manual route and completion OK")

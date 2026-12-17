@@ -113,7 +113,7 @@ local function addTargetDetails(tooltip, data)
             local progress=("%d/%d"):format(goal.count,goal.total)
             local target=objectiveName(goal.text)
             tooltip:AddDoubleLine(goal.title,progress,1,.78,.43,.62,.91,.78)
-            tooltip:AddDoubleLine(target or ("#"..goal.item),addon.LootGuide.rate(r),.86,.89,.93,1,.85,.55)
+            tooltip:AddDoubleLine(target or ("#"..goal.item),addon.LootGuide.rate(r,goal.quest,goal.item),.86,.89,.93,1,.85,.55)
             local mine=addon.LootGuide.mine(goal.quest,goal.item,creature)
             if mine then tooltip:AddDoubleLine(" ",mine,1,1,1,.62,.91,.78) end
         end

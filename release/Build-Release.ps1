@@ -14,7 +14,7 @@ if (-not (Select-String -LiteralPath $toc -Pattern '^## Interface:\s+16001\s*$' 
     throw 'Check the Forever interface number before publishing this build.'
 }
 
-$files = @("$addonName.toc", 'Localization.lua', 'WorldLandmarks.lua', 'Travel.lua', 'MapOverlays.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'LootData.lua', 'LootGuide.lua', 'Loot-LICENSE.txt', 'tools/import_loot.py', 'QuestRewards.lua', 'Farms.lua', 'Market.lua', 'Whispers.lua', 'WorldBuffs.lua', 'Damage.lua', 'Events.lua', 'Legacy.lua', 'Advisor.lua', 'Targets.lua',
+$files = @("$addonName.toc", 'Localization.lua', 'WorldLandmarks.lua', 'Travel.lua', 'MapOverlays.lua', 'Map.lua', 'Minimap.lua', 'QuestDB.lua', 'LootData.lua', 'LootGuide.lua', 'Loot-LICENSE.txt', 'tools/import_loot.py', 'QuestRewards.lua', 'Farms.lua', 'Market.lua', 'Whispers.lua', 'ChatMedia.lua', 'WorldBuffs.lua', 'Damage.lua', 'Events.lua', 'Legacy.lua', 'Advisor.lua', 'Targets.lua',
     'WinterSnow.tga', 'WinterForest.tga', 'WinterTrim.tga', 'WinterGift.tga', 'XPBadge.tga', 'RouteArrow.tga', 'AtlasParchment.tga', 'AtlasPlayer.tga',
     'AtlasQuestTurnIn.tga', 'AtlasQuestAvailable.tga', 'AtlasQuestActive.tga', 'AtlasPlayerPulse.tga', 'AtlasRouteRing.tga',
     'AtlasSearchArea.tga', 'AtlasObjectiveDot.tga', 'AtlasQuestBadge.tga', 'AtlasQuestBadgeSelected.tga',

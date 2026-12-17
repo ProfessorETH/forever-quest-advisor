@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<title>Forever Quest Advisor • Картинки</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#352519,#100f11 72%);color:#f5e8cf;font:16px/1.5 system-ui}main{width:min(92vw,570px);background:#201c1a;border:1px solid #69503a;padding:clamp(18px,4vw,36px);border-radius:16px;box-shadow:0 18px 70px #0007}small{color:#e2af6d;letter-spacing:3px;font-weight:600}h1{font:34px Georgia;margin:10px 0}p{color:#c7baac;margin:10px 0 20px}canvas{width:100%;background:#100f11;display:block;image-rendering:pixelated;border-radius:6px}select{width:100%;margin-bottom:14px}label,button,select{display:inline-block;font:600 15px system-ui;padding:13px;border:none;border-radius:6px;color:#fff4df;cursor:pointer;background:#58402a}button{background:#176256}button:disabled{opacity:.45}section{display:flex;gap:12px;margin:18px 0 8px}section>*{text-align:center;flex:1}output{color:#8ad9bb;font-size:14px}textarea{width:100%;background:#100f11;color:#ccc}kbd{color:#ffd59c}
+</style>
+<main><small>FOREVER QUEST ADVISOR</small><h1>Картинка для лички</h1>
+<p>Вставь картинку через <kbd>Ctrl + V</kbd> или выбери файл. Здесь видно, как она будет выглядеть в игре. Обработка идёт на твоём компьютере.</p>
+<select aria-label="Размер"><option value="2">Детально · 72 × 48</option><option value="1">Быстро · 36 × 24</option></select>
+<canvas width="36" height="24"></canvas>
+<section><label>Выбрать файл<input hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label><button disabled>Копировать код</button></section>
+<output>4096 цветов</output><textarea hidden readonly></textarea>
+<p>В WoW набери <kbd>/fqa chat</kbd>, открой личку, вставь код в строку сообщения. Проверь получателя и нажми «Отправить».</p></main>
+<script>
+const $=s=>document.querySelector(s),ctx=$("canvas").getContext("2d"),out=$("output"),btn=$("button"),area=$("textarea");
+const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+let generation=0,lastFile; $("select").onchange=()=>load(lastFile);
+async function load(file){
+ if(!file)return;lastFile=file;const factor=Number($("select").value),W=36*factor,H=24*factor;
+ const token=++generation;
+ area.hidden=true;area.value="";btn.disabled=true;
+ try{
+  const bmp=await createImageBitmap(file);
+  if(token!==generation){bmp.close();return}
+  ctx.canvas.width=W;ctx.canvas.height=H;const k=Math.min(W/bmp.width,H/bmp.height),w=bmp.width*k,h=bmp.height*k;
+  ctx.fillStyle="#111111";ctx.fillRect(0,0,W,H);ctx.imageSmoothingQuality="high";
+  ctx.drawImage(bmp,(W-w)/2,(H-h)/2,w,h);bmp.close();
+  const im=ctx.getImageData(0,0,W,H),d=im.data;
+  let code="FQAimg"+factor+":";
+  for(let i=0;i<d.length;i+=4){
+   let val=0;
+   for(let j=0;j<3;j++){const v=Math.round(d[i+j]/17);val=val*16+v;d[i+j]=v*17}
+   code+=alphabet[val>>6]+alphabet[val&63];
+  }
+  ctx.putImageData(im,0,0);area.value=code;btn.disabled=false;out.value="Превью готово. Скопируй код для WoW.";
+ }catch{out.value="Не удалось открыть изображение. Попробуй PNG или JPEG."}
+}
+window.onpaste=e=>{if(e.clipboardData.files.length){e.preventDefault();load(e.clipboardData.files[0])}};
+$("input").onchange=e=>load(e.target.files[0]);
+btn.onclick=async()=>{try{await navigator.clipboard.writeText(area.value);out.value="Код скопирован. Теперь открой личку в игре."}catch{area.hidden=false;area.select();out.value="Нажми Ctrl + C, чтобы скопировать код."}};
+ctx.fillStyle="#d6b17d";ctx.font="6px monospace";ctx.textAlign="center";ctx.fillText("Ctrl + V",18,14)
+</script></html>

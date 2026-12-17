@@ -39,7 +39,12 @@ local function observed(label,hits,n)
     return ("%s %d/%d "):format(label,hits,n)..L("мало данных")
 end
 
-function loot.rate(r)
+-- Forever Guide (EG Link, CC BY 4.0), https://guide.wow4ever.se/en/items/221361
+-- The Guide denominator differs from loot windows. Keep the two samples separate.
+local resinReports={[5245]="3/6",[5246]="2/7"}
+function loot.rate(r,id,item)
+    local report=id==82084 and item==221361 and resinReports[r[1]]
+    if report then return "Forever Guide "..report.." "..L("мало данных") end
     if r[3]>0 then return observed("Forever",r[2],r[3]) end
     if r[6] then return observed(L("В группе"),r[5],r[6]) end
     if r[4]>0 then return ("Classic %g%%"):format(r[4]) end
@@ -54,7 +59,7 @@ end
 
 function loot.details(id,item,r)
     local personal=loot.mine(id,item,r[1])
-    local rate=loot.rate(r)
+    local rate=loot.rate(r,id,item)
     if r[3]>0 and r[6] then rate=rate.."  "..observed(L("В группе"),r[5],r[6]) end
     return rate..(personal and ("  "..personal) or "")
 end
@@ -67,7 +72,7 @@ function loot.attach(point,id,item,npc)
     local r=npc and loot.find(id,item,npc)
     if r then
         point.lootKey=id..":"..item..":"..npc
-        point.lootRate=loot.rate(r)
+        point.lootRate=loot.rate(r,id,item)
         point.drops,point.trials=nil,nil
         if r[3]>=10 then point.drops,point.trials=r[2],r[3] end
         point.npc=L("Добыча: %s"):format(loot.name(npc))
@@ -86,7 +91,7 @@ function loot.preview(id,spot)
         end
     end
     r=r or rows[1]
-    return loot.name(r[1]).."  "..loot.rate(r)
+    return loot.name(r[1]).."  "..loot.rate(r,id,spot.lootItem)
 end
 
 -- No history is inferred from quest progress. Record only identified loot windows.
@@ -108,10 +113,15 @@ function loot.story(row)
                 local r=rows[i]
                 lines[#lines+1]=loot.name(r[1]).."  "..loot.details(row.id,e[4],r)
             end
+            if row.id==82084 and e[4]==221361 then
+                lines[#lines+1]=L("Ищи ос и рабочих на юго-востоке Фераласа. Данных для точного шанса мало.")
+            end
             if #rows>12 then lines[#lines+1]=L("Ещё %d. Наведи на моба для проверки."):format(#rows-12) end
         end
     end
     if #lines>0 then
-        return table.concat(lines,"\n").."\n"..L("Forever и личные данные — по обыскам. Classic — ориентир другой версии.")
+        local note=row.id==82084 and L("Forever Guide — сводка игроков. Твои данные — по обыскам.")
+            or L("Forever и личные данные — по обыскам. Classic — ориентир другой версии.")
+        return table.concat(lines,"\n").."\n"..note
     end
 end

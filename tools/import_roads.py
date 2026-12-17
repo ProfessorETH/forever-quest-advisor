@@ -1,4 +1,8 @@
-"""Run with the SkuDB/assets/routedata_global.lua file at the revision below."""
+"""Run from the addon root with four paths in order:
+SkuDB/assets/routedata_global.lua, SkuDB/assets/WotLK/creatures.lua,
+SkuDB/assets/WotLK/objects.lua from Duugu/Sku at the revision below,
+then AdventureGuideForever/Data/Geometry.lua. Python 3.10+.
+"""
 import re,sys,math
 from pathlib import Path
 src=Path(sys.argv[1]).read_text(encoding="utf-8")
@@ -46,6 +50,81 @@ for a in interior:
         if n[3]==0: nodes[b]=(*n[:3],5)
 keys=sorted(set(links).union(*links.values()))
 ids={k:i for i,k in enumerate(keys,1)}
+# Preserve short directed paths through unpositioned Sku references.
+# Reject bends, multi-level features, long spans and ambiguous detours.
+import heapq
+raw={int(a):{int(b):int(d) for b,d in re.findall(r'\[(\d+)\] = (\d+)',body)} for a,body in re.findall(r'^      \[(\d+)\] = \{(.*?)^      \},',src.split('   ["Links"] = {')[1],re.M|re.S)}
+extra=[]
+for a in nodes:
+    if nodes[a][3]: continue
+    heap=[(d,1,b) for b,d in raw.get(a,{}).items() if b not in nodes and d<=55]
+    heapq.heapify(heap)
+    seen={a}
+    while heap:
+        distance,hops,b=heapq.heappop(heap)
+        if b in seen: continue
+        seen.add(b)
+        if b in nodes:
+            if b in links.get(a,[]) or nodes[b][3] or nodes[b][0]!=nodes[a][0]: continue
+            span=math.dist(nodes[a][1:3],nodes[b][1:3])
+            if span<=55 and span<=distance+hops+.2 and (distance+hops+.2)**2-span**2<=256:
+                links.setdefault(a,[]).append(b)
+                extra.append((a,b))
+        elif hops<4:
+            for j,d in raw.get(b,{}).items():
+                if j not in seen and distance+d<=55: heapq.heappush(heap,(distance+d,hops+1,j))
+# Append newly recovered endpoints without renumbering existing roads.
+keys.extend(sorted({k for edge in extra for k in edge if k not in ids}))
+ids={k:i for i,k in enumerate(keys,1)}
+print("Restored directed approaches",len(extra))
+# Restore Sku spawn references using the same revision's WotLK assets.
+# Arguments after routedata_global.lua: creatures.lua objects.lua Geometry.lua.
+import hashlib
+area_map=dict(zip([14,215,17,141,148,331,406,400,405,357,15,440,16,361,490,1377,618,1637,1638,1657,85,130,28,139,267,36,45,3,4,46,51,1,12,41,10,38,44,33,8,40,11,1519,1537,1497],
+                  [1411,1412,1413,1438,1439,1440,1442,1441,1443,1444,1445,1446,1447,1448,1449,1451,1452,1454,1456,1457,1420,1421,1422,1423,1424,1416,1417,1418,1419,1428,1427,1426,1429,1430,1431,1432,1433,1434,1435,1436,1437,1453,1455,1458],strict=True))
+geometry={int(i):(int(c),*map(float,(x,y,w,h))) for i,c,x,y,w,h in re.findall(r'\[(\d+)\] = \{ name = ".*?", continent = (\d+), cx = ([\d.-]+), cy = ([\d.-]+), sx = ([\d.-]+), sy = ([\d.-]+)',Path(sys.argv[4]).read_text(encoding="utf8"))}
+# Mulgore has a different extent in the geometry export. Fit to 543
+# recorded short waypoint-to-spawn distances; retain per-edge checks below.
+geometry[1412]=(1,-1985.4,-520.83,5137.36,3424.91)
+refs={}
+for offset,file,digest in [(200000,sys.argv[2],"46645383181c60e458c068900bca9b7eb0c728f04d7e0f992f60ef99a1013221"),(500000,sys.argv[3],"198114643e88815fa89da08dfcf88e69781be2da0bcf9f4905c77a7ace877ade")]:
+    data=Path(file).read_bytes()
+    assert hashlib.sha256(data).hexdigest()==digest
+    for line in data.decode("utf8").splitlines():
+        obj=re.match(r"^\s*\[(\d+)\] = \{",line)
+        if not obj or "={{" not in line: continue
+        for area,points in re.findall(r"\[(\d+)\]=\{((?:\{[\d.]+,[\d.]+\},?)+)\}",line):
+            area=int(area)
+            if area_map.get(area) not in geometry: continue
+            c,x,y,w,h=geometry[area_map[area]]
+            for index,(u,v) in enumerate(re.findall(r"\{([\d.]+),([\d.]+)\}",points),1):
+                key=(index<<38)+(area<<20)+offset+int(obj[1])
+                if key in raw and key not in nodes and 0<float(u)<100 and 0<float(v)<100:
+                    refs[key]=(c,round(x+(.5-float(v)/100)*h,1),round(y+(.5-float(u)/100)*w,1),0)
+# Require recorded edges, matching distance and a connection to an
+# existing surface trail. Never splice by geographic proximity.
+candidates=nodes|refs
+queue=list(keys)
+visited=set(queue)
+restored=0
+for a in queue:
+    if candidates[a][3]!=0: continue
+    for b,d in raw.get(a,{}).items():
+        if b not in candidates or (a not in refs and b not in refs): continue
+        left,right=candidates[a],candidates[b]
+        if right[3]!=0 or left[0]!=right[0] or areas.get(b,(b>>20)%262144)!=areas[a]: continue
+        span=math.dist(left[1:3],right[1:3])
+        if not 1<=span<=120 or not -.4<=span-d<=1.4: continue
+        if b not in visited:
+            visited.add(b)
+            queue.append(b)
+            nodes[b]=right
+            areas[b]=areas[a]
+            keys.append(b)
+            ids[b]=len(keys)
+        links.setdefault(a,[]).append(b)
+        restored+=1
+print("Spawn links",restored)
 # Named points miss several borders. Use only short reciprocal links
 # between these surveyed outdoor areas. Exclude ambiguous multi-level areas.
 border_maps={85:1420,130:1421,28:1422,139:1423,267:1424,46:1428,44:1433,1497:1458}
@@ -76,7 +155,8 @@ assert len(keys)>10000
 with open("Roads.lua","w",encoding="utf8") as f:
     print("""-- Sku contributors, GPL-3.0, see Roads-LICENSE.txt
 -- https://github.com/Duugu/Sku/blob/88d85f3b7a1c6982969a80b4e7ee921ba34f6ea6/SkuDB/assets/routedata_global.lua
--- Modified 2026-12-16 by Forever Quest Advisor. Filtered, rounded, classified and reindexed.
+-- Spawn references from SkuDB/assets/WotLK/creatures.lua and objects.lua at the same revision.
+-- Modified 2026-12-18 by Forever Quest Advisor. Filtered, rounded, classified and reindexed.
 -- continent, north, west, feature, directed neighbors
 local _,addon=...
 addon.roads={""",file=f)
@@ -115,7 +195,7 @@ outside=set(keys).difference(*main.values())
 print("Areas, outside primary components",len(set(areas.values())),len(outside))
 with open("docs/road-audit.md","w",encoding="utf8") as f:
     print("# Sku road coverage\n",file=f)
-    print(f"{len(keys)} connected nodes, {sum(map(len,links.values()))} directed links. {len(outside)} nodes outside the largest weak component per continent. Source area IDs include subzones. Elevation, collision and unrecorded entrances are unknown. Approaches are inferred.\n",file=f)
+    print(f"{len(keys)} connected nodes, {sum(map(len,links.values()))} directed links. {len(outside)} nodes outside the largest weak component per continent. {restored} links use distance-checked spawn coordinates from SkuDB/assets/WotLK/creatures.lua and objects.lua. Source area IDs include subzones. Elevation, collision and unrecorded entrances are unknown. Approaches are inferred. {len(extra)} links contract short directed chains through references without positions.\n",file=f)
     print("|Area ID|Nodes|Outside|Cave gates|Passages|Interior|Instances|Approaches|\n|---|---|---|---|---|---|---|---|",file=f)
     for area in sorted(set(areas.values())):
         group={k for k in keys if areas[k]==area}

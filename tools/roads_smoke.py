@@ -55,6 +55,21 @@ for id,p in ipairs(a.roads) do
 end
 print("Verified real routes",n)
 assert(n>60)
+local db={}
+assert(loadfile("QuestDB.lua"))("",db)
+local maps,areas,samples={},0,0
+for _,entries in pairs(db.questDB.objectives) do
+ for _,e in ipairs(entries) do
+    for _,p in ipairs(e[5]) do
+        local s={map=p[1],x=p[2]/100,y=p[3]/100}
+        assert(a.RoadGap({spot=s},s,{yards=150}))
+        if not maps[s.map] then maps[s.map]=true;areas=areas+1 end
+        samples=samples+1
+    end
+ end
+end
+assert(areas>20)
+print("Unmapped approach guard: maps and objective positions",areas,samples)
 local incoming={}
 for i,p in ipairs(a.roads) do
  for k=5,#p do
@@ -63,6 +78,25 @@ for i,p in ipairs(a.roads) do
     table.insert(incoming[j],i)
  end
 end
+local links=0
+for id,p in ipairs(a.roads) do
+    for k=5,#p do
+        local q=a.roads[p[k]]
+        assert(q and q[1]==p[1] and (p[2]-q[2])^2+(p[3]-q[3])^2<=350^2,id)
+        local dx,dy=q[2]-p[2],q[3]-p[3]
+        local d=math.sqrt(dx*dx+dy*dy)
+        local spot={from=CreateVector2D(p[2],p[3]),world=CreateVector2D(q[2],q[3])}
+        local route={turns={spot},auto=true}
+        if d>76 then
+            assert(not a.RoadGap(route,spot,{yards=d/2,north=dx/2,east=-dy/2}))
+            assert(a.RoadGap(route,spot,{yards=d/2+40,north=dx/2-40*dy/d,east=-dy/2-40*dx/d}))
+        end
+        assert(a.RoadGap({},spot,{yards=100}))
+        assert(not a.RoadGap({direct=true},spot,{yards=100}))
+        links=links+1
+    end
+end
+print("Map nodes and links checked",#a.roads,links)
 local tested,short,total=0,0,0
 for id,q in ipairs(a.roads) do
  if q[4]==1 or q[4]==2 or q[4]==4 then
@@ -91,7 +125,15 @@ for id,q in ipairs(a.roads) do
         end
         idx=idx+1
     end
-    if not queue[idx] then short=short+1 end
+    if not queue[idx] then
+        local approach=incoming[id]
+        assert(approach and #approach>0)
+        for _,j in ipairs(approach) do
+            local entry=a.roads[j]
+            assert((q[2]-entry[2])^2+(q[3]-entry[3])^2<40^2)
+        end
+        short=short+1
+    end
  end
 end
 assert(tested>0 and tested+short==total)
@@ -109,6 +151,27 @@ a.AutoRoad(target,1,CreateVector2D(0,0))
 a.AutoRoad(target,1,CreateVector2D(0,90))
 assert(not target.turns and not target.auto,"stale path survived deviation")
 print("Road endpoint and deviation OK")
+local b={roads={{1,0,0,0,2},{1,90,0,0,3},{1,180,0,0},{1,405,0,0}}}
+function b.CurrentRoad() return true end
+assert(loadfile("RoadGuide.lua"))("",b)
+local d={spot={world=CreateVector2D(405,0),continent=1}}
+b.AutoRoad(d,1,CreateVector2D(0,0))
+assert(d.turns and d.turns[3].partial and d.turns[3].node==3)
+d.turns=nil
+assert(b.RoadGap(d,d.spot,{yards=225}))
+b.roads[4][4]=1
+local cave={spot=d.spot}
+b.AutoRoad(cave,1,CreateVector2D(0,0))
+assert(not cave.turns)
+local c={roads={{1,0,0,0,2},{1,-90,0,0,1},{1,90,25,0,4},{1,180,25,0,3}}}
+function c.CurrentRoad()return true end
+assert(loadfile("RoadGuide.lua"))("",c)
+local alt={spot=d.spot}
+c.AutoRoad(alt,1,CreateVector2D(0,0))
+assert(alt.turns[1].marker and alt.turns[1].node==3)
+assert(c.RoadGap(alt,alt.turns[1],{yards=11}))
+assert(not c.PassedRoadTurn(alt,{yards=11}))
+print("Disconnected trail ends before gap and preserves cave guard OK")
 """)
 
 lua.execute('''
@@ -129,3 +192,164 @@ a.toggleDirect(dest)
 assert(not dest.direct)
 print("Shortcut rejoin, cave guard and direct mode OK")
 ''')
+
+lua.execute('''
+local a={roads={{1,0,0,0,2},{1,90,0,0,3},{1,90,90,0}}}
+function a.CurrentRoad()return true end
+assert(loadfile("RoadGuide.lua"))("",a)
+local dest={spot={world=CreateVector2D(90,90),continent=1}}
+a.AutoRoad(dest,1,CreateVector2D(0,0))
+assert(dest.turns[2].bend)
+table.remove(dest.turns,1)
+assert(not a.PassedRoadTurn(dest,{yards=12,north=12,east=0}))
+assert(a.PassedRoadTurn(dest,{yards=6,north=6,east=0}))
+assert(a.PassedRoadTurn(dest,{yards=15,north=0,east=15}))
+print("Sharp terrain turn and outgoing corridor OK")
+''')
+
+lua.execute("""
+local clock,speed,combat,facing=0,7,false,0
+GetTime=function()return clock end
+GetPlayerFacing=function()return facing end
+GetUnitSpeed=function()return speed end
+InCombatLockdown=function()return combat end
+for cont=0,1 do
+ local a={roads={{cont,0,0,0,2,3},{cont,100,0,0},{cont,0,40,0,4},{cont,100,40,0,2}}}
+ function a.CurrentRoad()return true end
+ assert(loadfile("RoadGuide.lua"))("",a)
+ local d={spot={world=CreateVector2D(100,0),continent=cont}}
+ local function wait(seconds)
+    for i=1,seconds*4 do
+        clock=clock+.25
+        a.AutoRoad(d,cont,CreateVector2D(0,0))
+        if d.turns and d.turns[1].node==1 then table.remove(d.turns,1) end
+    end
+ end
+ speed=0;wait(4);assert(not d.blocks and d.turns[1].node==2)
+ speed=7;combat=true;wait(4);assert(not d.blocks)
+ combat=false;facing=math.pi;wait(4);assert(not d.blocks)
+ facing=0;wait(4)
+ assert(d.blocks and d.turns[1].node==3,"must use alternate path")
+ assert(a.RoadObstructed(d,CreateVector2D(0,0),d.spot))
+ assert(not a.RoadObstructed(d,CreateVector2D(0,0),d.turns[1]))
+ clock=clock+61;wait(1);assert(not d.blocks)
+ for i=#a.roads,1,-1 do a.roads[i]=nil end
+ local empty={spot=d.spot}
+ d=empty;wait(4)
+ assert(d.blocks and not d.turns and a.RoadObstructed(d,CreateVector2D(0,0),d.spot))
+ assert(not a.RoadObstructed(d,CreateVector2D(0,20),d.spot))
+ a.toggleDirect(d);assert(not d.blocks)
+ d.manual=true;d.direct=nil;wait(4);assert(not d.blocks)
+ GetBindingKey=function()return "W" end
+ IsKeyDown=function(key)return key=="W" end
+ d.manual=nil;speed=0
+ GetCurrentKeyBoardFocus=function()return true end
+ wait(4);assert(not d.blocks)
+ GetCurrentKeyBoardFocus=nil
+ wait(4);assert(d.blocks)
+ IsKeyDown=nil;GetBindingKey=nil
+end
+print("Obstruction, reroute, cooldown, manual route and empty graph on both continents OK")
+""")
+
+lua.execute("""
+local a={}
+assert(loadfile("Roads.lua"))("",a)
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+C_Timer={After=function(t,f)f()end}
+local function pos(x,y)return CreateVector2D(-2366.65-y*46.333,5441.7-x*69.5) end
+local d={spot={map=1444,x=64,y=68.6,world=pos(64,68.6),continent=1}}
+local function gate(x,y)return a.HighWilderness(d,1444,CreateVector2D(x/100,y/100)) end
+local x,y=gate(67.7,60.3)
+assert(x==61.8 and y==54)
+d.approach={world=pos(x,y),continent=1}
+a.AutoRoad(d,1,pos(67.7,60.3))
+assert(d.turns and #d.turns>20)
+local first=d.turns[1].world
+local n,w=first:GetXY()
+local px,py=pos(67.7,60.3):GetXY()
+assert(n>px and w<py)
+assert(gate(68,50.1)==61.8 and gate(63.8,50.7)==61.8)
+assert(gate(61.8,54)==60.8 and gate(60.8,57.1)==60.2)
+assert(gate(60.2,59.7)==59.8 and not gate(59.8,63.2))
+d.direct=true
+assert(not gate(67.7,60.3))
+print("Feralas 67.7/60.3 to 64/68.6 via northern road OK",#d.turns)
+""")
+
+lua.execute("""
+local a={roads={}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+local now=0
+GetTime=function()return now end
+GetUnitSpeed=nil
+ForeverQuestAdvisorDB={}
+local function trip(map)
+ return {map=map,spot={map=map,continent=1,world=CreateVector2D(100,0)}}
+end
+local function move(d,x,y)
+ now=now+.5
+ local p=CreateVector2D(x,y)
+ a.AutoRoad(d,1,p)
+ return p
+end
+local d=trip(1444)
+for x=0,80,5 do move(d,x,0) end
+assert(not ForeverQuestAdvisorDB.localTrails)
+a.SaveApproach(d,1,CreateVector2D(80,0))
+assert(#ForeverQuestAdvisorDB.localTrails==1)
+local again=trip(1444)
+move(again,5,0)
+assert(again.turns and again.turns[1].personal and again.turns[1].from)
+local other=trip(1443)
+move(other,5,0);assert(not other.turns)
+for x=10,40,5 do move(other,x,0) end
+move(other,80,0)
+a.SaveApproach(other,1,CreateVector2D(80,0))
+assert(#ForeverQuestAdvisorDB.localTrails==1)
+for _,api in ipairs({"IsFlying","UnitOnTaxi","IsFalling","IsSwimming","UnitIsDeadOrGhost"}) do
+ _G[api]=function()return true end
+ local invalid=trip(1443)
+ for x=0,80,5 do move(invalid,x,0) end
+ a.SaveApproach(invalid,1,CreateVector2D(80,0))
+ assert(#ForeverQuestAdvisorDB.localTrails==1)
+ _G[api]=nil
+end
+print("Personal approach completion, reuse, zone isolation, teleport and excluded movement OK")
+""")
+
+lua.execute("""
+local a={roads={{1,0,0,0,2},{1,90,0,0,3},{1,180,0,0}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+function a.UseFarmApproach(d,s)d.spot=s;return true end
+local function spot(x,y,npc)
+ return {map=1444,continent=1,world=CreateVector2D(x,y),npcID=npc,farmGroup="1:monster:5300",farmRadius=65}
+end
+local camp=spot(180,0,5300)
+local d={spot=spot(0,480,5300),row={objectiveSpots={spot(175,0,5304),camp}}}
+a.AutoRoad(d,1,CreateVector2D(0,0))
+assert(d.turns and d.turns[#d.turns].node==3 and d.spot==camp)
+print("Same mob reachable camp and wrong NPC rejection OK")
+""")
+
+lua.execute("""
+local a={roads={{1,0,0,0,2},{1,35,0,0},{1,450,0,5}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+for i,dir in ipairs({"С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"}) do
+ local angle=(i-1)*math.pi/4
+ assert(a.RoadBearing({north=math.cos(angle),east=math.sin(angle)})==dir)
+end
+assert(not a.RoadBearing({north=0,east=0}))
+local d={spot={world=CreateVector2D(450,0),continent=1}}
+a.AutoRoad(d,1,CreateVector2D(0,0))
+assert(#d.turns==2 and d.turns[2].partial and d.turns[2].node==2)
+a.roads[1][5]=nil
+local gap={spot=d.spot}
+a.AutoRoad(gap,1,CreateVector2D(0,0))
+assert(not gap.turns and a.RoadGap(gap,gap.spot,{yards=450}))
+print("Eight bearings, partial approach and disconnected cliff OK")
+""")

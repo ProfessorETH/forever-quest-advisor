@@ -338,17 +338,22 @@ print("Star Belt, missing equipped data and fire downgrade OK")
 """)
 lua.execute("""
 local methods={}
-local mt={__index=function(_,key) return methods[key] or function() end end}
+local mt={__index=function(_,key) if key=="who" or key=="image" or key=="tiles" then return nil end; return methods[key] or function() end end}
 local widgets={}
 function CreateFrame(kind,name,parent)
     local f=setmetatable({kind=kind,scripts={},visible=true,value=""},mt)
     widgets[#widgets+1]=f
     return f
 end
+function methods:SetShown(v) self.visible=v end
+function methods:SetWidth(v) self.width=v end
+function methods:SetSize(w,h) self.width=w;self.height=h end
+function methods:SetPoint(...) self.anchor={...} end
 function methods:CreateTexture() return CreateFrame("texture") end
 function methods:CreateFontString() return CreateFrame("font") end
 function methods:SetScript(k,v) self.scripts[k]=v end
 function methods:SetText(v) self.value=v; if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end end
+function methods:GetFrameLevel() return 1 end
 function methods:GetText() return self.value end
 function methods:Show() self.visible=true; if self.scripts.OnShow then self.scripts.OnShow(self) end end
 function methods:Hide() self.visible=false; if self.scripts.OnHide then self.scripts.OnHide(self) end end
@@ -364,6 +369,7 @@ end
 C_ChatInfo={SendChatMessage=function(body,kind,_,name) assert(body=="hello" and kind=="WHISPER" and name=="Alex");sent=true end}
 """)
 lua.execute(Path("Whispers.lua").read_text(encoding="utf-8"),"FQA",lua.globals().addon)
+lua.execute(Path("ChatMedia.lua").read_text(encoding="utf-8"),"FQA",lua.globals().addon)
 lua.execute("""
 local w=addon.Whispers
 local roster={{name="Zoe",connected=false},{name="Ray",connected=true,area="Durotar"}}
@@ -396,12 +402,39 @@ GetChannelList=function() return 1,"General",false,2,"Trade",false end
 w.refreshRooms()
 w.showRooms=true
 w.selectName("#CHANNEL/Trade")
-w.receive(nil,"CHAT_MSG_CHANNEL","hello","Bob",nil,nil,nil,nil,nil,2)
+w.receive(nil,"CHAT_MSG_CHANNEL","missing channel","Bob")
+for key,thread in pairs(w.threads) do if key:sub(1,1)=="#" then assert(#thread.messages==0) end end
+local timer=C_Timer
+C_Timer=nil
+GetPlayerInfoByGUID=function(guid) if guid=="Player-42" then return "Mage","MAGE" end end
+RAID_CLASS_COLORS={MAGE={r=.25,g=.78,b=.92}}
+CLASS_ICON_TCOORDS={MAGE={0,.25,0,.25}}
+w.receive(nil,"CHAT_MSG_CHANNEL","hello","Bob",nil,nil,nil,nil,nil,2,nil,nil,nil,"Player-42")
+assert(w.threads[w.active].messages[1].class=="MAGE")
+entry:SetText("draft")
+w.frame.scripts.OnSizeChanged(w.frame,1100,820)
+assert(w.active=="#CHANNEL/Trade" and entry:GetText()=="draft")
+assert(entry.width==479 and entry.anchor[1]=="BOTTOMLEFT")
+assert(ForeverQuestAdvisorDB.chatSize.width==1100 and ForeverQuestAdvisorDB.chatSize.height==820)
+local flush
+C_Timer={After=function(t,cb) assert(not flush and t==.05);flush=cb end}
+for i=1,20 do w.receive(nil,"CHAT_MSG_CHANNEL","burst"..i,"Ray",nil,nil,nil,nil,nil,2) end
+assert(w.queued and flush)
+flush()
+assert(not w.queued and w.threads[w.active].messages[21].text=="burst20" and entry:GetText()=="draft")
+C_Timer=timer
+w.frame.scripts.OnSizeChanged(w.frame,710,462)
+assert(entry.width==309 and entry:GetText()=="draft")
+entry:SetText("")
 assert(w.threads[w.active].messages[1].sender=="Bob")
 local kind,id=w.destination(w.active)
 assert(kind=="CHANNEL" and id==2)
 GetChannelList=function() return 2,"General",false end
 assert(not w.destination(w.active))
+w.receive(nil,"CHAT_MSG_CHANNEL","late","Bob",nil,nil,nil,nil,nil,2,"Trade")
+assert(w.threads["#CHANNEL/Trade"].messages[21].text=="burst20")
+w.receive(nil,"CHAT_MSG_CHANNEL","live","Bob",nil,nil,nil,nil,nil,2,"General")
+assert(w.threads["#CHANNEL/General"].messages[1].text=="live")
 ForeverQuestAdvisorDB.hiddenChats={["#GUILD"]=true}
 w.receive(nil,"CHAT_MSG_GUILD","test","Bob")
 assert(not w.threads["#GUILD"])
@@ -424,5 +457,113 @@ assert(not card:IsShown() and w.threads.Alex.unread==1)
 w.receive(nil,"CHAT_MSG_WHISPER","again","Alex")
 card.scripts.OnClick(card,"LeftButton")
 assert(w.frame:IsShown() and w.active=="Alex" and w.threads.Alex.unread==0)
+assert(w.quote({text="|cfffffffftest|r"}):find("test"))
+local db=ForeverQuestAdvisorDB
+db.keepWhispers=false
+w.archive()
+assert(not db.messageArchive)
+db.keepWhispers=true
+w.archive()
+local old,order=w.threads,w.order
+w.threads,w.order={},{}
+w.restore()
+assert(w.threads.Alex.messages[#w.threads.Alex.messages].text=="again")
+w.threads,w.order=old,order
 print("Whisper notifications, dismissal, timeout and direct opening OK")
+""")
+
+lua.execute("""
+local w=addon.Whispers
+ForeverQuestAdvisorDB.whispers=true
+w.frame:Hide()
+local now=1000
+local function GetTime() return now end
+local function GetServerTime() return now end
+local function GetNormalizedRealmName() return "Realm" end
+local sent,after={},{}
+local C_ChatInfo={RegisterAddonMessagePrefix=function() return true end,
+    SendAddonMessage=function(tag,body,channel,target)
+        assert(channel=="WHISPER" and #body<=240 and tag=="FQAPic1")
+        sent[#sent+1]=body
+        return true
+    end}
+local C_Timer={After=function(t,f) after[#after+1]={t,f} end}
+local function run(...)
+""" + Path("ChatMedia.lua").read_text(encoding="utf8") + """
+events.scripts.OnEvent(events,"PLAYER_LOGIN")
+assert(not send("#GUILD",{icon=1}))
+local data=("A_"):rep(864)
+assert(valid(data) and not valid("bad"))
+assert(send("Alice",{data=data}))
+local id=sent[1]:sub(3)
+receive("R:"..id,"Other")
+assert(#sent==1)
+receive("R:"..id,"Alice-Realm")
+for _,job in ipairs(after) do if job[1]<5 then job[2]() end end
+assert(#sent==9)
+for i=9,2,-1 do receive(sent[i],"Bob-Realm") end
+assert(not w.threads.Bob)
+receive(sent[1],"Bob-Realm")
+for i=9,2,-1 do receive(sent[i],"Bob-Realm") end
+assert(w.threads.Bob.messages[1].media.data==data)
+assert(sent[#sent]=="A:"..id)
+receive(sent[#sent],"Alice-Realm")
+assert(w.threads.Alice.messages[1].media.data==data and w.threads.Alice.messages[1].mine)
+receive("S:44:999","Ann")
+assert(not w.threads.Ann)
+receive("S:44:3","Ann")
+assert(w.threads.Ann.messages[1].media.icon==3)
+local frame=CreateFrame("Frame")
+frame.tiles={}
+paint(frame,data,36,24,10)
+assert(#frame.tiles==864)
+now=now+100
+local hd=data:rep(4)
+local start=#sent+1
+after={}
+assert(send("Alice",{data=hd}))
+local tag=sent[start]:sub(3)
+assert(sent[start]:sub(1,2)=="H:")
+receive("R:"..tag,"Alice")
+for _,job in ipairs(after) do if job[1]<5 then job[2]() end end
+assert(#sent==start+32)
+receive(sent[start],"Cara")
+for i=start+32,start+1,-1 do receive(sent[i],"Cara") end
+assert(w.threads.Cara.messages[1].media.data==hd)
+receive(sent[#sent],"Alice")
+assert(w.threads.Alice.messages[2].media.data==hd)
+paint(frame,hd,72,48,5)
+paint(frame,data,36,24,10)
+assert(not frame.tiles[865]:IsShown())
+end
+run("FQA",addon)
+print("Image packets, private recipient, out-of-order assembly, sticker IDs and confirmation OK")
+""")
+
+# Exercise the actual resize handler with lightweight widget doubles.
+layout_source=Path("Whispers.lua").read_text(encoding="utf-8").split("    layout=function(_,w,h)",1)[1].split('    f:SetScript("OnSizeChanged"',1)[0]
+lua.execute("""
+local function widget()
+ return {SetWidth=function(self,w) self.w=w end,SetHeight=function(self,h) self.h=h end,
+ SetSize=function(self,w,h) self.w,self.h=w,h end,SetShown=function(self,v) self.visible=v end,
+ SetColorTexture=function() end,IsShown=function()return true end}
+end
+local f,details,profile,entry,scroll,content,empty=widget(),widget(),{bg=widget()},widget(),widget(),widget(),widget()
+local topLine,baseline,divider,rule,title,presence=widget(),widget(),widget(),widget(),widget(),widget()
+local width,height,rows,rail,people,ForeverQuestAdvisorDB,media=0,0,0,0,{},{}
+local function anchor()end
+local chat={atEnd=function()return false end,draw=function(bottom)assert(not bottom)end,list=function()end}
+local layout=function(_,w,h)
+"""+layout_source+"""
+for _,w in ipairs({710,929,930,1400,710}) do
+ for _,h in ipairs({462,932}) do
+  layout(f,w,h)
+  assert(details.visible==(w>=930) and scroll.w==content.w and scroll.h==h-101)
+  assert(entry.w>300 and empty.w>0 and ForeverQuestAdvisorDB.chatSize.width==w)
+ end
+end
+ForeverQuestAdvisorDB.hideProfile=true
+layout(f,1020,590)
+assert(not details.visible and rail==0)
+print("Chat resize, profile threshold, saved dimensions and scroll state OK")
 """)

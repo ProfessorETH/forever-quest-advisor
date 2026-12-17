@@ -11,7 +11,7 @@ function addon.routeOffset(bearing,width,height,square)
     return x*scale*(width/2-14),y*scale*(height/2-14)
 end
 
-function addon.minimapDirection(bearing,relative,delta)
+function addon.minimapDirection(bearing,relative,delta,gap)
     local pin=state.routePin
     if not bearing or not Minimap or not Minimap:IsVisible() then
         if pin then pin:Hide() end
@@ -26,6 +26,13 @@ function addon.minimapDirection(bearing,relative,delta)
         pin.icon=pin:CreateTexture(nil,"OVERLAY")
         pin.icon:SetAllPoints()
         pin.icon:SetTexture("Interface\\AddOns\\ForeverQuestAdvisor\\RouteArrow.tga")
+    end
+    if pin.gap~=gap then
+        pin.gap=gap
+        pin.icon:SetTexture("Interface\\AddOns\\ForeverQuestAdvisor\\"..(gap and "AtlasObjectiveDot.tga" or "RouteArrow.tga"))
+        pin.icon:SetVertexColor(1,gap and .8 or 1,gap and .32 or 1)
+        pin:SetSize(gap and 15 or 24,gap and 15 or 24)
+        pin.angle=nil
     end
     pin.elapsed=(pin.elapsed or 0)+(delta or 0)
     if pin:IsShown() and pin.angle and pin.elapsed<.05 then return end
@@ -54,13 +61,57 @@ function addon.gatherOffset(north,east,angle,radius,w,h,square)
     return x*w/2,y*h/2
 end
 
-function addon.gatherMarkers(sites,map,continent,world)
+-- Clip the search disk to the minimap, even when its centre is off screen.
+local function searchDisk(cx,cy,r,w,h,square)
+    local pool=state.searchDisk or {}
+    state.searchDisk=pool
+    local used=0
+    local function draw(x,y,width,height,edge)
+        used=used+1
+        local tex=pool[used]
+        if not tex then
+            tex=Minimap:CreateTexture(nil,"ARTWORK")
+            pool[used]=tex
+        end
+        tex:ClearAllPoints()
+        tex:SetPoint("CENTER",Minimap,"CENTER",x*w/2,y*h/2)
+        tex:SetSize(width,height)
+        tex:SetColorTexture(.15,.87,1,edge and .82 or .13)
+        tex:Show()
+    end
+    if r then
+        local limit=1-10/math.min(w,h)
+        local bottom,top=math.max(-limit,cy-r),math.min(limit,cy+r)
+        if top>bottom and math.abs(cx)<limit+r then
+            local step=(top-bottom)/40
+            for i=1,40 do
+                local y=bottom+(i-.5)*step
+                local half=math.sqrt(math.max(0,r*r-(y-cy)^2))
+                local cut=square and limit or math.sqrt(math.max(0,limit^2-(math.abs(y)+step/2)^2))
+                local left,right=math.max(cx-half,-cut),math.min(cx+half,cut)
+                if right>left then draw((left+right)/2,y,(right-left)*w/2,step*h/2) end
+            end
+            local dots=math.min(96,math.max(16,math.floor(math.pi*r*w/8)))
+            for i=1,dots do
+                local angle=2*math.pi*i/dots
+                local x,y=cx+r*math.cos(angle),cy+r*math.sin(angle)
+                if square or x*x+y*y<=limit^2 then
+                    if math.max(math.abs(x),math.abs(y))<=limit then draw(x,y,2,2,true) end
+                end
+            end
+        end
+    end
+    for i=used+1,#pool do pool[i]:Hide() end
+end
+
+function addon.gatherMarkers(sites,area,map,continent,world)
     local pool=state.sites
-    if not pool and not sites then return end
+    if not pool and not sites and not area then return end
+    local drawn=false
     pool=pool or {}
     state.sites=pool
     local count=0
-    if sites and world and Minimap and Minimap:IsVisible() and Minimap:GetWidth()>20 then
+    if (sites or area) and world and Minimap and Minimap:IsVisible() and Minimap:GetWidth()>20 then
         local n,e=world:GetXY()
         local w,h=Minimap:GetSize()
         local square=GetMinimapShape and GetMinimapShape()=="SQUARE"
@@ -74,7 +125,17 @@ function addon.gatherMarkers(sites,map,continent,world)
         end
         local function safe(v) return type(v)=="number" and not (issecretvalue and issecretvalue(v)) end
         if safe(n) and safe(e) and safe(radius) and radius>0 and safe(angle) then
-            for _,p in ipairs(sites) do
+            if area and area.world and area.map==map and area.continent==continent then
+                local a,b=area.world:GetXY()
+                if safe(a) and safe(b) then
+                    local north,east=a-n,e-b
+                    searchDisk((east*math.cos(angle)+north*math.sin(angle))/radius,
+                        (north*math.cos(angle)-east*math.sin(angle))/radius,
+                        (area.farmRadius or 45)/radius,w,h,square)
+                    drawn=true
+                end
+            end
+            for _,p in ipairs(sites or {}) do
                 if p.world and p.map==map and p.continent==continent then
                     local a,b=p.world:GetXY()
                     if safe(a) and safe(b) then
@@ -100,6 +161,7 @@ function addon.gatherMarkers(sites,map,continent,world)
             end
         end
     end
+    if not drawn and state.searchDisk then searchDisk() end
     for i=count+1,#pool do pool[i]:Hide() end
 end
 
