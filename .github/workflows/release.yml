@@ -27,6 +27,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/market_chat_smoke.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/legacy_smoke.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/roads_smoke.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/workshop_smoke.py

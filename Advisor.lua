@@ -264,6 +264,7 @@ local function playerRole()
     local manual = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.gearRole
     return manual or characterProfile.role, characterProfile
 end
+if addon and addon.Legacy then addon.Legacy.profile=playerRole end
 local ROW_COUNT = 8
 local reloadingItems = {}
 
@@ -3063,6 +3064,7 @@ local function createPanel()
     end)
     languageButton:SetPoint("RIGHT", atlas, "LEFT", -6, 0)
     if addon.Events then addon.Events.attach(panel,header,languageButton,control,label,surface) end
+    if addon.Legacy then addon.Legacy.attach(panel,header,languageButton,control) end
     languageButton.label:SetPoint("CENTER", -5, 0)
     for i, tilt in ipairs({-math.pi / 4, math.pi / 4}) do
         local mark = languageButton:CreateTexture(nil, "ARTWORK")
@@ -3545,6 +3547,7 @@ local function createPanel()
         title:SetText(L("Куда дальше"))
         languageButton.label:SetText(addon.GetLanguage().badge)
         if addon.Events and addon.Events.reload then addon.Events.reload() end
+        if addon.Legacy then addon.Legacy.refresh() end
         bindLabel:SetText(key and L("Обзор на %s"):format(key) or L("Назначь клавишу журналу"))
         for i, name in ipairs(modes) do panel.tabs[i].label:SetText(L(name)) end
         panel.settings.refresh()
