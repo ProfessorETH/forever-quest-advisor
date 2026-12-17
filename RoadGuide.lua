@@ -105,8 +105,38 @@ local function path(cont,x,y,tx,ty)
     return result
 end
 
+-- Rejoin a later outdoor segment when a shortcut has already put
+-- the player on it. Do not skip gates, interiors or hairpin turns.
+local function rejoin(turns,x,y,gap)
+    if gap<18 or #turns<3 then return end
+    local prevX,prevY
+    for i=1,math.min(7,#turns-1) do
+        local a,b=turns[i],turns[i+1]
+        if a.feature~=0 or b.feature~=0 then return end
+        local ax,ay=a.world:GetXY()
+        local bx,by=b.world:GetXY()
+        local dx,dy=bx-ax,by-ay
+        if prevX and prevX*dx+prevY*dy<0 then return end
+        prevX,prevY=dx,dy
+        local span=dx*dx+dy*dy
+        if span>0 then
+            local t=((x-ax)*dx+(y-ay)*dy)/span
+            if t>=0 and t<=1 and length(x-ax-t*dx,y-ay-t*dy)<=11 then
+                for _=1,i do table.remove(turns,1) end
+                return true
+            end
+        end
+    end
+end
+
+function addon.toggleDirect(dest)
+    if dest.manual then return end
+    dest.direct=not dest.direct
+    dest.turns,dest.auto,dest.tried,dest.watchNode,dest.searching=nil,nil,nil,nil,nil
+end
+
 function addon.AutoRoad(dest,cont,world)
-    if dest.manual or not world or not dest.spot.world or cont~=dest.spot.continent then return end
+    if dest.direct or dest.manual or not world or not dest.spot.world or cont~=dest.spot.continent then return end
     if cont~=0 and cont~=1 then return end
     local x,y=world:GetXY()
     local tx,ty=dest.spot.world:GetXY()
@@ -118,6 +148,7 @@ function addon.AutoRoad(dest,cont,world)
         if not first then return end
         local nx,ny=first.world:GetXY()
         local gap=length(x-nx,y-ny)
+        if rejoin(dest.turns,x,y,gap) then dest.watchNode=nil; return end
         if dest.watchNode~=first then dest.watchNode=first;dest.bestGap=gap end
         dest.bestGap=math.min(dest.bestGap,gap)
         if gap<dest.bestGap+55 then return end
@@ -126,9 +157,10 @@ function addon.AutoRoad(dest,cont,world)
     local d=length(x-tx,y-ty)
     if d<38 or dest.searching or (dest.tried and length(x-dest.tried[1],y-dest.tried[2])<55) then return end
     dest.tried={x,y}
-    dest.searching=true
     local co=coroutine.create(path)
+    dest.searching=co
     local function run()
+        if dest.searching~=co then return end
         if not addon.CurrentRoad(dest) or dest.manual then dest.searching=nil;return end
         for _=1,4 do
             local ok,result=coroutine.resume(co,cont,x,y,tx,ty)

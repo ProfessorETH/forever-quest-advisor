@@ -110,3 +110,22 @@ a.AutoRoad(target,1,CreateVector2D(0,90))
 assert(not target.turns and not target.auto,"stale path survived deviation")
 print("Road endpoint and deviation OK")
 """)
+
+lua.execute('''
+local a={roads={}}
+assert(loadfile("RoadGuide.lua"))("",a)
+local function point(x,k) return {feature=k or 0,continent=1,world=CreateVector2D(x,0)} end
+local dest={spot=point(200),turns={point(0),point(50),point(100)},auto=true}
+a.AutoRoad(dest,1,CreateVector2D(72,4))
+assert(#dest.turns==1 and dest.turns[1].world:GetXY()==100)
+dest.turns={point(0),point(50,1),point(100)}
+a.AutoRoad(dest,1,CreateVector2D(72,4))
+assert(#dest.turns==3)
+a.toggleDirect(dest)
+assert(dest.direct and not dest.turns)
+a.AutoRoad(dest,1,CreateVector2D(72,4))
+assert(not dest.searching and not dest.tried)
+a.toggleDirect(dest)
+assert(not dest.direct)
+print("Shortcut rejoin, cave guard and direct mode OK")
+''')

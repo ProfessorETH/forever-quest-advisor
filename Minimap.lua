@@ -4,6 +4,47 @@ local SQUARE_MASK, ROUND_MASK = 130937, 186178
 local state = {}
 local function squareShape() return "SQUARE" end
 
+-- The minimap follows the same current turn as the main arrow.
+function addon.routeOffset(bearing,width,height,square)
+    local x,y=math.sin(bearing),math.cos(bearing)
+    local scale=square and 1/math.max(math.abs(x),math.abs(y)) or 1
+    return x*scale*(width/2-14),y*scale*(height/2-14)
+end
+
+function addon.minimapDirection(bearing,relative,delta)
+    local pin=state.routePin
+    if not bearing or not Minimap or not Minimap:IsVisible() then
+        if pin then pin:Hide() end
+        return
+    end
+    if not pin then
+        pin=CreateFrame("Frame",nil,Minimap)
+        state.routePin=pin
+        pin:SetSize(24,24)
+        pin:SetFrameLevel(Minimap:GetFrameLevel()+15)
+        pin:EnableMouse(false)
+        pin.icon=pin:CreateTexture(nil,"OVERLAY")
+        pin.icon:SetAllPoints()
+        pin.icon:SetTexture("Interface\\AddOns\\ForeverQuestAdvisor\\RouteArrow.tga")
+    end
+    pin.elapsed=(pin.elapsed or 0)+(delta or 0)
+    if pin:IsShown() and pin.angle and pin.elapsed<.05 then return end
+    pin.elapsed=0
+    local rotate=C_CVar and C_CVar.GetCVarBool and C_CVar.GetCVarBool("rotateMinimap")
+    local angle=rotate and relative or bearing
+    if not angle then pin:Hide();return end
+    local w,h=Minimap:GetSize()
+    local square=GetMinimapShape and GetMinimapShape()=="SQUARE"
+    if not pin:IsShown() or angle~=pin.angle or w~=pin.w or h~=pin.h or square~=pin.square then
+        local x,y=addon.routeOffset(angle,w,h,square)
+        pin:ClearAllPoints()
+        pin:SetPoint("CENTER",Minimap,"CENTER",x,y)
+        pin.icon:SetRotation(-angle)
+        pin.angle,pin.w,pin.h,pin.square=angle,w,h,square
+        pin:Show()
+    end
+end
+
 local function followsAnchor(frame, target, depth)
     if frame == target then return true end
     if not frame or frame == UIParent or frame == WorldFrame or depth == 0 then return false end

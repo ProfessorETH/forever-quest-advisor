@@ -296,7 +296,7 @@ local function xpCaption(row, size, onPaper)
     else
         color = fraction >= 0.04 and "9cf4bd" or (fraction >= 0.02 and "f6d990" or "dae6f4")
     end
-    return ("%s |cff%s%s%d|r"):format(badge, color, (row.active or row.exactXP) and "" or "~", row.xp)
+    return ("%s |cff%s%d|r"):format(badge, color, row.xp)
 end
 
 local function questRewardCaption(row, size, onPaper)
@@ -1364,8 +1364,8 @@ end
 function planning.priorityEvidence(row)
     if not row.spot or not row.spot.measured or row.estimateLimited then return nil end
     local minutes = math.max(1, math.floor(row.minutes + 0.5))
-    if row.xpRate then return L("~%d мин.  •  %d опыта/мин."):format(minutes, row.xpRate) end
-    return L("~%d мин."):format(minutes)
+    if row.xpRate then return L("%d мин.  •  %d опыта/мин."):format(minutes, row.xpRate) end
+    return L("%d мин."):format(minutes)
 end
 
 local function sortPriority(rows)
@@ -1538,7 +1538,7 @@ function planning.routeAction(row)
     if row.group and not row.ready then action = L("Нужна группа") end
     if progress and not row.ready then action = action .. " " .. progress end
     if not distance then return action end
-    return action .. "  " .. (distance < 20 and L("У цели") or "~" .. L("%d м"):format(distance))
+    return action .. "  " .. (distance < 20 and L("У цели") or L("%d м"):format(distance))
 end
 
 planning.snapshots = {}
@@ -1711,7 +1711,15 @@ function planning.nearbyHints(context,active,done)
             end
         end
     end
-    table.sort(hints,function(a,b) return a.spot.yards<b.spot.yards end)
+    -- Pick up the hive quests before leaving Camp Mojache for Zukk'ash resin.
+    local function sameArea(id) return active[82084] and (id==7730 or id==7731) or false end
+    table.sort(hints,function(a,b)
+        if sameArea(a.id)~=sameArea(b.id) then return sameArea(a.id) end
+        local da,db=math.abs(context.level-a.level),math.abs(context.level-b.level)
+        if da~=db then return da<db end
+        if a.spot.yards==b.spot.yards then return a.id<b.id end
+        return a.spot.yards<b.spot.yards
+    end)
     return hints
 end
 
@@ -3698,9 +3706,11 @@ local function updateArrow(delta)
     local facing = noSecret(GetPlayerFacing())
     if not navigation.point then
         navigation.arrow:Hide()
+        addon.minimapDirection(nil)
         return
     end
     local bearing = facing and relativeBearing(navigation.point, facing) or navigation.displayBearing
+    addon.minimapDirection(relativeBearing(navigation.point,0),bearing,delta)
     navigation.arrow:SetShown(bearing ~= nil)
     if not bearing then return end
     local angle = navigation.displayBearing or bearing
@@ -3783,6 +3793,7 @@ end
 function addon.RouteTurn(map,x,y,reset)
     if not destination then return end
     if destination.auto then destination.turns=nil;destination.auto=nil end
+    destination.direct=nil
     destination.manual=not reset
     destination.tried=nil
     if reset then
@@ -3936,6 +3947,7 @@ local function updateNavigation()
         elseif reached.tracksQuest and C_SuperTrack.GetSuperTrackedQuestID() == reached.id then
             C_SuperTrack.SetSuperTrackedQuestID(0)
         end
+        if reached.row and reached.row.flightPin then return end
         arrival = reached.row
         compact.detailKind = "arrived"
         if compact:IsShown() and compact.body:IsShown() then drawCompact(visibleRows) end
@@ -3958,7 +3970,7 @@ local function updateNavigation()
         local meters = current.yards * 0.9144
         text = meters < 1000 and (L("%d м")):format(math.floor(meters + 0.5))
             or ((L("%.1f км")):format(meters / 1000):gsub("%.", ","))
-        if spot.approximate then text = "~" .. text end
+        -- Route labels indicate uncertainty separately from the distance.
     elseif navigation.point then
         text = ("%.1f, %.1f"):format(spot.x, spot.y)
     end
@@ -3967,6 +3979,8 @@ local function updateNavigation()
             or spot.feature==3 and "Внутри пещеры" or spot.feature==4 and "Вход в подземелье"
             or spot.feature==5 and "Подход к пещере" or "До поворота"
         text=L(destination.auto and hint or "Обход").."  "..text
+    elseif destination.direct then
+        text=L("По прямой").."  "..text
     elseif addon.AutoRoad and current and current.yards>38 then
         text=L(destination.searching and "Ищу путь" or "Путь не проверен").."  "..text
     end
@@ -4264,13 +4278,13 @@ local function questInstructions(row)
             local counts = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.lootCounts
             local mine = counts and counts[spot.lootKey]
             local rate = spot.lootRate or ""
-            if mine then rate = rate .. (rate ~= "" and "   " or "") .. L("У тебя: %d/%d"):format(mine[1], mine[2]) end
+            if mine then rate = rate .. (rate ~= "" and "   " or "") .. L("Добыча с убийств: %d/%d"):format(mine[1], mine[2]) end
             if rate ~= "" then lines[#lines+1] = rate end
         end
         if spot and spot.itemGoal and not spot.npc then
             lines[#lines + 1] = L("Область поиска, источник не подтверждён")
         end
-        if place then lines[#lines + 1] = (spot.approximate and "~ " or "") .. place end
+        if place then lines[#lines + 1] = (spot.approximate and not spot.npc and L("Примерно") .. " " or "") .. place end
         for _, line in ipairs(row.pending) do
             if line ~= first then lines[#lines + 1] = line end
         end
@@ -4326,7 +4340,7 @@ function planning.refreshMapPanel()
     end
     local mapPanel = planning.mapPanel
     local row = planning.mapQuest or (destination and destination.row)
-    local show = worldMap:IsShown() and row and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute)
+    local show = worldMap:IsShown() and row and not row.flightPin and not (ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.hideMapRoute)
     if not show then
         if mapPanel then mapPanel:Hide() end
         return
@@ -4528,7 +4542,7 @@ local function showQuestTooltip(owner, quest)
                 local icon=quest.leg.kind=="Камень возвращения" and "|T134414:18:18:0:0|t  " or ""
                 line(icon..step,"83e8bc",11)
             elseif not (coords and step:find(coords,1,true) and
-                (step==coords or step=="~ "..coords or (spot.npc and step:find(spot.npc,1,true)))) then
+                (step==coords or step==L("Примерно").." "..coords or (spot.npc and step:find(spot.npc,1,true)))) then
                 line(step,"f6eee1",7)
             end
         end
@@ -4540,7 +4554,7 @@ local function showQuestTooltip(owner, quest)
         elseif spot then line(spot.npc,"fff4e0") end
     end
     if coords then
-        line((map and map.name.."   " or "")..(spot.approximate and "~ " or "")..coords,"b9d1df")
+        line((map and map.name.."   " or "")..(spot.approximate and L("Примерно").." " or "")..coords,"b9d1df")
     end
     local gear=quest.itemUpgrade or quest.chainReward or quest.upgrade
     local why=quest.priorityReason
@@ -4553,7 +4567,7 @@ local function showQuestTooltip(owner, quest)
     local rewards=quest.xp and not quest.manualZone and questRewardCaption(quest,13) or ""
     if not quest.manualZone and not ready and not quest.leg and spot and spot.measured
         and not quest.estimateLimited and quest.minutes then
-        rewards=rewards..(rewards~="" and "     " or "")..L("~%d мин."):format(math.max(1,math.floor(quest.minutes+.5)))
+        rewards=rewards..(rewards~="" and "     " or "")..L("%d мин."):format(math.max(1,math.floor(quest.minutes+.5)))
     end
     if gear or rewards~="" then
         y=y+12
@@ -4797,7 +4811,7 @@ drawCompact = function(rows, emptyMessage)
                 or ("[%d] %s"):format(row.level, row.title))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
-            button.detail:SetText(row.nearbyHint and L("Уточни у NPC") or row.manualZone and row.leg.action or row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
+            button.detail:SetText(row.nearbyHint and (L("Уточни у NPC").."  "..math.floor(row.spot.yards*.9144+.5).." "..L("м")) or row.manualZone and row.leg.action or row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
             local reward = row.waitEvent and "" or questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
@@ -4817,6 +4831,19 @@ drawCompact = function(rows, emptyMessage)
     end
 end
 
+planning.borderAdvice={
+    ["1413/1441"]="Великий подъём. Осторожно, охрана Орды",
+    ["1427/1428"]="Через Чёрную гору на юг",
+    ["1428/1427"]="Через Чёрную гору на север",
+    ["1418/2548"]="На юго-восток от Каргата, к южному проходу",
+    ["2548/1418"]="На северо-запад к проходу в Бесплодные земли",
+    ["1433/2548"]="От Приозерья по дороге на восток",
+    ["2548/1433"]="К западному проходу в Красногорье",
+    ["1443/2652"]="На юг Пустошей, через Долину Костей",
+    ["2652/1443"]="Через Долину Костей на северо-западе",
+    ["1452/2482"]="Зелье в Круговзоре 60.8, 37.8. Затем южный тоннель",
+    ["2482/1452"]="Через тоннель в Зимние Ключи",
+}
 function planning.travelLeg(context, target)
     local source = context.map
     if not source or source == target then return end
@@ -4832,6 +4859,12 @@ function planning.travelLeg(context, target)
         and path[2] and path[2].x and path[2].y then
         source=1411
         table.remove(path,1)
+    end
+    -- Project named border crossings onto the departure map without mutating cached edges.
+    local edge=path[1]
+    if edge.kind=="По дороге" and not edge.x and edge.from==source then
+        local x,y=addon.roadExit(source,edge.to,context)
+        if x then path[1]={from=source,to=edge.to,cost=edge.cost,kind=edge.kind,x=x,y=y} end
     end
     local function describe(edge)
         local name = edge.name and L(edge.name) or C_Map.GetMapInfo(edge.to).name
@@ -4852,6 +4885,8 @@ function planning.travelLeg(context, target)
     elseif e.kind == "Телепорт" then
         coords = L("Примени заклинание")
     end
+    local advice=e.kind=="По дороге" and planning.borderAdvice[source.."/"..e.to]
+    if advice then coords=L(advice)..(spot and ("  "..coords) or "") end
     local lines = {}
     local cost=0
     for i,edge in ipairs(path) do
@@ -4906,6 +4941,23 @@ function planning.beginTrip(step)
     planning.drawGuide(questContext(false))
 end
 
+function planning.atlasActions.flight(mark)
+    if InCombatLockdown() then print(L("Обновление после боя"));return end
+    local ctx=questContext(false)
+    local map=mark.origin
+    local spot=mapPoint(map,mark.originX*100,mark.originY*100,ctx)
+    local target=planning.localZone(map) or map
+    local step={id=-target,title=mark.name or L("Полётка"),level=ctx.level,xp=0,gold=0,
+        flightPin=true,spot=spot,travelTarget=target}
+    local leg=not planning.isNearby(spot,ctx) and planning.travelLeg(ctx,target)
+    if not leg and not spot.measured and map~=ctx.map then print(L("Нет маршрута к полётке."));return end
+    addon.CloseAtlas()
+    if leg then
+        step.manualZone,step.travelZone,step.leg=true,step.title,leg
+        planning.beginTrip(step)
+    else startNavigation(step,false) end
+end
+
 function planning.atlasActions.travel(map, preview)
     if InCombatLockdown() then return end
     local context = questContext(false)
@@ -4931,6 +4983,11 @@ function planning.tripRoute(context)
     if context.map and (context.map == step.travelTarget or planning.localZone(context.map) == step.travelTarget) then
         if planning.finishClock then planning.finishClock(trip) end
         planning.cancelTrip()
+        if step.flightPin then
+            step.leg,step.manualZone,step.travelZone=nil,nil,nil
+            startNavigation(step,false)
+            return
+        end
         if (tab and tab~="now") or not compact:IsShown() or not compact.body:IsShown() then
             if not step.manualZone then startNavigation(step, false) end
             return
@@ -4939,7 +4996,7 @@ function planning.tripRoute(context)
         planning.followGuide = not step.manualZone or nil
         return
     end
-    if trip.key and trip.source == context.map and trip.cache == addon.travelRevision then return {step} end
+    if trip.key and not trip.missingExit and trip.source == context.map and trip.cache == addon.travelRevision then return {step} end
     trip.source, trip.cache = context.map, addon.travelRevision
     local leg = planning.travelLeg(context, step.travelTarget)
     -- Transport loading screens and intermediate flight zones aren't destinations.
@@ -4950,6 +5007,7 @@ function planning.tripRoute(context)
     end
     if leg and leg.key ~= trip.key then
         trip.key, step.leg = leg.key, leg
+        trip.missingExit=not leg.spot and leg.kind=="По дороге" and not context.world
         if not leg.spot then
             destination = nil
             hideNavigation()
@@ -5059,6 +5117,15 @@ function planning.drawGuide(context)
                 navigation:Show()
                 updateNavigation()
             end
+        end
+    end
+    -- Keep uncertain pickups outside automatic navigation and escort priority.
+    if not planning.trip and not (first and first.escort) then
+        local inserted=0
+        for _,hint in ipairs(compact.pickupHints or {}) do
+            if inserted>=3 then break end
+            inserted=inserted+1
+            table.insert(route,math.min(#route+1,1+inserted),hint)
         end
     end
     if compact.savedTabs then compact.savedTabs.now = route end
@@ -5183,7 +5250,8 @@ function planning.updatePaceZones(rows,ctx)
     local best=b.zones[1]
     b.suggest=best and -best.id or (addon.levelZone and addon.levelZone(ctx))
     local info=b.suggest and C_Map.GetMapInfo(b.suggest)
-    b.zone:SetText(info and info.name or L("Обзор"))
+    b.suggestName=info and info.name or L("Обзор")
+    b.zone:SetText(L("Сменить локацию"))
 end
 
 local function refreshCompact()
@@ -5280,13 +5348,25 @@ local function refreshCompact()
             found[#found + 1] = row
             local previous = planning.previous[id]
             row.followUp = previous and done[previous]
-            if not full and row.level <= context.level + 3 and (row.event or row.followUp or row.priority < 3)
+            if not full and row.level <= context.level + 3 and (row.event or row.followUp or row.priority < 3
+                or (row.level>=context.level-5 and spot.measured and spot.yards<=200))
                 and (not row.group or (IsInGroup and IsInGroup())) then
                 candidates[#candidates + 1] = row
             end
         end
     end
     sortPriority(found)
+    compact.pickupHints={}
+    for _,hint in ipairs(planning.nearbyHints(context,active,done)) do
+        if not offers[hint.id] and not hint.waitEvent and not hint.failed then
+            found[#found+1]=hint
+            if not full and hint.level>=context.level-5 and hint.level<=context.level+3
+                and (not hint.group or (IsInGroup and IsInGroup())) then
+                compact.pickupHints[#compact.pickupHints+1]=hint
+            end
+        end
+    end
+    compact.tabs.new.label:SetText(L("! Взять")..(#found>0 and (" ("..#found..")") or ""))
     planning.updatePaceZones(candidates,context)
     compact.savedTabs = {ready = ready, new = found, now = tab ~= "now" and planning.localQuests(candidates, context, true) or {}}
     if tab == "ready" then
@@ -5302,9 +5382,6 @@ local function refreshCompact()
             end
             for _,row in ipairs(rest) do first[#first+1]=row end
             found=first
-        end
-        if #found==0 and (not planning.lastNpcTalk or GetTime()-planning.lastNpcTalk>30) then
-            found=planning.nearbyHints(context,active,done)
         end
         drawCompact(found, L("Открой диалог с NPC, чтобы увидеть его задания."))
         return
@@ -5325,7 +5402,7 @@ end
 
 function planning.updateLocalRoutePosition()
     if planning.returning then return end
-    if tab=="new" and compact and compact:IsShown() and compact.body:IsShown() and not InCombatLockdown() then
+    if (tab=="new" or (tab=="now" and not planning.trip)) and compact and compact:IsShown() and compact.body:IsShown() and not InCombatLockdown() then
         local now=GetTime()
         if now >= (planning.offerCheck or 0) and not compact.body:IsMouseOver() then
             planning.offerCheck=now+3
@@ -5338,7 +5415,7 @@ function planning.updateLocalRoutePosition()
                 refreshCompact()
             end
         end
-        if not planning.trip then return end
+        if tab=="new" and not planning.trip then return end
     end
     if (planning.trip or (tab=="now" and arrival and arrival.leg)) and not InCombatLockdown() then
         local side=UnitFactionGroup("player")
@@ -5438,16 +5515,181 @@ function addon.ToggleTrackerAnchor()
     if saved and saved[1] == "MINIMAP" then pinCompactTop(true) else planning.alignTracker() end
 end
 
+function planning.otherZones(ctx, forecasts)
+    local list, byID={},{}
+    if not ctx.map then return list end
+    local current=planning.localZone(ctx.map)
+    for _,z in ipairs(forecasts or {}) do byID[-z.id]=z end
+    for id,band in pairs(addon.levelBands()) do
+        if id~=ctx.map and id~=current and ctx.level>=(band.start or band.low) and ctx.level<=band.high then
+            local info=C_Map.GetMapInfo(id)
+            local leg=info and planning.travelLeg(ctx,id)
+            if leg then
+                local trips=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.paceTrips
+                local t=trips and trips[ctx.map.."/"..id]
+                local travel=(t and t.minutes or leg.cost)+2
+                local z,h=byID[id],planning.zoneHistory(id,ctx.level)
+                local rate,source
+                if z and not z.nearby then
+                    rate=z.rate
+                    source=z.personal and L("Задания и история") or L("По заданиям")
+                elseif h and h.seconds>=600 and h.xp>0 then
+                    -- Compare a 30-minute leveling session plus the journey.
+                    rate=math.floor(h.xp*60/h.seconds*30/(30+travel)+.5)
+                    source=L("История за 30 мин. фарма")
+                end
+                list[#list+1]={id=id,name=info.name,low=band.low,high=band.high,leg=leg,
+                    travel=travel,rate=rate,source=source,fit=math.abs(ctx.level-(band.low+band.high)/2)}
+            end
+        end
+    end
+    table.sort(list,function(a,b)
+        if a.rate~=b.rate then return (a.rate or -1)>(b.rate or -1) end
+        if a.fit~=b.fit then return a.fit<b.fit end
+        if a.travel~=b.travel then return a.travel<b.travel end
+        return a.id<b.id
+    end)
+    return list
+end
+
+function planning.zoneChooser(b)
+    local f=CreateFrame("Frame",nil,compact.body)
+    f:SetFrameStrata("DIALOG")
+    f:SetSize(356,360)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    surface(f,{.075,.055,.046,.99})
+    f:Hide()
+    local title=label(f,"GameFontNormalLarge",310)
+    title:SetPoint("TOPLEFT",12,-12)
+    control(f,"x",26,function() f:Hide() end):SetPoint("TOPRIGHT",-5,-5)
+    local hint=label(f,"GameFontHighlightSmall",332)
+    hint:SetPoint("TOPLEFT",12,-38)
+    local icons={
+        ["Камень возвращения"]="INV_Misc_Rune_01",["Телепорт"]="Spell_Arcane_TeleportOrgrimmar",
+        ["Портал"]="Spell_Arcane_PortalOrgrimmar",["Полёт"]="Ability_Mount_Gryphon_01",
+        ["Проверь рейс"]="Ability_Mount_Gryphon_01",["Корабль"]="INV_Misc_Map_01",
+        ["Дирижабль"]="INV_Misc_Map_01"}
+    local list,offset,buttons={},0,{}
+    local prev,nextPage
+    local function draw()
+        prev:SetEnabled(offset>0)
+        nextPage:SetEnabled(offset+3<#list)
+        for i,row in ipairs(buttons) do
+            local z=list[offset+i]
+            row.zone=z
+            row:SetShown(z~=nil)
+            if z then
+                row.label:SetText(z.name)
+                row.level:SetText(("%d–%d"):format(z.low,z.high))
+                row.time:SetText(("%d %s"):format(math.floor(z.travel+.5),L("мин.")))
+                row.icon:SetTexture("Interface\\Icons\\"..(icons[z.leg.kind] or "Ability_Rogue_Sprint"))
+                row.stripe:SetShown(offset+i==1)
+                row.stat:SetText(z.rate and ("%d XPM"):format(z.rate) or L("Мало данных для XPM"))
+                row.step:SetText(z.leg.action)
+                row.step:SetTextColor(.91,.88,.79)
+            end
+        end
+    end
+    prev=control(f,"<",32,function() offset=math.max(0,offset-3);draw() end)
+    prev:SetPoint("BOTTOMLEFT",10,7)
+    nextPage=control(f,">",32,function() if offset+3<#list then offset=offset+3;draw() end end)
+    nextPage:SetPoint("BOTTOMRIGHT",-10,7)
+    local footer=label(f,"GameFontNormalSmall",250)
+    footer:SetJustifyH("CENTER")
+    footer:SetPoint("BOTTOM",0,15)
+    footer:SetText(L("ЛКМ — начать поездку"))
+    for i=1,3 do
+        local row=control(f,"",336,function(self)
+            if InCombatLockdown() then return end
+            if not planning.atlasActions.travel(self.zone.id,true) then f:Hide();b.choose();return end
+            f:Hide()
+            planning.atlasActions.travel(self.zone.id)
+        end)
+        buttons[i]=row
+        row:SetSize(336,80)
+        row:SetPoint("TOPLEFT",10,-62-(i-1)*84)
+        row.label:ClearAllPoints()
+        row.stripe=row:CreateTexture(nil,"OVERLAY")
+        row.stripe:SetColorTexture(.38,.93,.74,1)
+        row.stripe:SetPoint("TOPLEFT",0,-2)
+        row.stripe:SetSize(3,76)
+        row.icon=row:CreateTexture(nil,"ARTWORK")
+        row.icon:SetSize(32,32)
+        row.icon:SetTexCoord(.07,.93,.07,.93)
+        row.icon:SetPoint("TOPLEFT",11,-10)
+        row.level=label(row,"GameFontNormalSmall",64)
+        row.level:SetPoint("TOPRIGHT",-10,-10)
+        row.level:SetJustifyH("RIGHT")
+        row.time=label(row,"GameFontHighlightSmall",76)
+        row.time:SetPoint("TOPRIGHT",-10,-29)
+        row.time:SetJustifyH("RIGHT")
+        row.label:SetPoint("TOPLEFT",52,-9)
+        row.label:SetWidth(210)
+        row.label:SetJustifyH("LEFT")
+        row.label:SetTextColor(1,.82,.42)
+        row.stat=label(row,"GameFontHighlightSmall",198)
+        row.stat:SetPoint("TOPLEFT",52,-29)
+        row.stat:SetTextColor(.52,1,.78)
+        row.step=label(row,"GameFontHighlightSmall",320)
+        row.step:SetPoint("TOPLEFT",12,-48)
+        row.step:SetHeight(31)
+        row.step:SetJustifyV("TOP")
+        row:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_LEFT")
+            GameTooltip:AddLine(self.zone.name)
+            if self.zone.source then GameTooltip:AddLine(self.zone.source,.52,1,.78) end
+            GameTooltip:AddLine(self.zone.leg.coords,.9,.82,.63)
+            for _,line in ipairs(self.zone.leg.lines) do GameTooltip:AddLine(line,1,1,1,true) end
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave",GameTooltip_Hide)
+        row:SetScript("OnHide",function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+    end
+    b.choose=function()
+        if f:IsShown() then f:Hide(); return end
+        if InCombatLockdown() then print(L("Обновление после боя"));return end
+        refreshCompact()
+        local ctx=questContext(false)
+        list,offset=planning.otherZones(ctx,b.zones),0
+        if #list==0 then
+            if ctx.map==1438 and ctx.side==2 then
+                print(L("Для Орды нет известного выхода с острова. Проверь камень возвращения."))
+            elseif ctx.map==1441 and ctx.level==31 then
+                print(L("Пока оставайся в Тысяче Игл. Новые зоны для соло с 32-го уровня."))
+            else print(L("Нет маршрутов в другие зоны по уровню.")) end
+            return
+        end
+        title:SetText(L("Сменить локацию").."   |cff92ddca["..ctx.level.."]|r")
+        hint:SetText(L("XPM с учётом пути. Наведи для маршрута."))
+        f:ClearAllPoints()
+        if (compact:GetLeft() or 0)>365 then f:SetPoint("BOTTOMRIGHT",compact,"BOTTOMLEFT",-6,0)
+        else f:SetPoint("BOTTOMLEFT",compact,"BOTTOMRIGHT",6,0) end
+        draw()
+        f:Show()
+    end
+    b.chooser=f
+    b:HookScript("OnHide",function() f:Hide() end)
+end
+
 function planning.createPace(parent)
     local b=CreateFrame("Button",nil,parent)
     compact.pace=b
     b:SetSize(135,34)
+    surface(b,{.065,.145,.122,.97})
+    local accent=b:CreateTexture(nil,"ARTWORK")
+    accent:SetPoint("TOPLEFT")
+    accent:SetSize(135,1)
+    accent:SetColorTexture(.41,.84,.68,.85)
+    surface(b,{.85,.64,.37,.19},"HIGHLIGHT")
     b:SetPoint("BOTTOMLEFT",144,2)
     b.zone=label(b,"GameFontNormalSmall",132)
     b.zone:SetPoint("BOTTOMLEFT",2,3)
     b.zone:SetWordWrap(false)
+    b.zone:SetJustifyH("CENTER")
     local value=label(b,"GameFontHighlightSmall",132)
     value:SetPoint("TOPLEFT",2,-3)
+    value:SetJustifyH("CENTER")
     value:SetWordWrap(false)
     local p={}
     local last,previous
@@ -5482,7 +5724,9 @@ function planning.createPace(parent)
     local function update()
         local rate,diff=planning.paceStats(p,GetTime())
         local change=diff and (diff>=0 and " |cff79e9af" or " |cffffaa88")..("%+d%%|r"):format(diff) or ""
-        value:SetText("XPM  "..(rate or "...")..change)
+        local text="|cff87ebc9"..(rate or "...").."|r XPM"
+        value:SetText(text..change)
+        if value:IsTruncated() then value:SetText(text) end
     end
     sample()
     update()
@@ -5503,73 +5747,119 @@ function planning.createPace(parent)
     local tip=CreateFrame("Frame",nil,UIParent)
     tip:SetFrameStrata("TOOLTIP")
     tip:SetClampedToScreen(true)
-    tip:SetSize(316,300)
-    surface(tip,{.045,.067,.06,.99})
-    local heading=label(tip,"GameFontNormal",290)
-    heading:SetPoint("TOPLEFT",12,-11)
+    tip:SetSize(368,320)
+    surface(tip,{.044,.068,.066,.99})
+    tip:Hide()
+    local gold,mint,soft,blue={1,.80,.43},{.45,.92,.75},{.78,.83,.82},{.6,.76,.9}
+    local function rect(x,y,w,h,r,g,bb,a)
+        local t=tip:CreateTexture(nil,"BORDER")
+        t:SetPoint("TOPLEFT",x,-y)
+        t:SetSize(w,h)
+        t:SetColorTexture(r,g,bb,a or 1)
+        return t
+    end
+    local function field(x,y,w,color,font,align)
+        local s=label(tip,font or "GameFontHighlightSmall",w)
+        s:SetPoint("TOPLEFT",x,-y)
+        s:SetJustifyH(align or "LEFT")
+        s:SetWordWrap(false)
+        s:SetTextColor(unpack(color))
+        return s
+    end
+    rect(0,0,368,2,.87,.61,.26)
+    local heading=field(16,13,220,gold,"GameFontNormal")
+    local trend=field(236,13,116,mint,"GameFontHighlight","RIGHT")
+    local score=field(16,34,152,mint,"GameFontNormalLarge")
+    local status=field(168,38,184,soft,nil,"RIGHT")
+    rect(16,64,336,56,.073,.11,.118)
+    rect(16,92,336,1,.20,.29,.28,.45)
+    rect(184,64,1,56,.42,.55,.54,.42)
     local bars={}
     for i=1,20 do
         local bar=tip:CreateTexture(nil,"ARTWORK")
-        bar:SetPoint("BOTTOMLEFT",tip,"TOPLEFT",14+(i-1)*14.4,-91)
+        bar:SetPoint("BOTTOMLEFT",tip,"TOPLEFT",19+(i-1)*16.8,-120)
         bar:SetWidth(11)
-        if i<=10 then bar:SetColorTexture(.41,.54,.64,1) else bar:SetColorTexture(.34,.83,.66,1) end
+        if i<=10 then bar:SetColorTexture(.38,.56,.71,1) else bar:SetColorTexture(.28,.8,.63,1) end
         bars[i]=bar
     end
-    local detail=label(tip,"GameFontHighlightSmall",290)
-    detail:SetPoint("TOPLEFT",13,-102)
-    detail:SetSpacing(3)
-    tip:Hide()
+    local old=field(16,127,164,blue)
+    local recent=field(188,127,164,mint,nil,"RIGHT")
+    local history=field(16,151,336,soft)
+    local combat=field(16,170,336,soft)
+    rect(16,190,336,1,.27,.34,.31)
+    local forecast=field(16,201,253,gold)
+    local travel=field(270,201,82,soft,nil,"RIGHT")
+    local rows={}
+    for i=1,3 do
+        local y=222+(i-1)*25
+        rows[i]={bg=rect(12,y-4,344,23,.12,.27,.22,i==1 and .85 or .27),
+            name=field(18,y,167,i==1 and gold or soft),rate=field(187,y,88,mint,nil,"RIGHT"),
+            time=field(277,y,73,soft,nil,"RIGHT")}
+    end
+    local note=field(16,0,336,soft)
+    note:SetWordWrap(true)
+    local action=field(16,0,336,gold,nil,"CENTER")
     local function describe()
         local rate,diff,bins,age,prev=planning.paceStats(p,GetTime())
-        heading:SetText(L("Опыт за минуту").."   "..(rate or "...")..(diff and ("   %+d%%"):format(diff) or ""))
+        age=age or 0
+        heading:SetText(L("Опыт за минуту"))
+        score:SetText(rate and rate.." XPM" or L("Сбор данных"))
+        trend:SetText(diff and ("%+d%%"):format(diff) or "")
+        if diff and diff<0 then trend:SetTextColor(1,.58,.43) else trend:SetTextColor(unpack(mint)) end
+        status:SetText(age<60 and L("Замер через %d сек."):format(math.ceil(60-age)) or
+            age<1200 and L("До сравнения: %d мин."):format(math.ceil((1200-age)/60)) or
+            L("Было: %d XPM"):format(math.floor((prev or 0)/10+.5)))
         local peak=bins and math.max(1,unpack(bins)) or 1
         for i,bar in ipairs(bars) do
             bar:SetHeight(math.max(1,52*(bins and bins[i] or 0)/peak))
             bar:SetShown(bins and age>=(20-i)*60 or false)
         end
-        local lines={L("Серый — прошлые 10 мин. Зелёный — последние.")}
-        if not rate then lines[#lines+1]=L("Первый замер через минуту.")
-        elseif age<1200 then lines[#lines+1]=L("Сравнение после 20 минут игры.")
-        else lines[#lines+1]=L("Предыдущий темп: %d XPM"):format(math.floor(prev/10+.5)) end
+        old:SetText(L("Прошлые 10 мин."))
+        recent:SetText(L("Последние 10 мин."))
         local map=C_Map.GetBestMapForUnit("player")
         local h=planning.zoneHistory(map,UnitLevel("player"))
-        if h and h.seconds>=60 then
-            lines[#lines+1]=L("В этой зоне: %d XPM за ~%d мин."):format(h.xp*60/h.seconds,h.seconds/60)
+        history:SetText(h and h.seconds>=60 and L("В этой зоне: %d XPM за %d мин."):format(
+            math.floor(h.xp*60/h.seconds+.5),math.floor(h.seconds/60+.5)) or L("Копим статистику зоны"))
+        combat:SetText(h and h.kills>=5 and L("Бой: %.1f сек. на моба"):format(h.combat/h.kills) or L("Для оценки боя нужно 5 убийств соло"))
+        forecast:SetText(L("Прогноз с учётом дороги"))
+        local count=math.min(3,#(b.zones or {}))
+        travel:SetText(count>0 and L("В пути") or "")
+        local personal=false
+        for i,r in ipairs(rows) do
+            local z=b.zones and b.zones[i]
+            r.bg:SetShown(z~=nil)
+            r.name:SetText(z and z.title or "")
+            r.rate:SetText(z and ("%d XPM%s"):format(z.rate,z.personal and "*" or "") or "")
+            r.time:SetText(z and (z.travel<.5 and L("Рядом") or L("%d мин."):format(math.floor(z.travel+.5))) or "")
+            if z and z.personal then personal=true end
         end
-        if h and h.kills>=5 then lines[#lines+1]=L("Бой: %.1f сек. на моба"):format(h.combat/h.kills) end
-        local best=b.zones and b.zones[1]
-        if best then
-            lines[#lines+1]="|cffffd881"..L("Прогноз с учётом дороги").."|r"
-            for i=1,math.min(3,#b.zones) do
-                local z=b.zones[i]
-                lines[#lines+1]=("%s   ~%d XPM%s   ~%d %s"):format(z.title,z.rate,z.personal and "*" or "",z.travel+.5,L("мин."))
-            end
-            lines[#lines+1]=L("* Учтён твой опыт в зоне. Минуты — дорога. Без истории считаются награды заданий.")
-        elseif b.suggest then
-            lines[#lines+1]=b.zone:GetText().."  ·  "..L("Подходит по уровню. Мало данных для прогноза.")
-        end
-        if b.suggest then
-            local leg=planning.travelLeg(questContext(false),b.suggest)
-            if leg then lines[#lines+1]=leg.action; lines[#lines+1]=L("ЛКМ — начать поездку") end
-        end
-        detail:SetText(table.concat(lines,"\n"))
-        tip:SetHeight(117+detail:GetStringHeight())
+        local y=222+count*25
+        note:ClearAllPoints()
+        note:SetPoint("TOPLEFT",16,-y)
+        note:SetText(count==0 and (not b.suggest and L("Мало данных для XPM") or (b.suggestName or "").."  "..L("Подходит по уровню. Мало данных для прогноза."))
+            or (personal and L("* Учтён твой темп в зоне") or L("Оценка по наградам заданий")))
+        action:ClearAllPoints()
+        y=y+note:GetStringHeight()+12
+        action:SetPoint("TOPLEFT",16,-y)
+        action:SetText(L("ЛКМ — выбрать другую зону"))
+        tip:SetHeight(y+27)
     end
     refreshTip=function() if tip:IsShown() then describe() end end
     b:SetScript("OnEnter",function()
+        if b.chooser:IsShown() then return end
         tip:ClearAllPoints()
-        tip:SetPoint("BOTTOMRIGHT",compact,"BOTTOMLEFT",-5,0)
+        if (compact:GetLeft() or 0)>374 then tip:SetPoint("BOTTOMRIGHT",compact,"BOTTOMLEFT",-6,0)
+        else tip:SetPoint("BOTTOMLEFT",compact,"BOTTOMRIGHT",6,0) end
         describe()
         tip:Show()
     end)
     b:SetScript("OnLeave",function()tip:Hide()end)
     b:SetScript("OnHide",function()tip:Hide()end)
     b:SetScript("OnClick",function()
-        if InCombatLockdown() then return end
         tip:Hide()
-        if b.suggest and planning.travelLeg(questContext(false),b.suggest) then planning.atlasActions.travel(b.suggest)
-        else expandReview() end
+        b.choose()
     end)
+    planning.zoneChooser(b)
 end
 
 local function createCompact()
@@ -5844,7 +6134,7 @@ local function createCompact()
     navigation.arrow:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\RouteArrow.tga")
     navigation.arrow:SetSnapToPixelGrid(false)
     navigation.arrow:SetTexelSnappingBias(0)
-    navigation.detail = label(navigation, "GameFontHighlightLarge", 198)
+    navigation.detail = label(navigation, "GameFontHighlightLarge", 336)
     navigation.detail:SetPoint("BOTTOM", 0, 3)
     navigation.detail:SetJustifyH("CENTER")
     navigation.detail:SetTextColor(0.91, 1, 0.98)
@@ -5856,11 +6146,14 @@ local function createCompact()
     local routeButton = CreateFrame("Button", nil, navigation)
     routeButton:SetSize(62, 61)
     routeButton:SetPoint("CENTER")
-    routeButton:RegisterForClicks("LeftButtonUp")
+    routeButton:RegisterForClicks("LeftButtonUp","RightButtonUp")
     routeButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:SetText(L("Маршрут"))
         GameTooltip:AddLine(L("Стрелка исчезнет у цели. ЛКМ — скрыть раньше."), 0.83, 0.91, 0.93, true)
+        if destination and not destination.manual and not planning.returning then
+            GameTooltip:AddLine(L(destination.direct and "ПКМ — вернуть маршрут" or "ПКМ — по прямой к цели"),.48,1,.76)
+        end
         GameTooltip:AddLine(L("Shift + перетаскивание — переместить стрелку."), 0.85, 0.76, 0.59, true)
         GameTooltip:Show()
     end)
@@ -5893,6 +6186,12 @@ local function createCompact()
             return
         end
         if not destination then return end
+        if button=="RightButton" and not destination.manual then
+            GameTooltip_Hide()
+            addon.toggleDirect(destination)
+            updateNavigation()
+            return
+        end
         if button == "LeftButton" and not IsShiftKeyDown() then
             GameTooltip_Hide()
             planning.followGuide = nil
@@ -5901,6 +6200,7 @@ local function createCompact()
             if tab == "now" then refreshCompact() end
         end
     end)
+    navigation:HookScript("OnHide",function() addon.minimapDirection(nil) end)
     navigation:SetScript("OnUpdate", function(_, delta)
         if not destination and not planning.returning then return end
         updateArrow(delta)
@@ -6038,6 +6338,14 @@ events:SetScript("OnUpdate", function(_, delta)
     localRouteElapsed = localRouteElapsed + delta
     if localRouteElapsed >= 1 then
         localRouteElapsed = localRouteElapsed % 1
+        if not InCombatLockdown() and not UnitOnTaxi("player") and not UnitIsDeadOrGhost("player")
+            and not IsInInstance() and not IsFalling() and not IsSwimming()
+            and not (IsFlying and IsFlying()) and not (UnitInVehicle and UnitInVehicle("player")) then
+            local map,continent,world,point=playerLocation()
+            addon.observeExit(map,continent,world,point,GetTime())
+        else
+            addon.observeExit()
+        end
         planning.updateLocalRoutePosition()
     end
 end)

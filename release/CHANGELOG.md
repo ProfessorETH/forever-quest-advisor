@@ -1,9 +1,13 @@
-## Forever Quest Advisor 0.1.5
+## Forever Quest Advisor 0.1.6
 
-- В окне L появилась кнопка «Древо» со счётчиком свободных очков. Наведи курсор, чтобы увидеть совет и причину. ЛКМ открывает древо, ПКМ отключает или включает напоминания.
-- Приоритеты для 9 классов и 27 специализаций учитывают уровень, доступные ранги и нахождение в подземелье. Игрок сам распределяет очки. Команда `/fqalegacy` открывает древо.
+- В гиде нажми «Сменить локацию», чтобы сравнить зоны по прогнозу опыта в минуту с учётом дороги. Наведи курсор на XPM для сравнения двух последних десятиминутных отрезков.
+- На миникарте видно направление маршрута. На карте аддона ЛКМ по распорядителю полётов включает навигацию, ПКМ ставит метку.
+- Расширена база переходов между зонами. Вне дорог можно переключить стрелку на прямое направление правой кнопкой мыши.
+- Гид показывает подсказки о заданиях рядом и отмечает, что нужно уточнить у NPC. Уточнены цели в Фераласе и упрощены подписи расстояний.
 
 ## English
 
-- The Legacy button in the L window shows unspent points. Hover for a recommendation and its rationale. Left-click to open the tree or right-click to toggle reminders.
-- Priorities for 9 classes and 27 specializations account for level, available ranks and instance status. You spend points manually. Use `/fqalegacy` to open the tree.
+- Click Change zone in the Guide to compare predicted XP per minute including travel. Hover over XPM to compare the last two ten-minute periods.
+- Follow the route on the minimap. On the addon map, left-click a flight master for directions or right-click to place a pin.
+- Expanded zone crossing data. Right-click the arrow for a direct bearing off road.
+- Added nearby quest leads with prompts to check availability at the NPC, refined Feralas objectives and simplified distance labels.

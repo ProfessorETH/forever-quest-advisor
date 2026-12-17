@@ -147,7 +147,7 @@ assert(rgb(17)=='1.00 0.18 0.18')
 """)
 print("Colors OK")
 lua.execute(part("local function mapPoint","function planning.observedPoint")+part("function planning.zoneRoutes","\nend\n")+'\nend\n'+"""addon={}
-"""+Path("WorldLandmarks.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+Path("Travel.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+part('function planning.travelLeg','local function refreshCompact')+"""
+"""+Path("WorldLandmarks.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+Path("Travel.lua").read_text(encoding="utf8").replace("local _, addon = ...","")+"\n"+part('planning.borderAdvice={','local function refreshCompact')+"""
 C_Map.GetMapInfo=function(id) return {mapID=id,mapType=3,name='Zone '..id} end
 local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0),continent=1}
 compact={IsShown=function() return true end, body={IsShown=function() return true end}}
@@ -209,6 +209,43 @@ local function leg(map,target)
 end
 C_Map.GetBestMapForUnit=function()return ctx.map end
 function GetTime()return 1 end
+do
+    assert(loadfile("Roads.lua"))("",addon)
+    local project=C_Map.GetWorldPosFromMapPos
+    C_Map.GetWorldPosFromMapPos=function(map,p)
+        local x,y=p:GetXY()
+        return 1,CreateVector2D(500-y*4000,4500-x*5000)
+    end
+    local exit=leg(1443,1444)
+    assert(exit.spot and exit.spot.map==1443 and math.abs(exit.spot.x-43.44)<.01)
+    assert(leg(1444,1443).spot.map==1444)
+    ctx.map=1443
+    local oldCombat,oldContext,oldNav=InCombatLockdown,questContext,startNavigation
+    function InCombatLockdown()return false end
+    function questContext()return ctx end
+    function addon.CloseAtlas()end
+    local clicked
+    function startNavigation(step)clicked=step end
+    local prev=planning.beginTrip
+    planning.beginTrip=function(step)planning.trip={step=step}end
+    planning.atlasActions.flight({origin=1444,originX=.748,originY=.435,name="Camp"})
+    assert(planning.trip.step.flightPin and planning.trip.step.leg.spot.map==1443)
+    ctx.map=1444
+    planning.tripRoute(ctx)
+    assert(clicked and clicked.spot.x==74.8 and clicked.spot.y==43.5 and not clicked.leg)
+    planning.beginTrip=prev
+    InCombatLockdown,questContext,startNavigation=oldCombat,oldContext,oldNav
+    ctx.map=1443
+    navigation.SetAlpha=function()end
+    planning.trip={step={id=82084,travelTarget=1444}}
+    planning.tripRoute(ctx)
+    assert(destination and destination.transport and destination.spot.map==1443)
+    ctx.map=1444
+    planning.tripRoute(ctx)
+    assert(not planning.trip and planning.followGuide)
+    planning.followGuide=nil
+    C_Map.GetWorldPosFromMapPos=project
+end
 assert(leg(1411,1434).spot.x==50.5 and leg(1411,1420).spot.x==51)
 assert(leg(1446,2548).spot.x==68.6)
 assert(not leg(1411,1455))
@@ -272,6 +309,88 @@ for side=1,2 do
     end end
 end
 print(count,'zone pairs')
+do
+    local points,linked,total={},0,0
+    for _,pair in ipairs(addon.roadPassages) do
+        local node=addon.roads[pair[3]]
+        assert(node and node[4]==2 and pair[1]~=pair[2])
+        points[pair[1]..'/'..pair[2]]=true
+    end
+    for _,chain in ipairs(roads) do
+        for i=2,#chain do
+            local a,b=chain[i-1],chain[i]
+            total=total+2
+            if points[a..'/'..b] then linked=linked+1 end
+            if points[b..'/'..a] then linked=linked+1 end
+        end
+    end
+    assert(linked>=90)
+    local saved=ForeverQuestAdvisorDB
+    ForeverQuestAdvisorDB={}
+    local function walk(id,x,t)
+        addon.observeExit(id,0,CreateVector2D(x,0),CreateVector2D(.35,.52),t)
+    end
+    walk(1418,0,1);walk(2548,150,2)
+    assert(not ForeverQuestAdvisorDB.walkExits)
+    walk(1418,148,8);addon.observeExit();walk(2548,151,9)
+    assert(not ForeverQuestAdvisorDB.walkExits)
+    walk(1418,147,10)
+    local px,py=addon.roadExit(2548,1418,{})
+    assert(px==35 and py==52 and not addon.roadExit(1418,2548,{}))
+    walk(2548,151,11)
+    assert(addon.roadExit(1418,2548,{})==35)
+    local learnedCount=0
+    for a,targets in pairs(adjacent) do
+        for b in pairs(targets) do
+            if not points[a.."/"..b] then
+                ForeverQuestAdvisorDB={}
+                addon.observeExit()
+                walk(a,100,1);walk(b,104,2)
+                assert(addon.roadExit(a,b,{})==35)
+                learnedCount=learnedCount+1
+                ForeverQuestAdvisorDB={}
+                for side=1,2 do
+                    local path=addon.travelPath(a,b,side)
+                    if path and path[1].kind=="По дороге" and path[1].to==b then
+                        assert(planning.borderAdvice[a.."/"..b],a.."/"..b)
+                    end
+                end
+            end
+        end
+    end
+    assert(learnedCount+linked==total)
+    print("Unmapped borders tested with simulated walking",learnedCount)
+    addon.observeExit()
+    ForeverQuestAdvisorDB=saved
+    print("Walking border, teleport rejection and directional learning OK")
+    print("Road directions with recorded exits",linked,total)
+    assert(loadfile("QuestDB.lua"))("",addon)
+local bands = {}
+""" + Path("Map.lua").read_text(encoding="utf8").split("local bands = {}",1)[1].split("local function zoneAdvice",1)[0] + part("function planning.otherZones","function planning.zoneChooser") + """
+    local count,empty,results=0,0,0
+    for id,band in pairs(addon.levelBands()) do
+        for side=1,2 do
+            local c={map=id,side=side,world=ctx.world,continent=1}
+            for level=1,60 do
+                c.level=level
+                local list=planning.otherZones(c,{})
+                count=count+1
+                if #list==0 then
+                    assert((id==1438 and side==2) or (id==1441 and level==31),id.."/"..side.."/"..level)
+                    empty=empty+1
+                end
+                local seen={}
+                for _,z in ipairs(list) do
+                    assert(z.id~=id and not seen[z.id] and z.leg.action and z.travel>0)
+                    assert(level>=bands[z.id].start and level<=z.high)
+                    seen[z.id]=true
+                    results=results+1
+                end
+            end
+        end
+    end
+    print("Zone/level/faction cases, empty, suggestions",count,empty,results)
+end
 Enum.FlightPathState={Current=0,Reachable=1,Unreachable=2}
 C_Map.GetBestMapForUnit=function() return 1434 end
 C_TaxiMap.GetAllTaxiNodes=function() return {{nodeID=1434,state=0},{nodeID=1435,state=1},{nodeID=2548,state=2}} end
@@ -952,7 +1071,7 @@ local akiris={active=true,id=617,title="Кипы акириса",xp=3600,gold=60
  done=5,need=10,measured=true,lootKey="617:4029:1907",lootRate="~40% (4/10)",drops=4,trials=10}}
 showQuestTooltip(owner,akiris)
 local result=visible()
-assert(result:find("5 / 10") and result:find("~13 ") and result:find("3600 XP") and result:find("~4 мин"))
+assert(result:find("5 / 10") and result:find("~13 ") and result:find("3600 XP") and result:find("4 мин"))
 assert(result:find("|T1234:") and select(2,result:gsub("Обжигающий кушак",""))==1)
 assert(planning.questTip.rows.fill.visible and planning.questTip.rows.divider.visible)
 akiris.spot.npcID=nil
@@ -1172,6 +1291,20 @@ now=160
 planning.finishClock(t)
 local learned=planning.paceZones({q,q},{map=1454,level=44})
 assert(learned[1].id==-1 and learned[1].travel==3 and learned[2].personal==300 and learned[2].rate==233)
+local addon={}
+local function L(x)return x end
+"""+part('function planning.otherZones','function planning.zoneChooser')+"""
+local band={start=40,low=40,high=50}
+addon.levelBands=function()return {[1]=band,[2]=band,[3]=band,[4]=band,[5]={start=46,high=55,low=45},[6]=band} end
+planning.localZone=function()return 3 end
+C_Map.GetMapInfo=function(id)return {name=tostring(id)} end
+planning.travelLeg=function(ctx,id)if id~=4 then return {cost=8} end end
+local choices=planning.otherZones({level=44,map=1454},learned)
+assert(#choices==3 and choices[1].id==1 and choices[1].rate==250 and choices[1].travel==3)
+assert(choices[2].id==2 and choices[2].rate==225 and choices[3].rate==nil)
+assert(#planning.otherZones({level=44},{})==0)
+assert(#planning.otherZones({level=44,map=1},{})==2)
+print("Zone chooser filters, price of travel, fallback and personal history OK")
 print("Rolling XPM, level-up, personal zone, combat and travel history OK")
 """)
 
@@ -1195,4 +1328,54 @@ destination={spot=saved,waypoint=true}
 planning.clearDestination()
 assert(not destination and planning.deferredRouteWaypoint==saved)
 print("Cancel route, preserve foreign pins and defer combat cleanup OK")
+""")
+
+mini = Path('Minimap.lua').read_text(encoding='utf8')
+lua.execute("local addon={}\n" + mini[mini.index('function addon.routeOffset'):mini.index('function addon.minimapDirection')] + '''
+local x,y=addon.routeOffset(0,200,200,false)
+assert(x==0 and y==86)
+x,y=addon.routeOffset(math.pi/2,200,200,false)
+assert(math.abs(x-86)<.01 and math.abs(y)<.01)
+x,y=addon.routeOffset(-math.pi*.75,200,200,true)
+assert(math.abs(x+86)<.01 and math.abs(y+86)<.01)
+print("Minimap edge marker OK")
+''')
+
+lua.execute("""
+local compact,addon,planning={},{},{}
+local texts={}
+local function noop()end
+local function obj()
+    return setmetatable({SetScript=function(self,k,v) self[k]=v end,
+        SetText=function(_,s)texts[s]=true end,GetStringHeight=function()return 13 end,
+        CreateTexture=function()return obj()end,GetLeft=function()return 500 end,
+        IsShown=function()return false end}, {__index=function()return noop end})
+end
+local CreateFrame,label,surface=obj,obj,noop
+local UnitXP,UnitXPMax,UnitLevel=noop,noop,function()return 45 end
+local function noSecret(x)return x end
+local function L(x)return x end
+local C_Timer={NewTicker=noop}
+local C_Map={GetBestMapForUnit=function()return 1444 end}
+local function GetTime()return 0 end
+planning.zoneChooser=function(b)b.chooser=obj()end
+planning.zoneHistory=noop
+planning.paceStats=function()return false,false,{},0,0 end
+compact.GetLeft=function()return 500 end
+""" + part("function planning.createPace","local function createCompact") + """
+planning.createPace({})
+local b=compact.pace
+b.zones={}
+b.suggestName=false
+b.suggest=false
+b.OnEnter()
+assert(texts['Замер через 60 сек.'] and texts['Мало данных для XPM'])
+planning.paceStats=function()return 347,-50,{300,100},1200,6920 end
+b.zones={{title='Feralas',rate=421,personal=392,travel=0},{title='Other',rate=145,travel=17}}
+b.OnEnter()
+assert(texts['347 XPM'] and texts['-50%'] and texts['Было: 692 XPM'])
+assert(texts['421 XPM*'] and texts['Рядом'] and texts['17 мин.'])
+b.zones={}
+b.OnEnter()
+print('Pace card warmup, decline, personal forecast and empty reset OK')
 """)

@@ -12,6 +12,67 @@ local cache
 local function safe(v)
     if not issecretvalue or not issecretvalue(v) then return v end
 end
+-- Save only a witnessed crossing, never a trace or an inferred reverse route.
+local adjacent={}
+for _,chain in ipairs(roads) do
+    for i=2,#chain do
+        local a,b=chain[i-1],chain[i]
+        adjacent[a]=adjacent[a] or {}
+        adjacent[b]=adjacent[b] or {}
+        adjacent[a][b],adjacent[b][a]=true,true
+    end
+end
+local previous
+function addon.observeExit(map,continent,world,point,now)
+    local p=previous
+    previous=nil
+    if not (ForeverQuestAdvisorDB and adjacent[map] and world and point and (continent==0 or continent==1)) then return end
+    local x,y=point:GetXY()
+    local n,w=world:GetXY()
+    if not (safe(x) and safe(y) and safe(n) and safe(w)) or x<=0 or x>=1 or y<=0 or y>=1 then return end
+    previous={map=map,continent=continent,x=x*100,y=y*100,n=n,w=w,time=now}
+    if not p or not adjacent[p.map][map] or p.continent~=continent then return end
+    local dt=now-p.time
+    local d2=(p.n-n)^2+(p.w-w)^2
+    if dt<=0 or dt>1.8 or d2<.01 or d2>(dt*16+2)^2 then return end
+    local db=ForeverQuestAdvisorDB
+    db.walkExits=db.walkExits or {}
+    db.walkExits[p.map.."/"..map]={p.x,p.y}
+    addon.travelRevision=(addon.travelRevision or 0)+1
+end
+local function learnedExit(source,target)
+    local db=ForeverQuestAdvisorDB
+    local v=db and db.walkExits and db.walkExits[source.."/"..target]
+    if v and type(v[1])=="number" and type(v[2])=="number" and v[1]>0 and v[1]<100 and v[2]>0 and v[2]<100 then
+        return v[1],v[2]
+    end
+end
+
+function addon.roadExit(source,target,ctx)
+    local best,distance
+    for _,pair in ipairs(addon.roadPassages or {}) do
+        if pair[1]==source and pair[2]==target then
+            local node=addon.roads[pair[3]]
+            if node and node[1]==ctx.continent and ctx.world then
+                local n,w=ctx.world:GetXY()
+                if not safe(n) or not safe(w) then return end
+                local d=(n-node[2])^2+(w-node[3])^2
+                if not distance or d<distance then best,distance=node,d end
+            end
+        end
+    end
+    if not best then return learnedExit(source,target) end
+    local c,origin=C_Map.GetWorldPosFromMapPos(source,CreateVector2D(0,0))
+    local c2,corner=C_Map.GetWorldPosFromMapPos(source,CreateVector2D(1,1))
+    if not origin or not corner or c~=best[1] or c2~=c then return learnedExit(source,target) end
+    local n,w=origin:GetXY()
+    local s,e=corner:GetXY()
+    if not (safe(n) and safe(w) and safe(s) and safe(e)) or s==n or e==w then return end
+    local x,y=(best[3]-w)/(e-w)*100,(best[2]-n)/(s-n)*100
+    if x>=0 and x<=100 and y>=0 and y<=100 then return x,y end
+    return learnedExit(source,target)
+end
+
 local function list(fn,id)
     if fn then
         local ok,rows=pcall(fn,id)
@@ -53,6 +114,7 @@ if CreateFrame then
         f:RegisterEvent(event)
     end
     f:SetScript("OnEvent",function(_,event)
+        if event=="PLAYER_ENTERING_WORLD" then previous=nil end
         cache=nil
         addon.travelRevision=(addon.travelRevision or 0)+1
         if event=="TAXIMAP_OPENED" then learn() end
@@ -265,7 +327,12 @@ function addon.travelPath(source,target,side)
             -- Budget extra time to reach a dock and leave it at intermediate
             -- stops. Keep edge costs independent of how a node was reached.
             local dock=e.kind=="Корабль" and ((here~=source and 2 or 0)+(e.to~=target and 2 or 0)) or 0
-            local d=distance[here]+e.cost+dock
+            -- Prefer a surveyed way around mountain walls and river crossings.
+            local uncertain=(here==1426 and e.to==1427) or (here==1427 and e.to==1426)
+                or (here==1422 and e.to==1425) or (here==1425 and e.to==1422)
+                or (here==1429 and e.to==1431) or (here==1431 and e.to==1429)
+            local extra=uncertain and e.kind=="По дороге" and not learnedExit(here,e.to) and 40 or 0
+            local d=distance[here]+e.cost+dock+extra
             -- A speculative flight must never be the reason to travel to a hub.
             if (e.kind~="Проверь рейс" or here==source) and (not distance[e.to] or d<distance[e.to]) then
                 distance[e.to],via[e.to]=d,e

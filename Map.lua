@@ -78,6 +78,11 @@ local function buildEntryLevels()
     end
 end
 
+function addon.levelBands()
+    if not bands[1411].start then buildEntryLevels() end
+    return bands
+end
+
 function addon.levelZone(ctx)
     if not bands[1411].start then buildEntryLevels() end
     local best,score
@@ -666,7 +671,8 @@ local function createLandmarkPin()
         if mark.description and mark.description ~= "" then
             GameTooltip:AddLine(mark.description, 0.89, 0.87, 0.81, true)
         end
-        if mark.link then GameTooltip:AddLine(L("ЛКМ — открыть карту назначения"), 0.87, 0.76, 0.57) end
+        if mark.kind=="Полётка" then GameTooltip:AddLine(L("ЛКМ — вести к полётке"),.48,1,.76)
+        elseif mark.link then GameTooltip:AddLine(L("ЛКМ — открыть карту назначения"), 0.87, 0.76, 0.57) end
         GameTooltip:AddLine(L("ПКМ — поставить метку"), 0.87, 0.76, 0.57)
         GameTooltip:Show()
     end)
@@ -677,7 +683,10 @@ local function createLandmarkPin()
     pin:SetScript("OnClick", function(self, mouse)
         local mark = self.mark
         if not mark then return end
-        if mouse == "LeftButton" and mark.link then
+        if mouse=="LeftButton" and mark.kind=="Полётка" and atlas.actions.flight then
+            GameTooltip_Hide()
+            atlas.actions.flight(mark)
+        elseif mouse == "LeftButton" and mark.link then
             GameTooltip_Hide()
             setMap(mark.link)
         elseif mouse == "RightButton" and not InCombatLockdown() and atlas.actions.mark then
