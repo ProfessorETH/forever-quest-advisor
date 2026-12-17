@@ -590,9 +590,46 @@ end
 
 local function layoutSearchAreas()
     local width, height = atlas.art:GetWidth(), atlas.art:GetHeight()
+    -- Collection markers share the quest layer and scale with the map.
+    local path=atlas.gatherPath or {}
+    atlas.gatherLines=atlas.gatherLines or {}
+    atlas.gatherNumbers=atlas.gatherNumbers or {}
+    for i,p in ipairs(path) do
+        local n=atlas.gatherNumbers[i]
+        if not n then
+            n=caption(atlas.searchLayer,"GameFontNormalSmall",24)
+            n:SetJustifyH("CENTER")
+            n:SetShadowOffset(1,-1)
+            atlas.gatherNumbers[i]=n
+        end
+        n:ClearAllPoints()
+        n:SetPoint("CENTER",atlas.art,"TOPLEFT",p.x*width/100,10-p.y*height/100)
+        n:SetText(i)
+        n:SetShown(i<=2 or width>=1800)
+        if i>1 then
+            local line=atlas.gatherLines[i]
+            if not line then
+                line=atlas.searchLayer:CreateLine(nil,"BACKGROUND")
+                line:SetThickness(1.6)
+                line:SetColorTexture(.38,1,.82,.78)
+                atlas.gatherLines[i]=line
+            end
+            local prev=path[i-1]
+            line:SetStartPoint("TOPLEFT",atlas.art,prev.x*width/100,-prev.y*height/100)
+            line:SetEndPoint("TOPLEFT",atlas.art,p.x*width/100,-p.y*height/100)
+            line:Show()
+        end
+    end
+    for i=#path+1,#atlas.gatherNumbers do
+        atlas.gatherNumbers[i]:Hide()
+        if atlas.gatherLines[i] then atlas.gatherLines[i]:Hide() end
+    end
     for _, texture in ipairs(atlas.searchAreas) do
         if texture.spot then
-            texture:SetSize(width * 0.091, height * 0.135)
+            if texture.spot.site then
+                local size=texture.spot.stop==1 and 14 or 9
+                texture:SetSize(size,size)
+            else texture:SetSize(width * 0.091, height * 0.135) end
             place(texture, texture.spot.x / 100, texture.spot.y / 100)
         end
     end
@@ -1043,9 +1080,10 @@ local function drawObjectives(row)
     drawQuestArea(row)
     local count, seen = 0, {}
     local points = row and row.active and not row.ready and atlas.layer and row.objectiveSpots or {}
+    atlas.gatherPath=points.gatherPath and points.gatherPath[1].map==atlas.mapID and points.gatherPath or nil
     for _, spot in ipairs(points) do
         if spot.map == atlas.mapID then
-            local cell = ("%d:%d"):format(math.floor(spot.x / 3), math.floor(spot.y / 4))
+            local cell = spot.site or ("%d:%d"):format(math.floor(spot.x / 3), math.floor(spot.y / 4))
             if not seen[cell] then
                 seen[cell] = true
                 count = count + 1
@@ -1056,9 +1094,13 @@ local function drawObjectives(row)
                     area:SetVertexColor(0.26, 0.68, 0.77, 0.42)
                     atlas.searchAreas[count] = area
                 end
+                area:SetTexture(assets .. (spot.site and "AtlasObjectiveDot.tga" or "AtlasSearchArea.tga"))
+                if spot.site then
+                    area:SetVertexColor(1,spot.stop==1 and .8 or 1,spot.stop==1 and .28 or 1,spot.visited and .4 or 1)
+                else area:SetVertexColor(.26,.68,.77,.42) end
                 area.spot = spot
                 area:Show()
-                if count == MAX_SEARCH_AREAS then break end
+                if count >= (atlas.gatherPath and 200 or MAX_SEARCH_AREAS) then break end
             end
         end
     end
@@ -1066,6 +1108,7 @@ local function drawObjectives(row)
         atlas.searchAreas[i].spot = nil
         atlas.searchAreas[i]:Hide()
     end
+    atlas.objectiveLegend:SetText(L(atlas.gatherPath and "Порядок обхода. Увеличь карту." or "Примерная область поиска"))
     atlas.objectiveLegend:SetShown(count > 0)
     layoutSearchAreas()
 end

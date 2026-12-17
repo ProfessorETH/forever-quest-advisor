@@ -777,6 +777,7 @@ local function noSecret(x) return x end
 local function L(x) return x end
 local function mapPoint(map,x,y) return {map=map,x=x,y=y,yards=x+y} end
 """ + part("-- Feralas farming areas", "local function collectProgress") + """
+local gathers=0
 local total,named,areas,checkedFarms=0,0,0,0
 for id,entries in pairs(planning.questDB.objectives) do
     assert(planning.questDB.quests[id])
@@ -799,6 +800,22 @@ for id,entries in pairs(planning.questDB.objectives) do
         end
     end
     local points=planning.objectiveLocations(id,{})
+    if points.gatherPath then
+        gathers=gathers+1
+        assert(points[1]==points.gatherPath[1])
+        local seen={}
+        for _,pt in ipairs(points.gatherPath) do
+            assert(pt.map==points[1].map and pt.group==points[1].group and not seen[pt.site])
+            seen[pt.site]=true
+        end
+        local site=points[1].site
+        assert(planning.objectiveLocations(id,{})[1].site==site,id)
+        planning.skipGather(id,site)
+        local nextPoints=planning.objectiveLocations(id,{})
+        assert(nextPoints.gatherPath and nextPoints[1].site~=site,id)
+        assert(planning.objectiveLocations(id,{})[1].site==nextPoints[1].site,id)
+
+    end
     local checked={}
     for _,p in ipairs(points) do
         local key=p.farmGroup and (p.map..":"..p.farmGroup)
@@ -854,6 +871,30 @@ natural=planning.objectiveLocations(3128,{})
 assert(natural[1].npcID==5304 and natural[1].farmItem==9592)
 journal[4].finished=true
 assert(#planning.objectiveLocations(3128,{})==0)
+journal={{type="item",itemID=9463,numRequired=12,numFulfilled=0,text="Cobalt"},{type="item",itemID=9466,numRequired=1,finished=true}}
+local function dig()
+    return planning.objectiveLocations(2987,{map=1444})
+end
+planning.resetCircuit(2987)
+local dirt=dig()
+assert(#dirt==25 and #dirt.gatherSites==25 and #dirt.gatherPath>10)
+assert(dirt[1].objectID==144064 and not dirt[1].farmRadius)
+local first=dirt[1].site
+assert(dig()[1].site==first)
+journal[1].numFulfilled=1
+local second=dig()[1].site
+assert(second~=first and dig()[1].site==second)
+planning.skipGather(2987,second)
+local third=dig()[1].site
+assert(third~=first and third~=second)
+for i=1,35 do
+    local current=dig()[1].site
+    planning.skipGather(2987,current)
+    assert(dig()[1].site~=current)
+end
+journal[1].numFulfilled=12
+assert(#dig()==0)
+print("Gordunni 25 sites, progress, empty digs, cycle, completion OK",gathers)
 -- Walk back and forth across a midpoint, complete the objective, then leave the area.
 local function farmPoint(x,d,group)
     return {map=1444,x=x,y=50,yards=d,measured=true,farmGroup=group}
@@ -1434,4 +1475,57 @@ assert(texts['421 XPM*'] and texts['Рядом'] and texts['17 мин.'])
 b.zones={}
 b.OnEnter()
 print('Pace card warmup, decline, personal forecast and empty reset OK')
+""")
+
+lua.execute("local addon={}\n" + mini[mini.index('function addon.gatherOffset'):mini.index('function addon.gatherMarkers')] + """
+local x,y=addon.gatherOffset(0,40,0,100,200,200,false)
+assert(x==40 and y==0)
+x,y=addon.gatherOffset(0,-40,math.pi/2,100,200,200,false)
+assert(math.abs(x)<.01 and math.abs(y-40)<.01)
+assert(not addon.gatherOffset(80,80,0,100,200,200,false))
+assert(addon.gatherOffset(80,80,0,100,200,200,true))
+print("Gathering minimap scale, rotation, square and round clipping OK")
+""")
+
+lua.execute("""
+local function obj()
+    return setmetatable({SetShown=function(self,v) self.visible=v end,
+        Show=function(self) self.visible=true end,Hide=function(self) self.visible=false end},
+        {__index=function(_,key) if key~="spot" then return function()end end end})
+end
+local assets,caption="",obj
+local function place()end
+local function drawQuestArea()end
+local function L(x)return x end
+local atlas={mapID=1444,layer=true,art={GetWidth=function()return 1100 end,GetHeight=function()return 700 end},
+    searchAreas={},searchLayer={CreateTexture=obj,CreateLine=obj},objectiveLegend=obj()}
+""" + atlas_src[atlas_src.index("local function layoutSearchAreas"):atlas_src.index("local function landmarkVisible")] + atlas_src[atlas_src.index("local function drawObjectives"):atlas_src.index("local function displayedRows")] + """
+local points={}
+for i=1,25 do points[i]={site=i,map=1444,x=75+i/100,y=31} end
+points.gatherPath={points[1],points[2]}
+drawObjectives({active=true,objectiveSpots=points})
+assert(#atlas.searchAreas==25 and atlas.gatherLines[2].visible)
+drawObjectives(nil)
+assert(not atlas.searchAreas[1].visible and not atlas.gatherLines[2].visible and not atlas.gatherNumbers[1].visible)
+""")
+adv=Path("Advisor.lua").read_text(encoding="utf8")
+lua.execute("""
+local old={id=2987,spot={site="a"}}
+local planning={gatherFocus=old}
+local destination={id=2987,manual=true}
+local function InCombatLockdown()return false end
+local C_QuestLog={GetLogIndexForQuestID=function()return 1 end,GetInfo=function()return {questID=2987} end}
+local function questContext()return {map=1444} end
+local function makeQuest()return {id=2987,spot={site="b",map=1444}} end
+local started=0
+local function startNavigation(row) assert(row.spot.site=="b");started=started+1 end
+""" + adv[adv.index("function planning.syncGather()"):adv.index("function planning.activeGather()")] + """
+planning.syncGather()
+assert(not planning.gatherFocus and started==0)
+planning.gatherFocus=old
+destination.manual=false
+planning.syncGather()
+planning.syncGather()
+assert(started==1)
+print("Gathering map cleanup, manual override and navigation advance OK")
 """)

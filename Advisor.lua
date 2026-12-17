@@ -459,12 +459,111 @@ function planning.keepFarm(id,points,context)
     else farmAnchors[id]=nil end
 end
 
+-- Known object sites, not live spawns. https://www.foreverwiki.net/w/Gordunni_Dirt_Mound/
+local cobaltSites={{74.3,29},{74.6,30.2},{75.1,32.4},{75.1,32.5},{75.3,28.2},{75.3,33.7},
+    {75.5,30.4},{75.5,30.5},{76,29},{76.3,34.4},{76.4,33.1},{76.4,34.5},{76.5,33.1},
+    {76.7,33.8},{76.9,29.7},{77.5,35.1},{78.4,34},{78.5,34},{79.2,34.9},{80.4,34.3},
+    {80.4,36},{80.5,34.2},{81,35.4},{81,35.5},{81.6,35}}
+local circuits={}
+function planning.resetCircuit(id) circuits[id]=nil end
+function planning.orderGather(id,points,context)
+    local first=points[1]
+    local old=circuits[id]
+    if old and old.map==context.map then
+        for _,p in ipairs(points) do
+            if p.site==old.site and p.map==old.map and p.group==old.group then first=p;break end
+        end
+    end
+    if not first or not first.site then circuits[id]=nil;return end
+    local candidates={}
+    for _,p in ipairs(points) do
+        if p.map==first.map and p.group==first.group then candidates[#candidates+1]=p end
+    end
+    if #candidates<2 then
+        first.site=nil
+        circuits[id]=nil
+        return
+    end
+    if first.searchOnly then
+        -- Approximate searches retain the farm behaviour until progress changes.
+        for _,p in ipairs(candidates) do p.farmRadius=45 end
+    end
+    local state=old
+    if not state or state.group~=first.group or state.map~=first.map then
+        state={map=first.map,group=first.group,used={}}
+    end
+    local advance=state.skip or (first.done or 0)>(state.done or 0)
+    if first.searchOnly and old and not state.skip and first.measured and first.yards>110
+        and points[1].group==first.group and points[1].yards+70<first.yards then
+        state.site=nil
+    end
+    if state.site and advance then
+        state.used[state.site]=true
+        for _,p in ipairs(candidates) do
+            if p.site==state.site then
+                for _,q in ipairs(candidates) do
+                    if (q.x-p.x)^2+((q.y-p.y)*.67)^2<.22^2 then state.used[q.site]=true end
+                end
+                break
+            end
+        end
+    end
+    state.skip=nil
+    local start
+    for _,p in ipairs(candidates) do
+        if not state.used[p.site] then
+            start=start or p
+            if not advance and p.site==state.site then start=p;break end
+        end
+    end
+    if not start then
+        state.used={}
+        for _,p in ipairs(candidates) do
+            if p.site~=state.site then start=p;break end
+        end
+    end
+    if not start then return end
+    state.site,state.done=start.site,start.done
+    circuits[id]=state
+    -- Use a short nearest-neighbour tour, preserving all sites as map markers.
+    local path,seen={start}, {[start.site]=true}
+    while #path<math.min(40,#candidates) do
+        local from=path[#path]
+        local best,d
+        for _,p in ipairs(candidates) do
+            if not seen[p.site] and not state.used[p.site] then
+                local gap=(p.x-from.x)^2+((p.y-from.y)*.67)^2
+                if gap<.22^2 then seen[p.site]=true
+                elseif not d or gap<d then best,d=p,gap end
+            end
+        end
+        if not best then break end
+        seen[best.site]=true
+        path[#path+1]=best
+    end
+    for _,p in ipairs(candidates) do p.visited=state.used[p.site] end
+    for i,p in ipairs(path) do p.stop=i end
+    points.gatherPath=path
+    points.gatherSites=candidates
+    for i,p in ipairs(points) do if p==start then points[1],points[i]=start,points[1];break end end
+end
+function planning.skipGather(id,site)
+    local state=circuits[id]
+    if state and state.site==site then state.skip=true end
+end
+
 function planning.objectiveLocations(id, context, db)
     local journal = C_QuestLog.GetQuestObjectives(id) or {}
     local points, cells = {}, {}
-    local function add(index, map, x, y, npcID, npc, observed, sample, item)
+    local function add(index, map, x, y, npcID, npc, observed, sample, item, searchOnly)
         if not map or map <= 0 or not x or not y or x <= 0 or x > 100 or y <= 0 or y > 100 then return end
         local cell = ("%d:%d:%d:%d"):format(index, map, math.floor(x / 2), math.floor(y / 2))
+        local source=sample and sample[4]
+        local kind=noSecret(journal[index].type)
+        local gathering=(noSecret(journal[index].numRequired) or 0)>1 and
+            (searchOnly or (id==2987 and item==9463) or kind=="gameObject" or kind=="object"
+                or (kind=="item" and ((source and source<0) or (not npcID and npc))))
+        if gathering then cell=index..":"..map..":"..x..":"..y end
         if id==3128 and map==1444 and npcID then cell=cell..":"..npcID end
         if cells[cell] then return end
         cells[cell] = true
@@ -482,8 +581,11 @@ function planning.objectiveLocations(id, context, db)
         end
         point.done,point.need=noSecret(journal[index].numFulfilled),noSecret(journal[index].numRequired)
         point.itemGoal = noSecret(journal[index].type) == "item"
-        local kind=noSecret(journal[index].type)
-        if (point.need or 0)>1 and (kind=="monster" or kind=="object" or kind=="gameObject"
+        if gathering then
+            point.searchOnly=searchOnly
+            point.site,point.group,point.index=cell,index..":"..(item or 0),index
+            point.objectID=source and source<0 and -source or nil
+        elseif (point.need or 0)>1 and (kind=="monster" or kind=="object" or kind=="gameObject"
             or (point.itemGoal and (item or npcID))) then
             point.farmGroup=index..":"..kind..":"..(item or npcID or 0)
         end
@@ -507,18 +609,34 @@ function planning.objectiveLocations(id, context, db)
             and pending(objective) and (actual == kind or (actual == "object" and kind == "gameObject"))
             and noSecret(objective.numRequired) == amount then
             if kind == "item" and #positions == 0 then itemTargets[index] = entity end
-            for _, point in ipairs(positions) do
-                local source = kind == "item" and point[4]
-                local name = source and planning.questDB.lootSources[source] or nil
-                if name then
-                    local catalog = provider and (source > 0 and provider.Npc or source < 0 and provider.Object)
-                    local localized = catalog and catalog.name and catalog.name(math.abs(source))
-                    if source == 1907 then name = L("Нага-исследователь")
-                    elseif localized and localized ~= "" then name = localized end
-                    name = L(source > 0 and "Добыча: %s" or "Собери: %s"):format(name)
+            if id==2987 and entity==9463 then
+                for _,v in ipairs(cobaltSites) do
+                    add(index,1444,v[1],v[2],nil,L("Кучка земли Гордунни"),true,{1444,0,0,-144064},entity)
                 end
-                add(index, point[1], point[2] / 100, point[3] / 100,
-                    (kind == "monster" or kind == "talkTo") and entity or (source and source > 0 and source or nil), name, true, point, kind == "item" and entity)
+            else
+                local searchOnly=kind=="item" and amount>1 and #positions>1
+                if searchOnly then
+                    for _,pt in ipairs(positions) do
+                        if pt[4] then searchOnly=false;break end
+                    end
+                    if searchOnly and provider and provider.Item and provider.Item.npcDrops then
+                        local mobs=provider.Item.npcDrops(entity)
+                        if mobs and next(mobs) then searchOnly=false end
+                    end
+                end
+                for _, point in ipairs(positions) do
+                    local source = kind == "item" and point[4]
+                    local name = source and planning.questDB.lootSources[source] or nil
+                    if name then
+                        local catalog = provider and (source > 0 and provider.Npc or source < 0 and provider.Object)
+                        local localized = catalog and catalog.name and catalog.name(math.abs(source))
+                        if source == 1907 then name = L("Нага-исследователь")
+                        elseif localized and localized ~= "" then name = localized end
+                        name = L(source > 0 and "Добыча: %s" or "Собери: %s"):format(name)
+                    end
+                    add(index, point[1], point[2] / 100, point[3] / 100,
+                        (kind == "monster" or kind == "talkTo") and entity or (source and source > 0 and source or nil), name, true, point, kind == "item" and entity, searchOnly)
+                end
             end
         end
     end
@@ -577,6 +695,7 @@ function planning.objectiveLocations(id, context, db)
         table.sort(points, function(a, b) return a.yards < b.yards end)
     end
     planning.keepFarm(id,points,context)
+    planning.orderGather(id,points,context)
     return points
 end
 
@@ -1517,6 +1636,8 @@ function planning.localQuests(rows, context, guide)
                 current.drops,current.trials=spot.drops,spot.trials
                 current.done,current.need=spot.done,spot.need
                 current.farmRadius,current.farmItem=spot.farmRadius,spot.farmItem
+                current.searchOnly=spot.searchOnly
+                current.site,current.index,current.objectID=spot.site,spot.index,spot.objectID
                 current.itemGoal = spot.itemGoal
                 current.objective = spot.objective
                 candidate.spot = current
@@ -1557,6 +1678,7 @@ function planning.localQuests(rows, context, guide)
             if guide and row.escort then
                 cost = row.id == planning.guideID and -101 or -100
             end
+            if guide and #route==0 and row.id==planning.guideID and row.spot.site and planning.followGuide then cost=-1 end
             if guide and #route==0 and row.id==planning.guideID and row.spot.farmRadius
                 and row.spot.measured and row.spot.yards<=row.spot.farmRadius+45 then cost=-1 end
             local order=tier(row)
@@ -3988,6 +4110,7 @@ end
 -- Cancel outstanding path searches as well as the visible arrow.
 -- A pin placed by the player after ours must survive cancellation.
 function planning.clearDestination()
+    planning.gatherFocus=nil
     local old=destination
     if not old then return end
     destination=nil
@@ -4406,6 +4529,7 @@ startNavigation = function(row, followGuide)
     end
     planning.cancelTrip()
     planning.followGuide = followGuide or nil
+    planning.gatherFocus=row.spot and row.spot.site and row or nil
     local context = questContext(false)
     local spot = row.spot
     if row.cellarRoute then
@@ -4453,6 +4577,41 @@ startNavigation = function(row, followGuide)
     planning.mapQuest = row
     planning.refreshMapPanel()
     updateCoordinates()
+end
+
+-- Keep a chosen collection route alive after arriving, until completion or cancellation.
+function planning.syncGather()
+    local old=planning.gatherFocus
+    if not old or planning.returning or InCombatLockdown() then return end
+    if planning.trip or (destination and (destination.id~=old.id or destination.manual
+        or (destination.waypoint and not ownsWaypoint(destination.spot)))) then
+        planning.gatherFocus=nil
+        return
+    end
+    local index=C_QuestLog.GetLogIndexForQuestID(old.id)
+    local info=index and index>0 and C_QuestLog.GetInfo(index)
+    if not info or info.questID~=old.id then planning.gatherFocus=nil;return end
+    local ctx=questContext(false)
+    local fresh=makeQuest(old.id,info,ctx)
+    local spot=fresh and fresh.spot
+    if not spot or not spot.site or fresh.ready or fresh.failed or fresh.waitEvent then
+        planning.gatherFocus=nil
+        if destination and destination.id==old.id then planning.clearDestination() end
+        return
+    end
+    planning.gatherFocus=fresh
+    if spot.site~=old.spot.site and spot.map==ctx.map then
+        startNavigation(fresh,planning.followGuide)
+    end
+end
+
+function planning.activeGather()
+    if planning.returning or planning.trip then return end
+    if destination then return destination.row end
+    if planning.gatherFocus then return planning.gatherFocus end
+    if compact and compact:IsShown() and compact.body:IsShown() then
+        return arrival or (tab=="now" and visibleRows and visibleRows[1])
+    end
 end
 
 local ARRIVAL_HEIGHT = 146
@@ -4541,6 +4700,13 @@ local function questInstructions(row)
     if row.pending and #row.pending > 0 then
         local first = spot and spot.objective or row.pending[1]
         local lines = {first}
+        if spot and spot.site then
+            if row.id==2987 then
+                return {first,L("Ищи голубое свечение. Используй лопату."),L("Обыщи кучку земли.").."  "..coordinatePair(spot.x,spot.y)}
+            end
+            if spot.searchOnly then return {first,L("Область поиска, источник не подтверждён"),place} end
+            return {first,place,L("После сбора — к следующей точке.")}
+        end
         if spot and spot.farmRadius then
             local here=spot.measured and spot.yards<=spot.farmRadius
             lines[2]=spot.itemGoal and not spot.npc and L("Область поиска, источник не подтверждён")
@@ -4896,6 +5062,7 @@ do
         end
         local db = provider and provider.Quest
         local spell = C_Item.GetItemSpell or GetItemSpell
+        if row.id==2987 and not row.ready and count and count(9466)>0 then return 9466 end
         if row.ready or not spell or not db or not db.sourceItemId or not db.Exists(row.id) then return end
         local id = db.sourceItemId(row.id)
         if id and id > 0 and count(id) > 0 and spell(id) then return id end
@@ -5372,7 +5539,7 @@ function planning.drawGuide(context)
         end
         compact.previousGuideID = first and first.id
     end
-    if planning.returning then advance=false end
+    if planning.returning or (destination and destination.manual) then advance=false end
     if advance and (not first or first.travelZone) then planning.followGuide = nil end
     if advance then
         -- Continue only after a deliberate right click on step one. Never replace
@@ -6612,6 +6779,15 @@ events:SetScript("OnUpdate", function(_, delta)
         end
         return
     end
+    planning.markerClock=(planning.markerClock or 0)+delta
+    if planning.markerClock>=.15 then
+        planning.markerClock=0
+        local active=planning.activeGather()
+        local sites=active and active.objectiveSpots and active.objectiveSpots.gatherSites
+        if sites then addon.gatherMarkers(sites,playerLocation())
+        elseif planning.hadSites then addon.gatherMarkers(nil) end
+        planning.hadSites=sites~=nil
+    end
     if not destination and not planning.trip and not (compact and compact:IsShown()) then return end
     if destination then
         routeElapsed = routeElapsed + delta
@@ -6758,6 +6934,7 @@ end
 
 events:SetScript("OnEvent", function(_, event, item)
     if event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
+        addon.gatherMarkers(nil)
         planning.refreshDeath()
         C_Timer.After(0,planning.refreshDeath)
         return
@@ -6837,7 +7014,19 @@ events:SetScript("OnEvent", function(_, event, item)
         end
         return
     end
-    if event=="QUEST_REMOVED" and item then farmAnchors[item]=nil end
+    if (event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") and item then
+        farmAnchors[item]=nil
+        planning.resetCircuit(item)
+        if planning.gatherFocus and planning.gatherFocus.id==item then planning.gatherFocus=nil end
+    end
+    if planning.gatherFocus and not planning.syncPending and
+        (event=="QUEST_LOG_UPDATE" or event=="QUEST_WATCH_UPDATE" or event=="PLAYER_REGEN_ENABLED") then
+        planning.syncPending=true
+        C_Timer.After(.3,function()
+            planning.syncPending=nil
+            planning.syncGather()
+        end)
+    end
     if event == "PLAYER_LOGIN" or event == "AUCTION_HOUSE_SHOW" then trackAuctionUpdates() end
     if event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" or event == "ACTIVE_TALENT_GROUP_CHANGED"
         or event == "PLAYER_LEVEL_UP" or event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED" then
@@ -6954,7 +7143,33 @@ end)
 do
     local loot = CreateFrame("Frame")
     loot:RegisterEvent("LOOT_OPENED")
-    loot:SetScript("OnEvent", planning.recordLoot)
+    loot:RegisterEvent("LOOT_SLOT_CLEARED")
+    loot:RegisterEvent("LOOT_CLOSED")
+    loot:SetScript("OnEvent",function(self,event,index)
+        if event=="LOOT_OPENED" then
+            self.mound=nil
+            planning.recordLoot()
+            local row=planning.activeGather()
+            if not row or row.id~=2987 or not row.spot or not row.spot.site or not GetLootSourceInfo then return end
+            for i=1,GetNumLootItems() do
+                local guid=noSecret(GetLootSourceInfo(i))
+                local link=noSecret(GetLootSlotLink(i))
+                if guid and guid:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-144064%-") and link then
+                    if link:find("item:9463:",1,true) then self.mound=nil;return end
+                    self.mound={site=row.spot.site,slot=i}
+                end
+            end
+        elseif event=="LOOT_SLOT_CLEARED" and self.mound and self.mound.slot==index then
+            planning.skipGather(2987,self.mound.site)
+            self.mound=nil
+            C_Timer.After(.35,function()
+                if InCombatLockdown() then return end
+                planning.syncGather()
+                refreshCompact()
+                addon.RefreshAtlasQuests()
+            end)
+        elseif event=="LOOT_CLOSED" then self.mound=nil end
+    end)
 end
 
 do

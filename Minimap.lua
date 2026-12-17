@@ -45,6 +45,64 @@ function addon.minimapDirection(bearing,relative,delta)
     end
 end
 
+-- Collection markers use world yards, so zoom and a rotating minimap agree.
+function addon.gatherOffset(north,east,angle,radius,w,h,square)
+    local x=(east*math.cos(angle)+north*math.sin(angle))/radius
+    local y=(north*math.cos(angle)-east*math.sin(angle))/radius
+    local edge=1-12/math.min(w,h)
+    if (square and math.max(math.abs(x),math.abs(y)) or math.sqrt(x*x+y*y))>edge then return end
+    return x*w/2,y*h/2
+end
+
+function addon.gatherMarkers(sites,map,continent,world)
+    local pool=state.sites
+    if not pool and not sites then return end
+    pool=pool or {}
+    state.sites=pool
+    local count=0
+    if sites and world and Minimap and Minimap:IsVisible() and Minimap:GetWidth()>20 then
+        local n,e=world:GetXY()
+        local w,h=Minimap:GetSize()
+        local square=GetMinimapShape and GetMinimapShape()=="SQUARE"
+        local rotate=C_CVar and C_CVar.GetCVarBool and C_CVar.GetCVarBool("rotateMinimap")
+        local angle=rotate and GetPlayerFacing() or 0
+        local radius=C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
+        if not radius then
+            local zoom=Minimap:GetZoom()
+            local indoor=GetCVar and tonumber(GetCVar("minimapZoom"))~=zoom
+            radius=(indoor and {150,120,90,60,40,25} or {233.33,200,166.67,133.33,100,66.67})[zoom+1]
+        end
+        local function safe(v) return type(v)=="number" and not (issecretvalue and issecretvalue(v)) end
+        if safe(n) and safe(e) and safe(radius) and radius>0 and safe(angle) then
+            for _,p in ipairs(sites) do
+                if p.world and p.map==map and p.continent==continent then
+                    local a,b=p.world:GetXY()
+                    if safe(a) and safe(b) then
+                        local x,y=addon.gatherOffset(a-n,e-b,angle,radius,w,h,square)
+                        if x then
+                            count=count+1
+                            local pin=pool[count]
+                            if not pin then
+                                pin=Minimap:CreateTexture(nil,"OVERLAY")
+                                pin:SetTexture("Interface\\AddOns\\ForeverQuestAdvisor\\AtlasObjectiveDot.tga")
+                                pool[count]=pin
+                            end
+                            local size=p.stop==1 and 14 or 8
+                            pin:SetSize(size,size)
+                            pin:ClearAllPoints()
+                            pin:SetPoint("CENTER",Minimap,"CENTER",x,y)
+                            pin:SetVertexColor(1,p.stop==1 and .8 or 1,p.stop==1 and .28 or 1,p.visited and .34 or 1)
+                            pin:Show()
+                            if count>=120 then break end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for i=count+1,#pool do pool[i]:Hide() end
+end
+
 local function followsAnchor(frame, target, depth)
     if frame == target then return true end
     if not frame or frame == UIParent or frame == WorldFrame or depth == 0 then return false end

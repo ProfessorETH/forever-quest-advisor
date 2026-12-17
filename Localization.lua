@@ -1,6 +1,11 @@
 local _, addon = ...
 
 local translations = {
+    ["Порядок обхода. Увеличь карту."]={"Collection order. Zoom in.","Reihenfolge. Karte vergrößern."},
+    ["Кучка земли Гордунни"]={"Gordunni Dirt Mound","Erdhaufen der Gordunni"},
+    ["Ищи голубое свечение. Используй лопату."]={"Use the shovel at a blue glow.","Beim blauen Leuchten graben."},
+    ["Обыщи кучку земли."]={"Loot the dirt mound.","Erdhaufen plündern."},
+    ["После сбора — к следующей точке."]={"Collect here, then move to the next site.","Sammeln, dann zum nächsten Punkt."},
     ["Ты в районе добычи. Ищи цель вокруг."]={"In the area. Look for nearby targets.","Im Gebiet. Suche Ziele in der Nähe."},
     ["Стрелка ведёт в район добычи."]={"Follow the arrow to the farming area.","Folge dem Pfeil ins Beutegebiet."},
     ["Обычные"]={"General","Normal"},
