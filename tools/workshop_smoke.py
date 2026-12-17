@@ -186,3 +186,45 @@ planning.fit(f,94);assert(f:GetUnboundedStringWidth()<=94)
 planning.fit(f,200);assert(f.size==14)
 print("Tracker restore, stale callbacks and adaptive type OK")
 """)
+
+lua.execute("""
+local planning,compact={},{}
+local combat=false
+local function InCombatLockdown()return combat end
+local pending
+local C_Timer={After=function(_,fn) pending=fn end}
+local function tracker()
+    return {visible=true,hooks=0,
+        IsShown=function(self)return self.visible end,
+        HookScript=function(self,_,fn)self.hooks=self.hooks+1;self.callback=fn end,
+        Show=function(self)self.visible=true;if self.callback then self.callback(self) end end,
+        Hide=function(self)self.visible=false end}
+end
+ForeverQuestAdvisorDB={trackerMode="advisor"}
+""" + s[s.index("local oldTrackers, hookedTrackers"):s.index("nativeQuestPoint = function(id, context, includeMapPins)")] + """
+syncTrackers()
+planning.checkTrackerFrames(10)
+Questie_BaseFrame=tracker()
+planning.checkTrackerFrames(.5)
+assert(not Questie_BaseFrame.visible and Questie_BaseFrame.hooks==1)
+Questie_BaseFrame:Show()
+pending()
+assert(not Questie_BaseFrame.visible)
+Questie_BaseFrame=tracker()
+combat=true
+planning.checkTrackerFrames(1)
+assert(Questie_BaseFrame.visible)
+combat=false
+syncTrackers()
+assert(not Questie_BaseFrame.visible)
+Questie_BaseFrame:Show()
+ForeverQuestAdvisorDB.trackerMode="other"
+syncTrackers()
+pending()
+assert(Questie_BaseFrame.visible)
+ObjectiveTrackerFrame=tracker()
+ForeverQuestAdvisorDB.trackerMode="classic"
+syncTrackers()
+assert(ObjectiveTrackerFrame.visible and not Questie_BaseFrame.visible and Questie_BaseFrame.hooks==1)
+print("Late Questie login, replacement, combat and tracker selection OK")
+""")

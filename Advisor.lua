@@ -3954,6 +3954,7 @@ local tab, offset, visibleRows = "now", 0, {}
 local oldTrackers, hookedTrackers = {}, {}
 local expandReview, drawCompact
 local euiSuppressed
+local trackerFrames={"Questie_BaseFrame","EUI_CustomQuestTracker","ObjectiveTrackerFrame","EllesmereUIQTBackground"}
 
 function planning.trackerMode()
     local db = ForeverQuestAdvisorDB or {}
@@ -3978,7 +3979,7 @@ local function syncTrackers()
             euiSuppressed = enabled
         end
     end
-    for _, name in ipairs({"EUI_CustomQuestTracker", "ObjectiveTrackerFrame", "EllesmereUIQTBackground", "Questie_BaseFrame"}) do
+    for _, name in ipairs(trackerFrames) do
         local tracker = _G[name]
         if tracker and not hookedTrackers[tracker] then
             hookedTrackers[tracker] = true
@@ -4003,6 +4004,23 @@ local function syncTrackers()
     end
     if ObjectiveTrackerFrame and planning.trackerMode() == "classic" and not ObjectiveTrackerFrame:IsShown() then
         ObjectiveTrackerFrame:Show()
+    end
+end
+
+-- Questie initializes its tracker asynchronously after loading its database.
+-- Detect late or replaced frames without calling Hide on every update.
+function planning.checkTrackerFrames(delta)
+    if not compact or planning.trackerMode()=="other" then return end
+    planning.trackerClock=(planning.trackerClock or 0)+delta
+    if planning.trackerClock<0.5 then return end
+    planning.trackerClock=0
+    if InCombatLockdown() then return end
+    for _,name in ipairs(trackerFrames) do
+        local frame=_G[name]
+        if frame and not hookedTrackers[frame] then
+            syncTrackers()
+            return
+        end
     end
 end
 
@@ -6789,6 +6807,7 @@ mapBinding:SetScript("OnClick", addon.OpenCurrentMap)
 local events = CreateFrame("Frame")
 local routeElapsed, coordinatesElapsed, localRouteElapsed = 0, 0, 0
 events:SetScript("OnUpdate", function(_, delta)
+    planning.checkTrackerFrames(delta)
     if planning.returning then
         routeElapsed=routeElapsed+delta
         if routeElapsed>=.1 then
