@@ -770,6 +770,11 @@ local addon, planning = {}, {}
 (function(...)
 """ + Path("QuestDB.lua").read_text(encoding="utf8") + """
 end)("test", addon)
+addon.L=function(x)return x end
+addon.GetLanguage=function()return {id="ruRU"} end
+assert(loadfile("LootData.lua"))("test",addon)
+assert(loadfile("LootGuide.lua"))("test",addon)
+planning.loot=addon.LootGuide
 planning.questDB=addon.questDB
 local journal={}
 local C_QuestLog={GetQuestObjectives=function() return journal end}
@@ -800,6 +805,11 @@ for id,entries in pairs(planning.questDB.objectives) do
         end
     end
     local points=planning.objectiveLocations(id,{})
+    if id==2862 then
+        assert(#points>0 and not points.gatherPath)
+        for _,pt in ipairs(points) do assert(pt.lootItem==9237 and not pt.trials and not pt.npcID) end
+        assert(planning.loot.preview(id,points[1]):find("4/14"))
+    end
     if points.gatherPath then
         gathers=gathers+1
         assert(points[1]==points.gatherPath[1])
@@ -931,11 +941,15 @@ guid="Creature-0-1-2-3-1907-def"
 planning.recordLoot()
 local c=ForeverQuestAdvisorDB.lootCounts["617:4029:1907"]
 assert(c[1]==1 and c[2]==2)
-local GameTooltip={AddDoubleLine=function(self,title,progress) self.title=title;self.progress=progress end}
+local GameTooltip={AddDoubleLine=function(self,title,progress)
+ if not self.title then self.title=title;self.progress=progress end
+ self.last=progress
+end}
 local function tooltipTest(...)
 """ + Path("Targets.lua").read_text(encoding="utf8").split("local events = CreateFrame")[0] + """
 addTargetDetails(GameTooltip,{guid=guid})
 assert(GameTooltip.title:find("Akiris") and GameTooltip.progress=="0/10")
+assert(GameTooltip.last:find("4/10"))
 GameTooltip.title=nil
 addTargetDetails(GameTooltip,{guid="Creature-0-1-2-3-99-def"})
 assert(not GameTooltip.title)
@@ -1168,12 +1182,12 @@ local akiris={active=true,id=617,title="Кипы акириса",xp=3600,gold=60
  done=5,need=10,measured=true,lootKey="617:4029:1907",lootRate="~40% (4/10)",drops=4,trials=10}}
 showQuestTooltip(owner,akiris)
 local result=visible()
-assert(result:find("5 / 10") and result:find("~13 ") and result:find("3600 XP") and result:find("4 мин"))
+assert(result:find("5 / 10") and result:find("13 обысков") and result:find("3600 XP") and result:find("4 мин"))
 assert(result:find("|T1234:") and select(2,result:gsub("Обжигающий кушак",""))==1)
 assert(planning.questTip.rows.fill.visible and planning.questTip.rows.divider.visible)
 akiris.spot.npcID=nil
 showQuestTooltip(owner,akiris)
-assert(not visible():find("~13 "))
+assert(not visible():find("13 обысков"))
 mock.SetCreature=function()error("unknown creature")end
 showQuestTooltip(owner,{title="Missing",active=true,spot={npcID=66}})
 assert(not portrait.visible)
@@ -1528,4 +1542,69 @@ planning.syncGather()
 planning.syncGather()
 assert(started==1)
 print("Gathering map cleanup, manual override and navigation advance OK")
+""")
+
+# Cross-check every quest/item/mob in the generated tables against the shipped journal.
+lua.execute("""
+local a={}
+for _,file in ipairs({"Localization","QuestDB","LootData","LootGuide"}) do
+    assert(loadfile(file..".lua"))("test",a)
+end
+ForeverQuestAdvisorDB={language="ruRU",lootCounts={["2862:9237:5249"]={1,7}}}
+local db,loot=a.questDB,a.LootGuide
+local goals,withMobs,haveRate,quests={},{},{},{}
+for id,entries in pairs(db.objectives) do
+    for _,e in ipairs(entries) do
+        if e[2]=="item" then
+            local key=id..":"..e[4]
+            goals[key]=true
+            for _,p in ipairs(e[5]) do
+                if p[4] and p[4]>0 then assert(loot.find(id,e[4],p[4]),key) end
+            end
+        end
+    end
+end
+local n,solo,group,small,classic=0,0,0,0,0
+for key,rows in pairs(db.lootByQuest) do
+    assert(goals[key] and #rows>0,key)
+    local id,item=key:match("^(%d+):(%d+)$")
+    local seen={}
+    n=n+1
+    quests[id]=true
+    for _,r in ipairs(rows) do
+        assert(r[1]>0 and not seen[r[1]] and loot.name(r[1])~="",key)
+        seen[r[1]]=true
+        assert(loot.find(id,item,r[1])==r and r[2]<=r[3] and r[4]>=0 and r[4]<=100,key)
+        assert(not r[6] or (r[5]>0 and r[5]<=r[6]),key)
+        assert(loot.rate(r)~=a.L("Шанс неизвестен"),key)
+        if r[3]>0 or r[6] then withMobs[key]=true end
+        if r[3]>=10 then solo=solo+1;haveRate[key]=true
+        elseif (r[6] or 0)>=10 then group=group+1;haveRate[key]=true
+        elseif r[3]>0 or r[6] then small=small+1
+        else classic=classic+1 end
+    end
+end
+local function size(t) local i=0;for _ in pairs(t) do i=i+1 end;return i end
+print("Loot coverage",size(goals),n,size(quests),size(withMobs),size(haveRate),solo,group,small,classic)
+local obj={type="item",text="Грива 8/10",numRequired=10,itemID=9237,finished=false}
+C_QuestLog={GetQuestObjectives=function()return {obj} end}
+local row={id=2862,active=true}
+UnitGUID=function() return "Creature-0-1-2-3-5251-abc" end
+assert(loot.preview(row.id,{lootItem=9237}):find("3/11"))
+UnitGUID=nil
+for _,lang in ipairs({"ruRU","enUS","deDE"}) do
+    ForeverQuestAdvisorDB.language=lang
+    local text=loot.story(row)
+    for _,value in ipairs({"4/14","8/16","3/11","3/14","1/7","Classic 60%"}) do assert(text:find(value,1,true),text) end
+    assert(not loot.rate(loot.find(2862,9237,5249)):find("60%%"))
+end
+assert(not loot.rate({1,1,1,0}):find("100%%"))
+obj.itemID=123
+assert(not loot.story(row))
+obj.itemID=9237
+obj.finished=true
+assert(not loot.story(row))
+ForeverQuestAdvisorDB=nil
+C_QuestLog=nil
+print("Per-mob loot, small samples, group, personal, language and live item checks OK")
 """)

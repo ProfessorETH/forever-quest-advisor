@@ -1,6 +1,14 @@
 local _, addon = ...
 
 local translations = {
+    ["Около %d обысков"]={"About %d loots","Ca. %d Plünderungen"},
+    ["В группе"]={"In group","Gruppe"},
+    ["У тебя"]={"Yours","Bei dir"},
+    ["мало данных"]={"small sample","wenige Daten"},
+    ["Шанс неизвестен"]={"Rate unknown","Chance unbekannt"},
+    ["Шансы по мобам — в описании"]={"Drop rates by mob in Details","Beutechancen in der Beschreibung"},
+    ["Ещё %d. Наведи на моба для проверки."]={"%d more. Hover a mob to check.","%d weitere. Maus über Gegner halten."},
+    ["Forever и личные данные — по обыскам. Classic — ориентир другой версии."]={"Forever and personal rates use loot windows. Classic is a different game version.","Forever und eigene Daten zählen Beutefenster. Classic ist eine andere Spielversion."},
     ["Порядок обхода. Увеличь карту."]={"Collection order. Zoom in.","Reihenfolge. Karte vergrößern."},
     ["Кучка земли Гордунни"]={"Gordunni Dirt Mound","Erdhaufen der Gordunni"},
     ["Ищи голубое свечение. Используй лопату."]={"Use the shovel at a blue glow.","Beim blauen Leuchten graben."},
@@ -165,7 +173,7 @@ local translations = {
     ["Открой портал и войди в него"] = {"Cast your portal and enter it", "Öffne dein Portal und tritt hindurch"},
     ["Уточни у NPC"] = {"Check with NPC", "Beim NPC prüfen"},
     ["Примерно"] = {"Approx.", "Ca."},
-    ["Добыча с убийств: %d/%d"] = {"Drops per kill: %d/%d", "Beute pro Kill: %d/%d"},
+    ["Обыски: %d/%d"] = {"Loot windows: %d/%d", "Beutefenster: %d/%d"},
     ["Область поиска, источник не подтверждён"] = {"Search area, source unconfirmed", "Suchgebiet, Quelle unbestätigt"},
     ["Нага-исследователь"] = {"Naga Explorer", "Naga-Forscher"},
     ["Добыча: %s"] = {"Loot: %s", "Beute: %s"},

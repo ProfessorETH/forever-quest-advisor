@@ -75,6 +75,7 @@ local planning = {
 }
 local questRewards = addon.questRewards
 planning.questDB = addon.questDB
+planning.loot = addon.LootGuide
 planning.questGuides = {
     [94556] = {
         start = "Джом-Джом внутри пещеры на 73.4, 24.8. Сопроводи его к Клагфисту.",
@@ -182,7 +183,7 @@ do
         end
         if not guid or recent[guid] then return end
         local npc = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
-        if not npc or not planning.questDB.lootSources[npc] then return end
+        if not npc or not (planning.questDB.lootSources[npc] or (planning.questDB.lootNames and planning.questDB.lootNames[npc])) then return end
         recent[guid] = true
         order[#order+1] = guid
         if #order > 200 then recent[table.remove(order,1)] = nil end
@@ -192,21 +193,24 @@ do
             local id = q and not q.isHeader and noSecret(q.questID)
             for _, e in ipairs(id and planning.questDB.objectives[id] or {}) do
                 if e[2] == "item" then
-                    for _, point in ipairs(e[5]) do
-                        if point[4] == npc then
-                            local obj = (C_QuestLog.GetQuestObjectives(id) or {})[e[1]]
-                            local live = obj and noSecret(obj.itemID)
-                            if obj and noSecret(obj.type) == "item" and not noSecret(obj.finished)
-                                and (not live or live == 0 or live == e[4]) and noSecret(obj.numRequired) == e[3]
-                                and (noSecret(obj.numFulfilled) or 0) < e[3] then
-                                db.lootCounts = db.lootCounts or {}
-                                local key = id..":"..e[4]..":"..npc
-                                local count = db.lootCounts[key] or {0,0}
-                                count[2] = count[2]+1
-                                if items[e[4]] then count[1] = count[1]+1 end
-                                db.lootCounts[key] = count
-                            end
-                            break
+                    local found=planning.loot and planning.loot.find(id,e[4],npc)
+                    if not found then
+                        for _,point in ipairs(e[5]) do
+                            if point[4]==npc then found=true;break end
+                        end
+                    end
+                    if found then
+                        local obj = (C_QuestLog.GetQuestObjectives(id) or {})[e[1]]
+                        local live = obj and noSecret(obj.itemID)
+                        if obj and noSecret(obj.type) == "item" and not noSecret(obj.finished)
+                            and (not live or live == 0 or live == e[4]) and noSecret(obj.numRequired) == e[3]
+                            and (noSecret(obj.numFulfilled) or 0) < e[3] then
+                            db.lootCounts = db.lootCounts or {}
+                            local key = id..":"..e[4]..":"..npc
+                            local count = db.lootCounts[key] or {0,0}
+                            count[2] = count[2]+1
+                            if items[e[4]] then count[1] = count[1]+1 end
+                            db.lootCounts[key] = count
                         end
                     end
                 end
@@ -591,6 +595,7 @@ function planning.objectiveLocations(id, context, db)
         end
         point.objective = noSecret(journal[index].text)
         point.npcID, point.npc, point.approximate = npcID, npc, observed or nil
+        if planning.loot and item and not (source and source<0) then planning.loot.attach(point,id,item,npcID) end
         points[#points + 1] = point
     end
     local function pending(objective)
@@ -614,7 +619,8 @@ function planning.objectiveLocations(id, context, db)
                     add(index,1444,v[1],v[2],nil,L("Кучка земли Гордунни"),true,{1444,0,0,-144064},entity)
                 end
             else
-                local searchOnly=kind=="item" and amount>1 and #positions>1
+                local records=kind=="item" and planning.loot and planning.loot.rows(id,entity)
+                local searchOnly=kind=="item" and amount>1 and #positions>1 and not (records and (records[1][3]>0 or records[1][6]))
                 if searchOnly then
                     for _,pt in ipairs(positions) do
                         if pt[4] then searchOnly=false;break end
@@ -641,13 +647,13 @@ function planning.objectiveLocations(id, context, db)
         end
     end
     local mapped = db and db.objectives(id)
-    local function addEntities(index, entities, entityDB, isNPC)
+    local function addEntities(index, entities, entityDB, isNPC, item)
         for _, entity in ipairs(entities or {}) do
             local name = entityDB.name(entity)
             for area, spawns in pairs(entityDB.spawns(entity) or {}) do
                 local map = areaMaps and (areaMaps[area] or areaMaps[parentAreas[area]])
                 for _, spot in ipairs(spawns) do
-                    add(index, map, spot[1], spot[2], isNPC and entity or nil, name, true)
+                    add(index, map, spot[1], spot[2], isNPC and entity or nil, name, true,nil,item)
                 end
             end
         end
@@ -667,7 +673,7 @@ function planning.objectiveLocations(id, context, db)
                         if group == 3 then
                             local live = noSecret(journal[index].itemID)
                             if itemTargets[index] == entity or (itemTargets[index] == nil and live == entity) then
-                                addEntities(index, provider.Item.npcDrops(entity), provider.Npc, true)
+                                addEntities(index, provider.Item.npcDrops(entity), provider.Npc, true,entity)
                                 addEntities(index, provider.Item.objectDrops(entity), provider.Object, false)
                             end
                         else
@@ -1632,7 +1638,7 @@ function planning.localQuests(rows, context, guide)
                 local candidate = {}
                 for key, value in pairs(row) do candidate[key] = value end
                 current.npc, current.npcID, current.approximate = spot.npc, spot.npcID, spot.approximate
-                current.lootKey, current.lootRate = spot.lootKey, spot.lootRate
+                current.lootKey, current.lootRate, current.lootItem = spot.lootKey, spot.lootRate, spot.lootItem
                 current.drops,current.trials=spot.drops,spot.trials
                 current.done,current.need=spot.done,spot.need
                 current.farmRadius,current.farmItem=spot.farmRadius,spot.farmItem
@@ -4700,6 +4706,9 @@ local function questInstructions(row)
     if row.pending and #row.pending > 0 then
         local first = spot and spot.objective or row.pending[1]
         local lines = {first}
+        if spot and spot.lootItem and planning.loot and not spot.npcID and not spot.site and not spot.npc then
+            return {first,planning.loot.preview(row.id,spot),L("Шансы по мобам — в описании")}
+        end
         if spot and spot.site then
             if row.id==2987 then
                 return {first,L("Ищи голубое свечение. Используй лопату."),L("Обыщи кучку земли.").."  "..coordinatePair(spot.x,spot.y)}
@@ -4711,6 +4720,7 @@ local function questInstructions(row)
             local here=spot.measured and spot.yards<=spot.farmRadius
             lines[2]=spot.itemGoal and not spot.npc and L("Область поиска, источник не подтверждён")
                 or (here and L("Ты в районе добычи. Ищи цель вокруг.") or L("Стрелка ведёт в район добычи."))
+            if spot.lootRate then lines[2]=spot.lootRate end
             lines[3]=place
             return lines
         end
@@ -4718,7 +4728,7 @@ local function questInstructions(row)
             local counts = ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.lootCounts
             local mine = counts and counts[spot.lootKey]
             local rate = spot.lootRate or ""
-            if mine then rate = rate .. (rate ~= "" and "   " or "") .. L("Добыча с убийств: %d/%d"):format(mine[1], mine[2]) end
+            if mine and not spot.lootItem then rate = rate .. (rate ~= "" and "   " or "") .. L("Обыски: %d/%d"):format(mine[1], mine[2]) end
             if rate ~= "" then lines[#lines+1] = rate end
         end
         if spot and spot.itemGoal and not spot.npc then
@@ -4734,17 +4744,21 @@ local function questInstructions(row)
 end
 
 function planning.questStory(row)
+    local rates=planning.loot and planning.loot.story(row)
+    local function withRates(text)
+        return rates and (rates.."\n\n"..text) or text
+    end
     if not InCombatLockdown() and row.active and GetQuestLogQuestText and C_QuestLog.GetLogIndexForQuestID then
         local index = noSecret(C_QuestLog.GetLogIndexForQuestID(row.id))
         if index and index > 0 then
             local description, objective = GetQuestLogQuestText(index)
             description, objective = noSecret(description), noSecret(objective)
-            if description and description ~= "" then return description end
-            if objective and objective ~= "" then return objective end
+            if description and description ~= "" then return withRates(description) end
+            if objective and objective ~= "" then return withRates(objective) end
         end
     end
-    if row.note and row.note ~= "" then return row.note end
-    return table.concat(questInstructions(row), "\n")
+    if row.note and row.note ~= "" then return withRates(row.note) end
+    return withRates(table.concat(questInstructions(row), "\n"))
 end
 
 planning.atlasActions = {
@@ -4974,7 +4988,7 @@ local function showQuestTooltip(owner, quest)
                 if progress and spot.itemGoal and spot.objective==objective and spot.npcID and spot.npcID>0
                     and spot.drops and spot.trials and spot.drops>0 and spot.drops<=spot.trials and done<need then
                     local kills=math.ceil((need-done)*spot.trials/spot.drops)
-                    info=info.."   "..L("~%d убийств"):format(kills)
+                    info=info.."   "..L("Около %d обысков"):format(kills)
                 end
                 line(info,"d6dfe4",6)
                 line(step:sub(#spot.lootRate+1):gsub("^%s+",""),"b9d1df",4,GameFontHighlightSmall)
@@ -4995,6 +5009,11 @@ local function showQuestTooltip(owner, quest)
     end
     if coords then
         line((map and map.name.."   " or "")..(spot.approximate and L("Примерно").." " or "")..coords,"b9d1df")
+    end
+    if spot and spot.lootItem and planning.loot and quest.active and not quest.ready then
+        local rows=planning.loot.rows(quest.id,spot.lootItem)
+        if rows and #rows>1 then line(L("Шансы по мобам — в описании"),"88edbd",6) end
+        if spot.npcID then line(planning.loot.mine(quest.id,spot.lootItem,spot.npcID),"88edbd",4) end
     end
     local gear=quest.itemUpgrade or quest.chainReward or quest.upgrade
     local why=quest.priorityReason

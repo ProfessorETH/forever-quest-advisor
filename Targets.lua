@@ -28,7 +28,9 @@ local function indexTarget(bucket, key, objective)
     bucket[key][#bucket[key] + 1] = objective
 end
 
+local lootGoals={}
 local function rebuildTargets()
+    lootGoals={}
     dirty, byCreature, byName = false, {}, {}
     local db = LibQuestieDB and LibQuestieDB.Quest
     for index = 1, (readable(C_QuestLog.GetNumQuestLogEntries()) or 0) do
@@ -48,9 +50,12 @@ local function rebuildTargets()
                     local item, count = readable(goal.itemID), readable(goal.numFulfilled)
                     if count and count < e[3] and (not item or item == 0 or item == e[4]) then
                         local indexed = {}
+                        if addon.LootGuide and addon.LootGuide.rows(quest,e[4]) then
+                            lootGoals[#lootGoals+1]={quest=quest,item=e[4],title=title,text=readable(goal.text),total=e[3],count=count}
+                        end
                         for _, point in ipairs(e[5]) do
                             local npc = point[4]
-                            if npc and npc > 0 and not indexed[npc] then
+                            if npc and npc > 0 and not indexed[npc] and not (addon.LootGuide and addon.LootGuide.find(quest,e[4],npc)) then
                                 indexed[npc] = true
                                 local rate = point[6] and (" ~%d%% (%d/%d)"):format(math.floor(100*point[5]/point[6]+0.5),point[5],point[6]) or ""
                                 indexTarget(byCreature,npc,{title=title,total=e[3],count=count,loot=rate})
@@ -102,6 +107,17 @@ local function addTargetDetails(tooltip, data)
     local creature = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
     if not creature then return end
     if dirty then rebuildTargets() end
+    for _,goal in ipairs(lootGoals) do
+        local r=addon.LootGuide.find(goal.quest,goal.item,creature)
+        if r then
+            local progress=("%d/%d"):format(goal.count,goal.total)
+            local target=objectiveName(goal.text)
+            tooltip:AddDoubleLine(goal.title,progress,1,.78,.43,.62,.91,.78)
+            tooltip:AddDoubleLine(target or ("#"..goal.item),addon.LootGuide.rate(r),.86,.89,.93,1,.85,.55)
+            local mine=addon.LootGuide.mine(goal.quest,goal.item,creature)
+            if mine then tooltip:AddDoubleLine(" ",mine,1,1,1,.62,.91,.78) end
+        end
+    end
     local seen = {}
     local keys = {byCreature[creature] or {}, byName[objectiveName(name) or ""] or {}}
     for _, entries in ipairs(keys) do
