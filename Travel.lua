@@ -96,13 +96,14 @@ local function learn()
         for _,n in ipairs(list(C_TaxiMap.GetAllTaxiNodes,id)) do
             local key=safe(n.nodeID)
             if key and safe(n.state)==state.Current then from=key
-            elseif key and safe(n.state)==state.Reachable then targets[key]=true end
+            elseif key and safe(n.state)==state.Reachable then targets[key]=true
+            elseif key and state.Unreachable and safe(n.state)==state.Unreachable then targets[key]=false end
         end
         if from then
             local db=ForeverQuestAdvisorDB
             db.travelFlights=db.travelFlights or {}
             local flights=seen[from] or {}
-            for k in pairs(targets) do flights[k]=true end
+            for k,reachable in pairs(targets) do if not flights[k] then flights[k]=reachable end end
             seen[from]=flights
             if next(flights) then db.travelFlights[from]=flights end
         end
@@ -153,6 +154,12 @@ local function graph(side)
             edge(r[1],r[5],3,r[4],r[2],r[3],r[7])
         end
     end
+    local learned=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.travelFlights or {}
+    local knownNodes={}
+    for from,targets in pairs(learned) do
+        knownNodes[from]=true
+        for to,available in pairs(targets) do if available then knownNodes[to]=true end end
+    end
     local factions=Enum.FlightPathFaction
     for _,id in ipairs(g.nodes) do
         for _,link in ipairs(list(C_Map.GetMapLinksForMap,id)) do
@@ -166,7 +173,8 @@ local function graph(side)
         for _,n in ipairs(list(C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap,id)) do
             local x,y=xy(safe(n.position))
             local f,key=safe(n.faction),safe(n.nodeID)
-            if x and key and safe(n.isUndiscovered)==false and factions and
+            local hidden=safe(n.isUndiscovered)
+            if x and key and (hidden==false or (hidden==nil and knownNodes[key])) and factions and
                 (f==factions.Neutral or (faction and f==factions[faction])) then
                 local node={map=id,x=x,y=y,name=safe(n.name)}
                 if C_Map.GetWorldPosFromMapPos then
@@ -176,7 +184,8 @@ local function graph(side)
                         node.world,node.wx,node.wy=continent,safe(wx),safe(wy)
                     end
                 end
-                g.taxi[key]=node
+                -- A city node can also appear on the surrounding zone map.
+                if not g.taxi[key] or cities[id] then g.taxi[key]=node end
             end
         end
     end
@@ -187,14 +196,14 @@ local function graph(side)
         end
         return 2
     end
-    local learned=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.travelFlights or {}
     for key,a in pairs(g.taxi) do
         for k,b in pairs(g.taxi) do
             local known=learned[key]
             if known and known[k] then
                 edge(a.map,b.map,flightCost(a,b),"Полёт",a.x,a.y,b.name)
-            elseif not known and C_Map.GetMapInfo(a.map).parentMapID==C_Map.GetMapInfo(b.map).parentMapID
-                and C_Map.GetMapInfo(a.map).parentMapID then
+            elseif (not known or known[k]==nil) and ((a.world and a.world==b.world) or
+                ((not a.world or not b.world) and C_Map.GetMapInfo(a.map).parentMapID
+                and C_Map.GetMapInfo(a.map).parentMapID==C_Map.GetMapInfo(b.map).parentMapID)) then
                 edge(a.map,b.map,flightCost(a,b)+5,"Проверь рейс",a.x,a.y,b.name)
             end
         end
@@ -345,4 +354,31 @@ function addon.travelPath(source,target,side)
         target=via[target].from
     end
     return path
+end
+
+-- Only observed, reachable taxi connections may shorten a local walk.
+function addon.LocalFlights(ctx)
+    local learned=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.travelFlights
+    if not learned or not ctx.map or not ctx.world then return end
+    local taxi=graph(ctx.side).taxi
+    local out={}
+    for key,a in pairs(taxi) do
+        if a.map==ctx.map and a.wx and a.wy and learned[key] then
+            for id,known in pairs(learned[key]) do
+                local b=taxi[id]
+                if known and b and b.map==ctx.map and b.wx and b.wy and key~=id then
+                    local function stop(node)
+                        return {world=CreateVector2D(node.wx,node.wy),continent=node.world,map=node.map,
+                            x=node.x,y=node.y,npc=node.name}
+                    end
+                    local name=key.."/"..id
+                    local log=ForeverQuestAdvisorDB.flightTimes
+                    local length=math.sqrt((a.wx-b.wx)^2+(a.wy-b.wy)^2)
+                    out[#out+1]={from=stop(a),to=stop(b),key=name,
+                        minutes=.4+(log and log[name] or length/1500)}
+                end
+            end
+        end
+    end
+    if #out>0 then return out end
 end

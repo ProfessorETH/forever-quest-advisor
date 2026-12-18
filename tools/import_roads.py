@@ -1,7 +1,7 @@
 """Run from the addon root with four paths in order:
 SkuDB/assets/routedata_global.lua, SkuDB/assets/WotLK/creatures.lua,
 SkuDB/assets/WotLK/objects.lua from Duugu/Sku at the revision below,
-then AdventureGuideForever/Data/Geometry.lua. Python 3.10+.
+then AdventureGuideForever/Data/Geometry.lua and SkuDB/assets/TBC/{creatures,objects}.lua. Python 3.10+.
 """
 import re,sys,math
 from pathlib import Path
@@ -77,7 +77,7 @@ for a in nodes:
 keys.extend(sorted({k for edge in extra for k in edge if k not in ids}))
 ids={k:i for i,k in enumerate(keys,1)}
 print("Restored directed approaches",len(extra))
-# Restore Sku spawn references using the same revision's WotLK assets.
+# Restore Sku spawn references using the same revision's WotLK and TBC assets.
 # Arguments after routedata_global.lua: creatures.lua objects.lua Geometry.lua.
 import hashlib
 area_map=dict(zip([14,215,17,141,148,331,406,400,405,357,15,440,16,361,490,1377,618,1637,1638,1657,85,130,28,139,267,36,45,3,4,46,51,1,12,41,10,38,44,33,8,40,11,1519,1537,1497],
@@ -86,8 +86,18 @@ geometry={int(i):(int(c),*map(float,(x,y,w,h))) for i,c,x,y,w,h in re.findall(r'
 # Mulgore has a different extent in the geometry export. Fit to 543
 # recorded short waypoint-to-spawn distances; retain per-edge checks below.
 geometry[1412]=(1,-1985.4,-520.83,5137.36,3424.91)
+area_map.update({493:1450,47:1425})
+# Redridge west offset fitted against fixed trail anchors. Validate each
+# connection separately because some spawns differ between versions.
+geometry[1433]=(0,-9298.9,-2656.22,2170.74,1447.16)
+# Eastern Plaguelands: 19 recorded short anchor distances, median
+# absolute residual 0.15 yd. Keep the same per-link rejection bounds.
+geometry[1423]=(0,2360.39,-4302.66,4033.16,2688.77)
 refs={}
-for offset,file,digest in [(200000,sys.argv[2],"46645383181c60e458c068900bca9b7eb0c728f04d7e0f992f60ef99a1013221"),(500000,sys.argv[3],"198114643e88815fa89da08dfcf88e69781be2da0bcf9f4905c77a7ace877ade")]:
+variants={}
+for offset,file,digest in [(200000,sys.argv[2],"46645383181c60e458c068900bca9b7eb0c728f04d7e0f992f60ef99a1013221"),(500000,sys.argv[3],"198114643e88815fa89da08dfcf88e69781be2da0bcf9f4905c77a7ace877ade"),
+                           (200000,sys.argv[5],"2ceb0a8b939094efb9c1d6ae5e639da3ed71a54fdb8ddc80791d2c7dc955e94b"),
+                           (500000,sys.argv[6],"6329620094521a94d32d6a7425621af19bda12869d88c77cbd81fe1a7e00f9ef")]:
     data=Path(file).read_bytes()
     assert hashlib.sha256(data).hexdigest()==digest
     for line in data.decode("utf8").splitlines():
@@ -99,8 +109,12 @@ for offset,file,digest in [(200000,sys.argv[2],"46645383181c60e458c068900bca9b7e
             c,x,y,w,h=geometry[area_map[area]]
             for index,(u,v) in enumerate(re.findall(r"\{([\d.]+),([\d.]+)\}",points),1):
                 key=(index<<38)+(area<<20)+offset+int(obj[1])
+                # Stormwind changed layout between the two exports. Its fixed
+                # waypoints agree with WotLK, not the TBC spawn indices.
+                if area==1519 and file in sys.argv[5:7]: continue
                 if key in raw and key not in nodes and 0<float(u)<100 and 0<float(v)<100:
                     refs[key]=(c,round(x+(.5-float(v)/100)*h,1),round(y+(.5-float(u)/100)*w,1),0)
+                    variants.setdefault(key,set()).add(refs[key])
 # Require recorded edges, matching distance and a connection to an
 # existing surface trail. Never splice by geographic proximity.
 candidates=nodes|refs
@@ -108,13 +122,13 @@ queue=list(keys)
 visited=set(queue)
 restored=0
 for a in queue:
-    if candidates[a][3]!=0: continue
+    if candidates[a][3] not in (0,1,2): continue
     for b,d in raw.get(a,{}).items():
         if b not in candidates or (a not in refs and b not in refs): continue
         left,right=candidates[a],candidates[b]
-        if right[3]!=0 or left[0]!=right[0] or areas.get(b,(b>>20)%262144)!=areas[a]: continue
+        if right[3] not in (0,1,2) or left[0]!=right[0] or areas.get(b,(b>>20)%262144)!=areas[a]: continue
         span=math.dist(left[1:3],right[1:3])
-        if not 1<=span<=120 or not -.4<=span-d<=1.4: continue
+        if not 1<=span<=(55 if left[3] or right[3] else 120) or not -.4<=span-d<=1.4: continue
         if b not in visited:
             visited.add(b)
             queue.append(b)
@@ -125,6 +139,80 @@ for a in queue:
         links.setdefault(a,[]).append(b)
         restored+=1
 print("Spawn links",restored)
+# Recover links cut at area borders and at the length cap. Require both
+# recorded directions and measured distances. No nearest-neighbour joins.
+recovered=0
+for a in queue:
+    left=candidates[a]
+    if left[3]!=0: continue
+    for b,d in raw.get(a,{}).items():
+        if b not in candidates or b in links.get(a,[]) or (a not in refs and b not in refs): continue
+        right=candidates[b]
+        if right[3]!=0 or left[0]!=right[0] or raw.get(b,{}).get(a)!=d: continue
+        span=math.dist(left[1:3],right[1:3])
+        if not 1<=span<=200 or abs(span-d-.5)>.85: continue
+        if b not in visited:
+            visited.add(b)
+            queue.append(b)
+            nodes[b]=right
+            areas[b]=(b>>20)%262144
+            keys.append(b)
+            ids[b]=len(keys)
+        links.setdefault(a,[]).append(b)
+        recovered+=1
+restored+=recovered
+print("Reciprocal approaches",recovered)
+# A spawn index sometimes differs between the two exports. Recover only
+# unique positions corroborated by reciprocal measured edges to known nodes.
+before=restored
+for a in queue:
+    left=nodes[a]
+    if left[3]: continue
+    for b,d in raw.get(a,{}).items():
+        if b not in variants or b in visited or raw.get(b,{}).get(a)!=d: continue
+        choices=[v for v in variants[b] if v[0]==left[0] and 1<=math.dist(v[1:3],left[1:3])<=120
+                 and -.35<=math.dist(v[1:3],left[1:3])-d<=1.35]
+        if len(choices)!=1: continue
+        nodes[b]=choices[0]
+        areas[b]=(b>>20)%262144
+        ids[b]=len(keys)+1
+        keys.append(b)
+        visited.add(b)
+        queue.append(b)
+for a in queue:
+    if nodes[a][3]: continue
+    for b,d in raw.get(a,{}).items():
+        if b not in ids or b in links.get(a,[]) or raw.get(b,{}).get(a)!=d: continue
+        if nodes[b][3] or nodes[b][0]!=nodes[a][0]: continue
+        span=math.dist(nodes[a][1:3],nodes[b][1:3])
+        if 1<=span<=120 and -.35<=span-d<=1.35:
+            links.setdefault(a,[]).append(b)
+            restored+=1
+print("Additional verified spawn edges",restored-before)
+# Apply the same collinearity bound to recovered outdoor spawn anchors.
+# Unknown intermediates must not conceal a named feature or area crossing.
+before=len(extra)
+for a in keys:
+    if nodes[a][3]: continue
+    heap=[(d,1,b) for b,d in raw.get(a,{}).items() if b not in nodes and d<=55
+          and (b>>20)%262144==areas[a]]
+    heapq.heapify(heap)
+    seen={a}
+    while heap:
+        distance,hops,b=heapq.heappop(heap)
+        if b in seen: continue
+        seen.add(b)
+        if b in nodes:
+            if b not in ids or b in links.get(a,[]) or nodes[b][3] or areas[b]!=areas[a] or nodes[b][0]!=nodes[a][0]: continue
+            span=math.dist(nodes[a][1:3],nodes[b][1:3])
+            if 1<=span<=55 and span<=distance+hops+.2 and (distance+hops+.2)**2-span**2<=256:
+                links.setdefault(a,[]).append(b)
+                extra.append((a,b))
+        elif hops<4:
+            for j,d in raw.get(b,{}).items():
+                if j not in seen and distance+d<=55 and (j in nodes or (j>>20)%262144==areas[a]):
+                    heapq.heappush(heap,(distance+d,hops+1,j))
+print("Additional measured chains",len(extra)-before)
 # Named points miss several borders. Use only short reciprocal links
 # between these surveyed outdoor areas. Exclude ambiguous multi-level areas.
 border_maps={85:1420,130:1421,28:1422,139:1423,267:1424,46:1428,44:1433,1497:1458}
@@ -155,7 +243,7 @@ assert len(keys)>10000
 with open("Roads.lua","w",encoding="utf8") as f:
     print("""-- Sku contributors, GPL-3.0, see Roads-LICENSE.txt
 -- https://github.com/Duugu/Sku/blob/88d85f3b7a1c6982969a80b4e7ee921ba34f6ea6/SkuDB/assets/routedata_global.lua
--- Spawn references from SkuDB/assets/WotLK/creatures.lua and objects.lua at the same revision.
+-- Spawn references from SkuDB/assets/TBC and WotLK creatures.lua and objects.lua at the same revision.
 -- Modified 2026-12-18 by Forever Quest Advisor. Filtered, rounded, classified and reindexed.
 -- continent, north, west, feature, directed neighbors
 local _,addon=...
@@ -195,7 +283,7 @@ outside=set(keys).difference(*main.values())
 print("Areas, outside primary components",len(set(areas.values())),len(outside))
 with open("docs/road-audit.md","w",encoding="utf8") as f:
     print("# Sku road coverage\n",file=f)
-    print(f"{len(keys)} connected nodes, {sum(map(len,links.values()))} directed links. {len(outside)} nodes outside the largest weak component per continent. {restored} links use distance-checked spawn coordinates from SkuDB/assets/WotLK/creatures.lua and objects.lua. Source area IDs include subzones. Elevation, collision and unrecorded entrances are unknown. Approaches are inferred. {len(extra)} links contract short directed chains through references without positions.\n",file=f)
+    print(f"{len(keys)} connected nodes, {sum(map(len,links.values()))} directed links. {len(outside)} nodes outside the largest weak component per continent. {restored} links use distance-checked spawn coordinates from the TBC and WotLK creature and object tables in SkuDB/assets. Source area IDs include subzones. Elevation, collision and unrecorded entrances are unknown. Approaches are inferred. {len(extra)} links contract short directed chains through references without positions.\n",file=f)
     print("|Area ID|Nodes|Outside|Cave gates|Passages|Interior|Instances|Approaches|\n|---|---|---|---|---|---|---|---|",file=f)
     for area in sorted(set(areas.values())):
         group={k for k in keys if areas[k]==area}

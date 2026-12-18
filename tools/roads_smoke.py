@@ -78,7 +78,7 @@ for i,p in ipairs(a.roads) do
     table.insert(incoming[j],i)
  end
 end
-local links=0
+local links,walked,stale,protected=0,0,0,0
 for id,p in ipairs(a.roads) do
     for k=5,#p do
         local q=a.roads[p[k]]
@@ -93,10 +93,33 @@ for id,p in ipairs(a.roads) do
         end
         assert(a.RoadGap({},spot,{yards=100}))
         assert(not a.RoadGap({direct=true},spot,{yards=100}))
+        -- Replay a delayed update on every directed road, including the last pair.
+        local start={feature=p[4],world=spot.from,continent=p[1]}
+        spot.feature,spot.continent=q[4],q[1]
+        local function replay(distance,bend)
+            start.bend=bend
+            local r={spot=spot,turns={start,spot},auto=true}
+            local t=distance/d
+            a.AutoRoad(r,p[1],CreateVector2D(p[2]+dx*t,p[3]+dy*t))
+            return r.turns[1]~=start or a.PassedRoadTurn(r,{yards=distance,north=-dx*t,east=dy*t})
+        end
+        if p[4]==0 and q[4]==0 and d>0 then
+            for _,distance in ipairs({d*.55,d}) do
+                for _,bend in ipairs({false,true}) do
+                    walked=walked+1
+                    if not replay(distance,bend) then stale=stale+1 end
+                end
+            end
+        elseif p[4]~=0 and d>10 then
+            assert(not replay(9,true))
+            protected=protected+1
+        end
         links=links+1
     end
 end
 print("Map nodes and links checked",#a.roads,links)
+print("Outdoor replays, stale turns, protected exits",walked,stale,protected)
+assert(stale==0 and walked>0 and protected>0)
 local tested,short,total=0,0,0
 for id,q in ipairs(a.roads) do
  if q[4]==1 or q[4]==2 or q[4]==4 then
@@ -204,7 +227,18 @@ table.remove(dest.turns,1)
 assert(not a.PassedRoadTurn(dest,{yards=12,north=12,east=0}))
 assert(a.PassedRoadTurn(dest,{yards=6,north=6,east=0}))
 assert(a.PassedRoadTurn(dest,{yards=15,north=0,east=15}))
-print("Sharp terrain turn and outgoing corridor OK")
+local node=dest.turns[1]
+local far={yards=49,north=0,east=49}
+assert(a.PassedRoadTurn(dest,far))
+assert(not a.PassedRoadTurn(dest,{yards=49,north=9,east=48}))
+dest.blocks={{}}
+assert(not a.PassedRoadTurn(dest,far))
+dest.blocks=nil
+node.from=CreateVector2D(90,60)
+assert(not a.PassedRoadTurn(dest,far))
+dest.turns[2]=nil
+assert(not a.PassedRoadTurn(dest,far))
+print("Sharp terrain turn, delayed update, switchback and outgoing corridor OK")
 ''')
 
 lua.execute("""
@@ -259,6 +293,19 @@ assert(loadfile("RoadGuide.lua"))("",a)
 function a.CurrentRoad()return true end
 C_Timer={After=function(t,f)f()end}
 local function pos(x,y)return CreateVector2D(-2366.65-y*46.333,5441.7-x*69.5) end
+-- Starting just beyond the nearest road node used to pin a false bend behind us.
+local fork={spot={map=1444,x=40.7,y=14.8,world=pos(40.7,14.8),continent=1}}
+a.AutoRoad(fork,1,pos(48.15,24.7))
+local behind=fork.turns[1]
+local initial=behind.world:GetXY()
+assert(initial>pos(48.15,24.7):GetXY(),"Feralas fork started behind player")
+a.AutoRoad(fork,1,pos(48.4,24.2))
+assert(fork.turns[1].world:GetXY()>=initial,"Feralas fork returned to an earlier node")
+local north,west=pos(48.4,24.2):GetXY()
+local n,w=fork.turns[1].world:GetXY()
+if (n-north)^2+(w-west)^2<=49 then table.remove(fork.turns,1) end
+n,w=fork.turns[1].world:GetXY()
+assert(n>north and w>west)
 local d={spot={map=1444,x=64,y=68.6,world=pos(64,68.6),continent=1}}
 local function gate(x,y)return a.HighWilderness(d,1444,CreateVector2D(x/100,y/100)) end
 local x,y=gate(67.7,60.3)
@@ -353,3 +400,166 @@ a.AutoRoad(gap,1,CreateVector2D(0,0))
 assert(not gap.turns and a.RoadGap(gap,gap.spot,{yards=450}))
 print("Eight bearings, partial approach and disconnected cliff OK")
 """)
+
+lua.execute("""
+local a={roads={{1,0,0,0,2},{1,90,0,0,3},{1,180,0,0}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+local function run()
+ local d={map=1444,spot={map=1444,continent=1,world=CreateVector2D(420,0)}}
+ a.AutoRoad(d,1,CreateVector2D(0,0))
+ return d
+end
+local trail={map=1444,c=1,x=420,y=0,r=0,path={}}
+ForeverQuestAdvisorDB={localTrails={trail}}
+for x=180,420,5 do table.insert(trail.path,{x,0}) end
+local d=run()
+assert(d.learned and d.turns[4].personal and not d.turns[3].partial)
+assert(d.turns[#d.turns].world:GetXY()==420)
+local function other(x,target)
+ local trip={map=1444,spot={map=1444,continent=1,world=CreateVector2D(target,0)}}
+ a.AutoRoad(trip,1,CreateVector2D(x,0))
+ return trip
+end
+local midway=other(200,300)
+assert(midway.learned and math.abs(midway.turns[#midway.turns].world:GetXY()-300)<=6)
+assert(not other(300,200).learned)
+trail.map=1411
+assert(not run().learned)
+trail.map=1444
+for _,pt in ipairs(trail.path)do pt[2]=20 end
+assert(not run().learned)
+assert(a.RoadGap({approach={}}, {}, {yards=400}))
+print("Recorded continuation, map mismatch, offset and unlinked pass OK")
+""")
+
+lua.execute("""
+local a={roads={{1,0,0,0,2,3},{1,90,0,0},{1,0,90,0}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+local trail={map=1444,c=1,x=450,y=0,r=0,path={}}
+ForeverQuestAdvisorDB={localTrails={trail}}
+for x=0,450,5 do table.insert(trail.path,{x,90-x/5}) end
+local d={spot={map=1444,continent=1,world=CreateVector2D(450,0)},map=1444}
+a.AutoRoad(d,1,CreateVector2D(0,0))
+assert(d.learned and d.turns[2].node==3 and d.turns[3].personal and not d.turns[2].partial)
+local endX,endY=d.turns[#d.turns].world:GetXY()
+assert(endX==450 and endY==0)
+local point=CreateVector2D(0,0)
+local short={spot={world=CreateVector2D(90,0),continent=1}}
+local function preview(state,dist)assert(state=="preview" and dist==90) end
+a.LongRoad(short,1,point,preview)
+assert(short.longPreview and not short.turns)
+a.toggleDirect(short)
+assert(not short.longPreview)
+a.toggleDirect(short)
+a.LongRoad(short,1,point,preview)
+a.LongRoad(short,1,CreateVector2D(40,0),function(state)assert(state=="missing")end)
+assert(not short.longPreview and not short.turns)
+print("Approach via recorded fork, preview cancellation and stale start OK")
+""")
+
+lua.execute('''
+local a={roads={{1,0,0,0,2},{1,90,0,0,4},{1,30,18,0,5},{1,180,0,0},{1,120,18,0,4}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+local now=0
+GetTime=function()return now end
+ForeverQuestAdvisorDB={}
+C_Timer={After=function(t,f)f()end}
+local function p(x,y)return CreateVector2D(x,y) end
+local d={spot={world=p(180,0),continent=1}}
+a.AutoRoad(d,1,p(0,0))
+assert(d.turns[1].node==1)
+table.remove(d.turns,1)
+a.AutoRoad(d,1,p(30,18))
+assert(d.turns[1].node==2)
+now=.3
+a.AutoRoad(d,1,p(30,4))
+now=.7
+a.AutoRoad(d,1,p(30,18))
+assert(d.turns[1].node==2)
+now=1.5
+a.AutoRoad(d,1,p(30,18))
+assert(d.tried[2]==18 and d.turns[1].node==3 and d.turns[2].node==5)
+for id,c in pairs({[1414]=1,[1415]=0,[2548]=0,[2652]=1,[2482]=1,[2521]=2991}) do
+ local world,tl=a.RoadWorld(id,p(0,0))
+ local _,br=a.RoadWorld(id,p(1,1))
+ local n,w=tl:GetXY()
+ local s,e=br:GetXY()
+ assert(world==c and n>s and w>e)
+end
+local island={map=2521,spot={map=2521,continent=2991,world=p(180,0)}}
+a.AutoRoad(island,2991,p(0,0))
+assert(not island.turns and island.trace)
+print("Live fork reroute, brief deviation guard and all six map transforms OK")
+''')
+
+lua.execute('''
+local a={roads={{1,0,0,0,2},{1,90,0,0,3},{1,270,0,0,4},{1,400,0,0}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+local function p(x,y)return CreateVector2D(x,y) end
+local d={spot={world=p(180,8),continent=1}}
+a.AutoRoad(d,1,p(0,0))
+local endNode=d.turns[#d.turns]
+assert(endNode.world:GetXY()==180 and endNode.node==3)
+local moving={spot={world=p(400,0),continent=1}}
+a.AutoRoad(moving,1,p(145,2))
+assert(moving.turns[1].world:GetXY()==270 and moving.turns[1].from)
+local other={roads={}}
+for i=1,7600 do other.roads[i]={0,i,0,0} end
+for i=1,4 do
+ local n=a.roads[i]
+ other.roads[i+7600]={1,n[2],0,0,n[5] and n[5]+7600}
+end
+assert(loadfile("RoadGuide.lua"))("",other)
+function other.CurrentRoad()return true end
+local jobs={}
+C_Timer={After=function(t,f) jobs[#jobs+1]=f end}
+local pending={spot={world=p(400,0),continent=1}}
+other.AutoRoad(pending,1,p(0,0))
+assert(pending.searching)
+other.AutoRoad(pending,1,p(145,2))
+while #jobs>0 do table.remove(jobs,1)() end
+assert(pending.turns[1].world:GetXY()==270 and pending.tried[1]==145)
+print("Projected exit, mid-road start and obsolete asynchronous search OK")
+''')
+
+lua.execute('''
+local a={roads={{1,250,0,0,2},{1,400,0,0,3},{1,550,0,0}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+function a.CurrentRoad()return true end
+C_Timer={After=function(t,f)f()end}
+local trail={map=1444,c=1,x=250,y=80,r=0,path={}}
+ForeverQuestAdvisorDB={localTrails={trail}}
+for x=0,250,5 do table.insert(trail.path,{x,0}) end
+for y=5,80,5 do table.insert(trail.path,{250,y}) end
+local function run()
+ local d={map=1444,spot={map=1444,continent=1,world=CreateVector2D(550,0)}}
+ a.AutoRoad(d,1,CreateVector2D(0,0))
+ return d
+end
+local trip=run()
+assert(trip.learned and trip.turns[1].personal and trip.turns[#trip.turns].node==3)
+a.roads[1][4]=1
+assert(not run().learned)
+print("Completed walk to road, unrelated destination and cave exclusion OK")
+''')
+
+lua.execute('''
+local a={roads={{1,0,0,0,2},{1,0,150,0,3},{1,300,150,0,4},{1,300,0,0}}}
+assert(loadfile("RoadGuide.lua"))("",a)
+local function point(x,y) return {continent=1,world=CreateVector2D(x,y)} end
+local jobs={}
+C_Timer={After=function(t,f) jobs[#jobs+1]=f end}
+local s,t=point(0,0),point(300,0)
+assert(a.RouteYards(s,t)==360)
+assert(a.RouteYards(s,t)==360 and #jobs==1)
+while #jobs>0 do table.remove(jobs,1)() end
+assert(a.routeTimesChanged and a.RouteYards(s,t)==600)
+a.RouteYards(t,s)
+while #jobs>0 do table.remove(jobs,1)() end
+assert(a.RouteYards(t,s)==420)
+print("Background road distance, directed detour and cache OK")
+''')

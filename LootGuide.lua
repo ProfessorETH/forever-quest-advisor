@@ -42,7 +42,12 @@ end
 -- Forever Guide (EG Link, CC BY 4.0), https://guide.wow4ever.se/en/items/221361
 -- The Guide denominator differs from loot windows. Keep the two samples separate.
 local resinReports={[5245]="3/6",[5246]="2/7"}
+-- Small independent sample. Do not combine with EG loot windows.
+-- https://www.foreverdb.app/en/forever/items/8428/laden-dew-gland
 function loot.rate(r,id,item)
+    if id==2605 and item==8428 and r[1]==5481 and r[3]<10 then
+        return "ForeverDB ~8% (1/12)  "..L("мало данных")
+    end
     local report=id==82084 and item==221361 and resinReports[r[1]]
     if report then return "Forever Guide "..report.." "..L("мало данных") end
     if r[3]>0 then return observed("Forever",r[2],r[3]) end

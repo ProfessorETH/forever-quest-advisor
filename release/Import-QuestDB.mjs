@@ -178,12 +178,13 @@ for (const [id, entity] of Object.entries(entities)) {
         }
     }
 }
-const questRows = {};
+const questRows = {}, instanceTags = {};
 for (const [id, quest] of Object.entries(quests)) {
     if (!integer(Number(id))) throw new Error(`Invalid quest ID: ${id}`);
     if (!integer(quest.level) || !integer(quest.minLevel)) continue;
     const races = /^[a-f0-9]+$/i.test(quest.raceMask ?? "") ? parseInt(quest.raceMask.slice(-2), 16) : 0;
-    const group = [1, 21, 41, 62, 81, 83, 85, 88, 98].includes(quest.questInfoId);
+    if ([62, 81, 85, 88, 89].includes(quest.questInfoId)) instanceTags[id] = quest.questInfoId;
+    const group = instanceTags[id] || [1, 21, 41, 83, 98].includes(quest.questInfoId);
     const spots = locations[id] ?? [[], []];
     questRows[id] = [quest.level, quest.minLevel, races, group ? 1 : 0, quote(quest.title || ""),
         `{${spots[0]}}`, `{${spots[1]}}`, integer(quest.startItemId) ? quest.startItemId : 0];
@@ -234,6 +235,7 @@ const lines = [
     `-- Source revision ${revision}. Observations: ${[...historicalBuilds, ...builds].join(", ")}.`,
     "local _, addon = ...",
     "addon.questDB = {}",
+    ...section("instanceTags", instanceTags, String),
     ...section("quests", questRows, row => `{${row.join(", ")}}`),
     ...section("entities", included, entity => `{${entity.side}, {${[...entity.places.values()]
         .map(pos => `{${pos}}`).join(", ")}}}`),

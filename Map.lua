@@ -317,6 +317,10 @@ function addon.AtlasTurnLayout(turns,map,width,height)
     if turns[1] and (turns[1].node or turns[1].personal) then
         local c,a=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(0,0))
         local _,b=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(1,1))
+        if (not a or not b) and addon.RoadWorld then
+            c,a=addon.RoadWorld(map,CreateVector2D(0,0))
+            _,b=addon.RoadWorld(map,CreateVector2D(1,1))
+        end
         if not a or not b then return marks end
         continent=c
         north,west=a:GetXY()

@@ -314,11 +314,14 @@ local function playerLocation()
     local point = map and C_Map.GetPlayerMapPosition(map, "player")
     if not point then return map end
     local continent, world = C_Map.GetWorldPosFromMapPos(map, point)
+    if not world and addon.RoadWorld then continent,world=addon.RoadWorld(map,point) end
     return map, continent, world, point
 end
 
 local function mapPoint(map, x, y, context)
-    local c, world = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(x / 100, y / 100))
+    local point=CreateVector2D(x / 100, y / 100)
+    local c, world = C_Map.GetWorldPosFromMapPos(map,point)
+    if not world and addon and addon.RoadWorld then c,world=addon.RoadWorld(map,point) end
     local yards = map == context.map and 1500 or 24000
     local measured = c and world and context.continent == c and context.world
     local north, east
@@ -621,6 +624,15 @@ function planning.objectiveLocations(id, context, db)
                     add(index,1444,v[1],v[2],nil,L("Кучка земли Гордунни"),true,{1444,0,0,-144064},entity)
                 end
             else
+                -- Additional Gordunni Shaman sightings (https://x1x.tw/wow/en/npc/5236/).
+                -- Seed the existing area filter with the southern and eastern camps.
+                if id==2980 and kind=="monster" and entity==5236 then
+                    for _,v in ipairs({{60.03,66.38},{62.49,69.07},{60.71,72.80},{64,68.57},
+                        {62.13,73.11},{63.65,68.80},{60.98,67.86},{60.73,66.06},{59.89,67.02},
+                        {60,63.28},{60.44,64.80},{60.29,65.87},{59.46,66.05},{58.98,69.92},{58.44,67.55}}) do
+                        add(index,1444,v[1],v[2],entity,nil,true)
+                    end
+                end
                 local records=kind=="item" and planning.loot and planning.loot.rows(id,entity)
                 local searchOnly=kind=="item" and amount>1 and #positions>1 and not (records and (records[1][3]>0 or records[1][6]))
                 if searchOnly then
@@ -1100,6 +1112,17 @@ function planning.winterSpot(id,ready,context)
     end
 end
 
+function planning.instanceLabel(id, tag)
+    local tags = planning.questDB and planning.questDB.instanceTags
+    tag = tag or (tags and tags[id])
+    if tag == 81 or tag == 85 then return L("Данж") end
+    if tag == 62 or tag == 88 or tag == 89 then return L("Рейд") end
+    if not tag and questie then
+        if questie.IsRaidQuest and questie.IsRaidQuest(id) then return L("Рейд") end
+        if questie.IsDungeonQuest and questie.IsDungeonQuest(id) then return L("Данж") end
+    end
+end
+
 local function makeQuest(id, info, context, allowNoSpot)
     local db = provider and provider.Quest
     if db and not db.Exists(id) then db = nil end
@@ -1179,11 +1202,11 @@ local function makeQuest(id, info, context, allowNoSpot)
     local xp, gold = rewards(id, active, context.level)
     local tag = C_QuestLog.GetQuestTagInfo(id)
     local tagID = tag and tag.tagID
-    local group = (info and (info.groupSize or 0) > 1)
+    local instance = planning.instanceLabel(id, tagID)
+    local group = instance ~= nil or (info and (info.groupSize or 0) > 1)
         or (river and river[6])
         or (observed and observed[4] == 1)
-        or tagID == 1 or tagID == 81 or tagID == 62
-        or (questie and (questie.IsDungeonQuest(id) or questie.IsGroupQuest(id) or questie.IsRaidQuest(id)))
+        or tagID == 1 or (questie and questie.IsGroupQuest(id))
     local minutes = 0.35 + (spot and spot.yards / 540 or 10)
     local objectives = not active and planning.questDB.objectives and planning.questDB.objectives[id]
     if not ready then
@@ -1197,7 +1220,7 @@ local function makeQuest(id, info, context, allowNoSpot)
     return {
         id = id, title = title, level = level, active = active, ready = ready, left = left, total = total, winterMin=festive,
         lines = lines, pending = pending, spot = spot, objectiveSpots = objectiveSpots, supply=supply,
-        xp = xp, gold = gold, group = group, minutes = minutes,
+        xp = xp, gold = gold, group = group, instance = instance, minutes = minutes,
         estimateLimited = not active and not handIn and not (objectives and objectives[1] and #objectives[1][5] > 0) or nil,
         cellarGuide = cellarGuide and not ready and L(cellarGuide), cellarRoute = cellarGuide and not ready and cellar or nil,
         fieldGuide = guide and not ready and L(active and guide.active or (not active and guide.start) or nil),
@@ -1207,10 +1230,59 @@ local function makeQuest(id, info, context, allowNoSpot)
     }
 end
 
+-- Only a confirmed turn-in counts. Removal also fires on abandon/timeout.
+function planning.recordTurnIn(id)
+    if type(id)~="number" or id<=0 then return end
+    ForeverQuestAdvisorDB=ForeverQuestAdvisorDB or {}
+    local db=ForeverQuestAdvisorDB
+    db.turnedIn=db.turnedIn or {}
+    db.turnedIn[id]=true
+    if planning.npcOffers then planning.npcOffers[id]=nil end
+end
+
+function planning.forgetQuest(event,id,tracker)
+    if type(id)~="number" or id<=0 then return end
+    if event=="QUEST_TURNED_IN" then planning.recordTurnIn(id)
+    elseif event~="QUEST_REMOVED" then return end
+    local function remove(rows)
+        if not rows then return end
+        for i=#rows,1,-1 do
+            if rows[i].id==id then table.remove(rows,i) end
+        end
+    end
+    remove(planning.atlasActiveSnapshot)
+    if planning.currentWork and planning.currentWork.id==id then planning.currentWork=nil end
+    if planning.guideID==id then planning.guideID=nil end
+    if not tracker then return end
+    remove(tracker.routeCandidates)
+    for _,rows in pairs(tracker.savedTabs or {}) do remove(rows) end
+    if tracker.focus and tracker.focus.row.id==id then tracker.focus=nil end
+end
+
 local function completeSet()
-    local done = {}
-    for _, id in ipairs(C_QuestLog.GetAllCompletedQuestIDs() or {}) do done[id] = true end
+    local db=ForeverQuestAdvisorDB
+    local done=db and db.turnedIn or {}
+    if db then
+        db.turnedIn=done
+        if db.alphaTurnedIn then done[2863]=true end
+    end
+    if C_QuestLog.GetAllCompletedQuestIDs then
+        for _,id in ipairs(C_QuestLog.GetAllCompletedQuestIDs() or {}) do
+            id=noSecret(id)
+            if type(id)=="number" and id>0 then done[id]=true end
+        end
+    end
     return done
+end
+
+function planning.alreadyDone(id,done)
+    done=done or completeSet()
+    if done[id] then return true end
+    if C_QuestLog.IsQuestFlaggedCompleted and noSecret(C_QuestLog.IsQuestFlaggedCompleted(id)) then
+        done[id]=true
+        return true
+    end
+    return false
 end
 
 local function loadProviders()
@@ -1250,7 +1322,7 @@ function planning.matchesCharacter(id, context)
 end
 
 local function available(id, active, done, context)
-    if done[id] or active[id] then return false end
+    if active[id] or planning.alreadyDone(id,done) then return false end
     if context.liveOffers and context.liveOffers[id] then return true end
     if planning.winter[id] then return false end
     if addon.Events and addon.Events.check and addon.Events.check({id=id}) then return false end
@@ -1688,6 +1760,146 @@ function planning.workFocus(rows,ctx,npc,now)
     return best
 end
 
+function planning.observeSpeed(map,c,w,now)
+    local prev=planning.walkFix
+    planning.walkFix=w and {map=map,c=c,w=w,t=now}
+    if not prev or not map or prev.map~=map or prev.c~=c or not w or not ForeverQuestAdvisorDB then return end
+    local dt=now-prev.t
+    if dt<.5 or dt>2 then return end
+    local x,y=w:GetXY()
+    local a,b=prev.w:GetXY()
+    local speed=math.sqrt((x-a)^2+(y-b)^2)/dt
+    if speed<3 or speed>18 then return end
+    local db=ForeverQuestAdvisorDB
+    db.walkSpeeds=db.walkSpeeds or {}
+    db.walkSpeeds[map]=(db.walkSpeeds[map] or speed)*.9+speed*.1
+end
+
+function planning.localCosts(ctx)
+    local speeds=ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.walkSpeeds
+    local speed=60*(speeds and speeds[ctx.map] or 9)
+    local flights=addon and addon.LocalFlights and addon.LocalFlights(ctx)
+    local cache={}
+    local function walk(a,b)
+        local d=addon and addon.RouteYards and addon.RouteYards(a,b)
+        return d and d/speed or planning.travelMinutes(a,b)
+    end
+    return function(a,b)
+        if not a or not b then return end
+        local pairsFrom=cache[a]
+        if not pairsFrom then pairsFrom={};cache[a]=pairsFrom end
+        if pairsFrom[b] then return unpack(pairsFrom[b]) end
+        local cost,choice=walk(a,b)
+        if cost and cost>1 and flights and a.map==ctx.map and b.map==ctx.map then
+            for _,f in ipairs(flights) do
+                local first,last=walk(a,f.from),walk(f.to,b)
+                if first and last and first+last+f.minutes+.3<cost then
+                    cost,choice=first+last+f.minutes,f
+                end
+            end
+        end
+        if cost then pairsFrom[b]={cost,choice} end
+        return cost,choice
+    end
+end
+
+-- Optimize the whole queue, rewarding early XP and a short total trip.
+-- Fixed stops retain escort, deadline, pickup and hand-in constraints.
+function planning.optimizeLocal(route,start,travel,ctx)
+    if not start or #route==0 then return end
+    local xp,hubs,at={}, {}, {}
+    local totalXP=0
+    for _,q in ipairs(route) do
+        xp[q]=q.active and (q.xp or 0) or 0
+        totalXP=totalXP+xp[q]
+        local h=q.ready and q.spot or q.handIn
+        if q.active and h and h.x and h.y and h.map==ctx.map then
+            local key=("%d/%d"):format(math.floor(h.x+.5),math.floor(h.y+.5))
+            at[q]=key
+            hubs[key]=h
+        end
+        local s=q.spot
+        local back=not q.ready and at[q] and planning.travelMinutes(s,q.handIn) or 0
+        local work=math.max(.35,q.minutes-s.yards/540-back)
+        if not q.ready and s.itemGoal and s.need and s.done and s.need>s.done then
+            local rate=s.trials and s.trials>=10 and s.drops and s.drops>0 and s.drops/s.trials
+            if q.id==2605 and s.npcID==5481 and not rate then rate=1/12 end
+            local mine=s.lootKey and ForeverQuestAdvisorDB and ForeverQuestAdvisorDB.lootCounts
+            local sample=mine and mine[s.lootKey]
+            if sample and sample[2]>=5 then
+                -- Shrink sparse personal results toward the reference; zero hits
+                -- must never imply an infinite or zero completion time.
+                if rate then rate=(sample[1]+12*rate)/(sample[2]+12)
+                elseif sample[1]>0 then rate=sample[1]/sample[2] end
+            end
+            if rate then
+                local sec=planning.killSeconds and planning.killSeconds(s.map,ctx.level) or 16.2
+                work=math.max(work,(s.need-s.done)*sec/(60*rate))
+            end
+        end
+        q.workMinutes=work
+    end
+    local function score(save)
+        local last,elapsed,weighted=start,0,0
+        local pending,order={},{}
+        for i,q in ipairs(route) do
+            local t,flight=travel(last,q.spot)
+            t=t or q.spot.yards/540
+            elapsed=elapsed+t+q.workMinutes
+            local hub=at[q]
+            if hub and not q.ready then
+                if not pending[hub] then order[#order+1]=hub end
+                pending[hub]=(pending[hub] or 0)+xp[q]
+            else
+                weighted=weighted+elapsed*(xp[q]+(pending[hub] or 0))
+                if hub then pending[hub]=nil end
+            end
+            if save then
+                q.routeStep,q.legMinutes,q.etaMinutes,q.localFlight=i,t,elapsed,flight
+                local back=hub and not q.ready and travel(q.spot,hubs[hub]) or 0
+                q.routeRate=q.active and math.floor(xp[q]/(t+q.workMinutes+back)+.5) or nil
+            end
+            last=q.spot
+        end
+        -- Collect outstanding rewards together, counting a shared return once.
+        for i=#order,1,-1 do
+            local k=order[i]
+            if pending[k] then
+                elapsed=elapsed+(travel(last,hubs[k]) or 0)+.15
+                weighted=weighted+elapsed*pending[k]
+                last,pending[k]=hubs[k],nil
+            end
+        end
+        if save and elapsed>0 then route[1].planRate=math.floor(totalXP/elapsed+.5) end
+        return elapsed+weighted/math.max(totalXP,1)
+    end
+    local function movable(q)
+        return q.active and not q.ready and not q.escort and not q.event and not q.supply
+            and not q.followUp and not q.group and not q.spot.working and q.level<ctx.level+4
+            and not (q.id==planning.guideID and (q.spot.site or
+                (q.spot.measured and q.spot.yards<=(q.spot.farmRadius or 75)+45)))
+    end
+    if totalXP>0 then
+        local best=score()
+        for pass=1,3 do
+            local changed=false
+            for i=1,#route-1 do
+                if movable(route[i]) then
+                    for j=i+1,math.min(i+5,#route) do
+                        if not movable(route[j]) then break end
+                        route[i],route[j]=route[j],route[i]
+                        local value=score()
+                        if value+.08<best then best,changed=value,true
+                        else route[i],route[j]=route[j],route[i] end
+                    end
+                end
+            end
+            if not changed then break end
+        end
+    end
+    score(true)
+end
+
 function planning.localQuests(rows, context, guide)
     local candidates, route = {}, {}
     for _, row in ipairs(rows) do
@@ -1696,7 +1908,9 @@ function planning.localQuests(rows, context, guide)
             local current = mapPoint(spot.map, spot.x, spot.y, context)
             local difficult = not row.ready and (row.level >= context.level + 4
                 or (row.group and not (IsInGroup and IsInGroup())))
-            if planning.isNearby(current, context) and (not guide or row.escort or not difficult
+            if planning.isNearby(current, context)
+                and (not guide or not row.instance or row.ready or (IsInGroup and IsInGroup()))
+                and (not guide or row.escort or not difficult
                 or (current.measured and current.yards <= 135)) then
                 local candidate = {}
                 for key, value in pairs(row) do candidate[key] = value end
@@ -1716,12 +1930,14 @@ function planning.localQuests(rows, context, guide)
             end
         end
     end
+    local travel=guide and planning.localCosts(context) or planning.travelMinutes
     local start = context.point
     local last
     if start then
         local x, y = start:GetXY()
         last = {map = context.map, x = x * 100, y = y * 100, world = context.world, continent = context.continent}
     end
+    local origin=last
     local function tier(row)
         if not guide then return 0 end
         if row.escort then return 0 end
@@ -1729,10 +1945,25 @@ function planning.localQuests(rows, context, guide)
             and (not row.group or (IsInGroup and IsInGroup())))) then return 1 end
         return 2
     end
+    -- Compare stopping for a hand-in against continuing to the next
+    -- feasible objective. Re-evaluate from each planned stop.
+    local full=guide and C_QuestLog and C_QuestLog.IsQuestLogFull and C_QuestLog.IsQuestLogFull()
     while #candidates > 0 do
+        local work,workCost
+        if guide and last and not full then
+            for _,q in ipairs(candidates) do
+                if q.active and not q.ready and tier(q)==2 and q.level<context.level+4
+                    and not q.supply and (not q.group or (IsInGroup and IsInGroup())) then
+                    local d=travel(last,q.spot)
+                    if d and (not workCost or d<workCost or (d==workCost and q.id<work.id)) then
+                        work,workCost=q,d
+                    end
+                end
+            end
+        end
         local bestIndex, best, bestCost
         for i, row in ipairs(candidates) do
-            local leg = last and planning.travelMinutes(last, row.spot)
+            local leg = last and travel(last, row.spot)
             local cost = leg or row.spot.yards / 540
             if not row.ready and cost > 0.25 and (row.level >= context.level + 4
                 or (row.group and not (IsInGroup and IsInGroup()))) then
@@ -1742,12 +1973,25 @@ function planning.localQuests(rows, context, guide)
                 -- Take offers while passing their NPC. Avoid detours during an objective.
                 cost = cost + (cost <= 0.08 and 0 or 0.35)
             end
+            if work and row.ready and tier(row)==2 and leg and leg>.13 and leg<=workCost
+                and workCost<=math.max(2.5,leg+1) then
+                local onward=travel(row.spot,work.spot)
+                local hub=work.handIn and planning.travelMinutes(row.spot,work.handIn)
+                local extra=onward and leg+onward-workCost
+                if extra and extra>(hub and hub<.30 and .06 or .16) then
+                    cost=workCost+extra
+                    if #route==0 then row.laterTurnIn=true end
+                end
+            end
             if row.ready and cost < 0.08 then cost = cost - 0.1 end
             if row.followUp and cost < 0.15 then cost = cost - 0.08 end
             if guide and row.escort then
                 cost = row.id == planning.guideID and -101 or -100
             end
-            if guide and #route==0 and row.id==planning.guideID and row.spot.site and planning.followGuide then cost=-1 end
+            if guide and #route==0 and row.id==planning.guideID and planning.followGuide and not row.ready then
+                if row.spot.site or (row.spot.measured and row.spot.yards<=120) then cost=-1
+                else cost=cost-.12 end
+            end
             if guide and #route==0 and row.id==planning.guideID and row.spot.farmRadius
                 and row.spot.measured and row.spot.yards<=row.spot.farmRadius+45 then cost=-1 end
             local order=tier(row)
@@ -1767,6 +2011,7 @@ function planning.localQuests(rows, context, guide)
         last = best.spot
     end
     if guide then
+        planning.optimizeLocal(route,origin,travel,context)
         for _,row in ipairs(rows) do
             -- Keep accepted seasonal tasks visible even without a navigable objective.
             if not row.failed and not row.waitEvent and ((row.active and (row.event or row.winterMin) and not row.spot and not row.escort)
@@ -1808,7 +2053,7 @@ function planning.routeAction(row)
     if row.supply then return L(row.supply[2]).."  "..(row.total-row.left).."/"..row.total end
     if row.escort then return L("Сопровождение") end
     if not row.spot and (row.event or row.winterMin) then return row.ready and L("Сдать") or (row.pending and row.pending[1]) or L("Описание") end
-    local action = L(row.ready and "Сдать" or (row.active and "Выполнить" or "Взять"))
+    local action = L(row.laterTurnIn and row.routeStep>1 and "Сдать позже" or row.ready and "Сдать" or (row.active and "Выполнить" or "Взять"))
     local distance = row.spot.measured and math.floor(row.spot.yards * 0.9144 + 0.5)
     local objective = row.spot.objective or (row.pending and row.pending[1])
     local progress = objective and objective:match("%d+%s*/%s*%d+")
@@ -2033,7 +2278,7 @@ function planning.captureOffers(event)
     end
 end
 
-function planning.mapQuestPins(map, context)
+function planning.mapQuestPins(map, context, completed)
     local offers, progress = {}, {}
     if not map then return offers, progress end
     local function add(info, isOffer)
@@ -2068,6 +2313,12 @@ function planning.mapQuestPins(map, context)
             if addon.Events.check({id=id,winterMin=planning.winter[id],offerMap=map}) then offers[id]=nil end
         end
     end
+    if next(offers) then
+        local done=completed or completeSet()
+        for id in pairs(offers) do
+            if planning.alreadyDone(id,done) then offers[id]=nil end
+        end
+    end
     return offers, progress
 end
 
@@ -2093,7 +2344,7 @@ end
 
 local function scanNearby(context, active, isCurrent, finished, scope)
     local done, ids, seen = completeSet(), {}, {}
-    local offers = planning.mapQuestPins(context.map, context)
+    local offers = planning.mapQuestPins(context.map, context, done)
     if provider and areaMaps then
         for _, id in ipairs(provider.Quest.GetAllIds()) do ids[#ids + 1], seen[id] = id, true end
     end
@@ -2247,7 +2498,7 @@ function planning.farms(context)
 end
 
 function planning.nextPrerequisite(id, active, done, context, depth, seen)
-    if depth > 12 or done[id] or seen[id] then return end
+    if depth > 12 or seen[id] or planning.alreadyDone(id,done) then return end
     seen[id] = true
     if active[id] or available(id, active, done, context) then return id end
     if not planning.matchesCharacter(id, context) then return end
@@ -2279,7 +2530,7 @@ end
 
 function planning.gearQuests(context, active, scope, isCurrent, finished)
     local done, rows, goal = completeSet(), {}, nil
-    context.liveOffers = planning.mapQuestPins(context.map, context)
+    context.liveOffers = planning.mapQuestPins(context.map, context, done)
     local ringStep, stage
     if context.level >= 36 and UnitFactionGroup("player") == "Horde" then
         ringStep, stage = nextRingStage(active, done)
@@ -2291,7 +2542,7 @@ function planning.gearQuests(context, active, scope, isCurrent, finished)
             goal, record = next(questRewards, goal)
             if not goal then finished(rows); return end
             local nearLevel = record[1] >= context.level - 7 and record[1] <= context.level + 6
-            if record[5] and nearLevel and not done[goal] and not active[goal]
+            if record[5] and nearLevel and not active[goal] and not planning.alreadyDone(goal,done)
                 and (planning.matchesCharacter(goal, context) or (goal == 95063 and ringStep)) then
                 local step
                 if goal == 95063 and ringStep then
@@ -2476,7 +2727,7 @@ local function label(parent, template, width)
 end
 
 function planning.showQuestOffer(id)
-    if planning.questOfferID ~= id or not QuestFrame or not QuestFrameDetailPanel
+    if not id or planning.questOfferID ~= id or planning.alreadyDone(id) or not QuestFrame or not QuestFrameDetailPanel
         or not QuestFrameDetailPanel:IsVisible() or noSecret(GetQuestID()) ~= id then return end
     loadProviders()
     local context = questContext(false)
@@ -4274,6 +4525,7 @@ function addon.RouteTurn(map,x,y,reset)
     if not destination then return end
     if destination.auto then destination.turns=nil;destination.auto=nil end
     destination.direct=nil
+    destination.longSearch,destination.longPreview,destination.longActive=nil,nil,nil
     destination.manual=not reset
     destination.tried=nil
     if reset then
@@ -4385,6 +4637,7 @@ local function updateNavigation()
             local anchor=ax and mapPoint(map,ax,ay,{map=map,continent=continent,world=world})
             destination.approach=anchor and anchor.world and anchor or nil
             if destination.auto then destination.turns,destination.auto=nil,nil end
+            destination.longSearch,destination.longActive,destination.longPreview=nil,nil,nil
             destination.tried,destination.searching,destination.motion=nil,nil,nil
         end
     end
@@ -4533,6 +4786,10 @@ local function updateNavigation()
     elseif addon.AutoRoad and current and current.yards>38 then
         text=L(destination.searching and "Ищу путь" or "Путь не проверен").."  "..text
     end
+    local preview=destination.longPreview
+    if preview and preview.suggested and not destination.searching then
+        text=L("Обход %d м · Ctrl + ПКМ"):format(math.ceil(preview.yards*.9144))
+    end
     if navigation.detail:GetText() ~= text then navigation.detail:SetText(text) end
 end
 
@@ -4585,13 +4842,14 @@ function planning.atlasQuests(mapID, requested)
     for _, row in ipairs(active) do activeIDs[row.id] = true end
     local completed = not combat and completeSet()
     local offers, pins
-    if not combat then offers, pins = planning.mapQuestPins(mapID, context)
+    if not combat then offers, pins = planning.mapQuestPins(mapID, context, completed)
     else offers, pins = {}, {} end
     local function add(row)
         if not row or row.failed or row.waitEvent or seen[row.id] then return end
+        if combat and not row.active then return end
         if not combat and not row.active then
             local id = row.id
-            if activeIDs[id] or (completed[id] and not (offers[id] and offers[id].dialog)) then return end
+            if activeIDs[id] or completed[id] then return end
             if offers[id] then
                 row = planning.applyLiveOffer(makeQuest(id, nil, context, true), offers[id], context)
             else
@@ -4699,6 +4957,21 @@ startNavigation = function(row, followGuide)
         spot.npc = L(row.cellarRoute[3])
     end
     if not spot and row.active then spot = nativeQuestPoint(row.id, context, true) end
+    if row.localFlight and row.leg then planning.beginTrip(row);return end
+    if row.routeStep and row.routeStep>1 and not row.travelZone and not row.leg then
+        local step=planning.flightFromPlayer(row,context)
+        if step then planning.beginTrip(step);return end
+    end
+    if row.ready and spot and compact and navigation then
+        local original=row.turnInRow or row
+        if not original.spot then original.spot=spot end
+        local step=planning.turnInStep(original,context)
+        if step then
+            if step.leg then planning.beginTrip(step)
+            else print(L("Маршрут неизвестен. Открой карту."));planning.openQuestMap(original) end
+            return
+        end
+    end
     local map = spot and spot.map
     local waypoint = spot and C_Map.CanSetUserWaypointOnMap(spot.map)
     local tracksQuest
@@ -4791,6 +5064,43 @@ function planning.alphaTimer()
     end
 end
 
+-- Escort starts can also be the turn-in for a preceding quest.
+do
+    local starts, actors = {}, {}
+    local quests=planning.questDB and planning.questDB.quests or {}
+    for _,id in ipairs({155,219,309,435,648,665,731,836,863,898,994,1144,1222,1270,1273,
+        1393,1440,1560,2742,2767,2845,2904,3367,4245,4261,4322,4491,4770,4904,5203,
+        5321,5821,5943,6132,6482,6523,6544,94556}) do
+        starts[id]=true
+        local q=quests[id]
+        for _,npc in ipairs(q and q[6] or {}) do
+            if npc>0 then actors[npc]=true end
+        end
+    end
+    -- Some Forever records omit the starter or the preceding hand-in.
+    for _,npc in ipairs({7807,7806,7784,9623,7780,5391,12818,258048,4880,2917,3692}) do actors[npc]=true end
+    local places={
+        [7807]="На поляне между пещерами йети.",
+        [7806]="На островке посреди озера.",
+        [7784]="Ищи на песке у отметки в Танарисе.",
+        [9623]="Внутри пещеры с гориллами.",
+        [7780]="В клетке у отметки.", [5391]="В клетке у отметки.",
+        [12818]="В клетке у отметки.",
+    }
+    function planning.escortMeeting(row)
+        if not row.spot or row.failed or row.waitEvent or row.leg or row.travelZone
+            or row.supply or (row.active and not row.ready) then return end
+        local q=quests[row.id]
+        local ids=q and q[row.ready and 7 or 6]
+        local npc=row.spot.npcID or (ids and #ids==1 and ids[1])
+        if not actors[npc] and not (not row.ready and starts[row.id]) then return end
+        local instance=IsInInstance and IsInInstance()
+        return L(places[npc] or (npc==258048 and "Внутри пещеры." or "Ищи у начала сопровождения.")),
+            instance and L("Нет NPC? Возможно, идёт сопровождение. Подожди.")
+            or L("Нет NPC? Возможно, его уже сопровождают. Подожди или смени слой.")
+    end
+end
+
 local function questInstructions(row)
     if row.failed then return {L("Задание провалено"),L("Проверь журнал перед повторной попыткой.")} end
     if row.waitEvent then
@@ -4810,6 +5120,12 @@ local function questInstructions(row)
         return {item, (spec.farm and "" or L("Для заказа").."  ")..L(spec[3]),spec[4] and L(spec[4]) or L("Отнеси заказчику")}
     end
     if row.category == "farm" then return row.lines end
+    if row.turnInRow and row.spot and row.spot.x and row.spot.y then
+        local s=row.spot
+        local final=(s.npc or L("Сдай задание")).."  "..coordinatePair(s.x,s.y)
+        if not row.leg then return {row.travelZone,row.travelSummary,final} end
+        return {row.leg.action,row.leg.coords,final}
+    end
     if row.leg then
         local leg=row.leg
         local steps={leg.action}
@@ -4830,6 +5146,10 @@ local function questInstructions(row)
     end
     local spot = row.spot
     local place = spot and ((spot.npc and (spot.npc .. "  ") or "") .. coordinatePair(spot.x, spot.y))
+    local landmark,missing=planning.escortMeeting(row)
+    if landmark then
+        return {(row.ready and L("Сдай задание") or L("Возьми задание")).." — "..place,landmark,missing}
+    end
     if row.ready and not place and (row.event or row.winterMin) then return {L("Сдать"), L("Точка неизвестна. Открой описание задания.")} end
     if row.ready then return {L("Сдай задание") .. (place and (" — " .. place) or ".")} end
     if row.active and (row.id==8746 or row.id==8762 or row.id==79492 or row.id==79495)
@@ -5124,6 +5444,7 @@ local function showQuestTooltip(owner, quest)
         and not quest.manualZone and quest.category~="farm" and not quest.supply
         and (quest.liveOffer or not quest.observedStart)
     line(quest.title,"ffd181",0,GameFontNormalLarge)
+    if quest.instance then line(quest.instance,"c3adff",5) end
     if quest.waitEvent then line(quest.ready and L("Сдать") or L("Задания"), "99dfff",7)
     elseif quest.event then line(quest.event.name.."   "..quest.event.time,"99dfff",7)
     elseif quest.winterMin then line(L("Зимний Покров").."   "..L("от ур. %d"):format(quest.winterMin),"99dfff",7) end
@@ -5135,6 +5456,11 @@ local function showQuestTooltip(owner, quest)
     elseif ready or pickup then
         line(ready and L("Готово к сдаче") or L("Возьми задание"),"83e8bc",8)
         line(spot and spot.npc,"fff4e0",10)
+        local landmark,missing=planning.escortMeeting(quest)
+        if landmark then
+            line(landmark,"fff4e0",5)
+            line(missing,"ffd181",6)
+        end
         if pickup then line(quest.fieldGuide,"ece5d9") end
     else
         local steps=questInstructions(quest)
@@ -5180,7 +5506,7 @@ local function showQuestTooltip(owner, quest)
             end
         end
         if quest.leg then
-            for i=3,#quest.leg.lines do line(quest.leg.lines[i],"ffd181") end
+            for i=quest.turnInRow and 2 or 3,#quest.leg.lines do line(quest.leg.lines[i],"ffd181") end
             if quest.travelTarget==2548 and quest.leg.spot and quest.leg.spot.map~=1446 then
                 line(L("Нет рейса? Из Танариса (68.6, 23.0) ходит корабль в Пороховой порт."),"ffd181")
             end
@@ -5203,7 +5529,10 @@ local function showQuestTooltip(owner, quest)
     end
     line(quest.chainNote,"b9d1df",8)
     local rewards=quest.xp and not quest.manualZone and questRewardCaption(quest,13) or ""
-    if not quest.manualZone and not ready and not quest.leg and spot and spot.measured
+    if quest.routeRate and quest.legMinutes then
+        line(L("Дорога ~%.1f мин.  Шаг ~%d XPM"):format(quest.legMinutes,quest.routeRate),"99dfff",7)
+        if quest.planRate then line(L("По маршруту ~%d XPM"):format(quest.planRate),"83e8bc",5) end
+    elseif not quest.manualZone and not ready and not quest.leg and spot and spot.measured
         and not quest.estimateLimited and quest.minutes then
         rewards=rewards..(rewards~="" and "     " or "")..L("%d мин."):format(math.max(1,math.floor(quest.minutes+.5)))
     end
@@ -5400,8 +5729,14 @@ drawCompact = function(rows, emptyMessage)
         card.drop:SetShown(arrival.active and not arrival.travelZone or false)
         card.drop:SetEnabled(not InCombatLockdown())
         local goals = questInstructions(arrival)
+        -- Keep the four-line card readable. The tooltip retains the full NPC name.
+        local meeting=planning.escortMeeting(arrival)
+        if meeting then
+            local s=arrival.spot
+            goals[1]=(arrival.ready and L("Сдай задание") or L("Возьми задание")).."  "..coordinatePair(s.x,s.y)
+        end
         card:SetPoint("TOPLEFT", 9, -43 - arrivalIndex * 36)
-        card.title:SetText(arrival.supply and L(arrival.supply[2]) or arrivalIndex == 0 and arrival.title or L(compact.detailKind == "guide" and "Следующий шаг" or "Что сделать"))
+        card.title:SetText(arrival.instance and not arrival.active and not arrival.ready and arrival.instance or arrival.supply and L(arrival.supply[2]) or arrivalIndex == 0 and arrival.title or meeting and arrival.spot.npc or L(compact.detailKind == "guide" and "Следующий шаг" or "Что сделать"))
         local instructions = {}
         if not arrival.travelZone and arrival.cellarGuide then instructions[#instructions + 1] = arrival.cellarGuide end
         for i = 1, math.min(3 - #instructions, #goals) do instructions[#instructions + 1] = goals[i] end
@@ -5419,7 +5754,7 @@ drawCompact = function(rows, emptyMessage)
         card.status:SetText(arrival.waitEvent and "" or arrival.supply and arrival.supply.treats and L("Зимний Покров") or arrival.supply and L(arrival.supply.farm and "Снятие шкур" or "Отнеси заказчику") or arrival.leg and (planning.trip and L("В пути") or L("ПКМ — маршрут")) or arrival.travelZone and (arrival.travelXP > 0 and ("~%d XP"):format(arrival.travelXP) or "") or detailKind == "guide" and L("ПКМ — маршрут") or detailKind == "arrived" and L("У цели") or
             (detailKind == "unmapped" and L("Точная точка неизвестна") or arrival.priorityShort or ""))
         local canRoute=arrival.active and arrival.spot and not arrival.waitEvent and not arrival.supply
-            and not arrival.travelZone and not arrival.leg and not planning.returning and not planning.trip
+            and ((not arrival.travelZone and not arrival.leg) or (arrival.turnInRow and arrival.leg)) and not planning.returning and not planning.trip
             and detailKind~="arrived" and (not destination or destination.id~=arrival.id)
         card.routeHere:SetShown(not not canRoute)
         card.status:SetShown(not canRoute)
@@ -5453,11 +5788,12 @@ drawCompact = function(rows, emptyMessage)
             button.rail:SetColorTexture(r, g, b, 0.95)
             button.symbol:SetText(row.waitEvent and "|TInterface\\Icons\\INV_Misc_PocketWatch_01:14:14|t" or row.ready and "?" or (row.active and "-" or (row.observedStart and not row.liveOffer and "~" or "!")))
             button.symbol:SetTextColor(r, g, b)
-            button.title:SetText(row.event and ("|T"..row.event.icon..":15:15|t  "..row.title) or row.winterMin and ("|TInterface\\AddOns\\"..ADDON.."\\WinterGift:15:15|t  "..row.title) or row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
-                or ("[%d] %s"):format(row.level, row.title))
+            local badge = row.instance and ("|cffc3adff["..row.instance.."]|r ") or ""
+            button.title:SetText(badge .. (row.event and ("|T"..row.event.icon..":15:15|t  "..row.title) or row.winterMin and ("|TInterface\\AddOns\\"..ADDON.."\\WinterGift:15:15|t  "..row.title) or row.manualZone and row.title or row.routeStep and ("%d. [%d] %s"):format(row.routeStep, row.level, row.title)
+                or ("[%d] %s"):format(row.level, row.title)))
             button.title:SetTextColor(planning.trackerDifficulty(row.level, playerLevel))
             button.detail:SetTextColor(r, g, b)
-            button.detail:SetText(row.nearbyHint and (L("Уточни у NPC").."  "..math.floor(row.spot.yards*.9144+.5).." "..L("м")) or row.manualZone and row.leg.action or row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
+            button.detail:SetText(row.nearbyHint and (L("Уточни у NPC").."  "..math.floor(row.spot.yards*.9144+.5).." "..L("м")) or row.turnInLabel or row.manualZone and row.leg.action or row.travelZone or planning.routeAction(row) or (row.active and not row.ready and row.pending and row.pending[1]) or row.priorityShort)
             local reward = row.waitEvent and "" or questRewardCaption(row, 10)
             local tile = button.item
             tile.reward = row.chainReward or row.itemUpgrade
@@ -5539,7 +5875,7 @@ function planning.travelLeg(context, target)
         cost=cost+(edge.cost or 0)
         lines[i] = i .. ". " .. describe(edge) .. (edge.x and ("  %.1f, %.1f"):format(edge.x,edge.y) or "")
     end
-    return {key = table.concat(lines,"/") .. source, spot = spot, kind = e.kind, action = describe(e), coords = coords,
+    return {target=target,key = table.concat(lines,"/") .. source, spot = spot, kind = e.kind, action = describe(e), coords = coords,
         cost=cost, lines = lines, nextStep = lines[2] or L("После прибытия следуй гиду")}
 end
 
@@ -5555,6 +5891,66 @@ function planning.tripStep(zone, context)
     step.travelTarget = -zone.id
     step.leg = planning.travelLeg(context, step.travelTarget)
     return step
+end
+
+-- Keep the original journal row intact for the final walk and guide ranking.
+function planning.turnInStep(row,ctx,cache)
+    local spot=row.spot
+    if not row.ready or row.failed or row.waitEvent or row.supply or row.leg or row.travelZone
+        or not ctx.map or not spot or not spot.map or planning.isNearby(spot,ctx) then return end
+    local target=spot.map
+    local info=C_Map.GetMapInfo(target)
+    if not info then return end
+    local leg=cache and cache[target]
+    if leg==nil then
+        leg=planning.travelLeg(ctx,target)
+        local zone=planning.localZone(target)
+        if not leg and zone and zone~=target and zone~=planning.localZone(ctx.map) then
+            leg=planning.travelLeg(ctx,zone)
+        end
+        if cache then cache[target]=leg or false end
+    end
+    local step={}
+    for k,v in pairs(row) do step[k]=v end
+    step.turnInRow=row
+    step.travelTarget=leg and leg.target or target
+    step.travelZone,step.travelXP,step.leg=info.name,row.xp or 0,leg or nil
+    step.travelSummary=L("Маршрут неизвестен. Открой карту.")
+    step.turnInLabel=info.name.."  "..(leg and L(leg.kind) or L("На карте"))
+    return step
+end
+
+function planning.turnInList(rows,ctx)
+    local cache,order,groups={},{},{}
+    for i,row in ipairs(rows) do
+        local step=planning.turnInStep(row,ctx,cache) or row
+        rows[i],order[step]=step,i
+        if step.turnInRow and step.leg then
+            local id=step.travelTarget
+            groups[id]=groups[id] or {first=i,count=0}
+            groups[id].count=groups[id].count+1
+        end
+    end
+    local function cost(q)
+        if q.waitEvent or q.failed then return math.huge end
+        if q.turnInRow then return q.leg and q.leg.cost or 100000 end
+        return q.spot and (q.spot.yards or 0)/540 or 100001
+    end
+    table.sort(rows,function(a,b)
+        local x,y=cost(a),cost(b)
+        if x~=y then return x<y end
+        local ga,gb=groups[a.travelTarget],groups[b.travelTarget]
+        local ia,ib=ga and ga.first or order[a],gb and gb.first or order[b]
+        if ia~=ib then return ia<ib end
+        return order[a]<order[b]
+    end)
+    for _,step in ipairs(rows) do
+        local group=groups[step.travelTarget]
+        if group and group.count>1 then
+            step.turnInLabel=step.travelZone.." ("..group.count..")  "..L(step.leg.kind)
+        end
+    end
+    return rows
 end
 
 function planning.cancelTrip()
@@ -5623,12 +6019,36 @@ function planning.tripRoute(context)
     if planning.returning then return {step} end
     if UnitOnTaxi and UnitOnTaxi("player") then
         if destination and destination.transport then destination = nil; hideNavigation() end
+        if step.localFlight and not trip.boarded then trip.boarded=GetTime() end
         trip.key = nil
         return {step}
     end
-    if context.map and (context.map == step.travelTarget or planning.localZone(context.map) == step.travelTarget) then
+    if step.localFlight and trip.boarded then
+        local f=step.localFlight
+        local dt=GetTime()-trip.boarded
+        local gap=context.world and planning.travelMinutes(context,f.to)
+        if gap and gap<.22 and dt>4 and dt<1800 and ForeverQuestAdvisorDB then
+            local log=ForeverQuestAdvisorDB.flightTimes or {}
+            ForeverQuestAdvisorDB.flightTimes=log
+            log[f.key]=log[f.key] and .6*log[f.key]+.4*dt/60 or dt/60
+        end
+        planning.cancelTrip()
+        step.localFlight,step.leg,step.travelZone,step.travelTarget=nil,nil,nil,nil
+        if gap and gap<.22 then startNavigation(step,false) end
+        return
+    end
+    if not step.localFlight and context.map and (context.map == step.travelTarget or planning.localZone(context.map) == step.travelTarget) then
         if planning.finishClock then planning.finishClock(trip) end
         planning.cancelTrip()
+        if step.turnInRow then
+            compact.guideStep,arrival=nil,nil
+            startNavigation(step.turnInRow,false)
+            if destination and destination.id==step.id and not planning.trip then
+                tab,offset,arrival="ready",0,step.turnInRow
+                compact.detailKind="selected"
+            end
+            return
+        end
         if step.flightPin then
             step.leg,step.manualZone,step.travelZone=nil,nil,nil
             startNavigation(step,false)
@@ -5644,7 +6064,7 @@ function planning.tripRoute(context)
     end
     if trip.key and not trip.missingExit and trip.source == context.map and trip.cache == addon.travelRevision then return {step} end
     trip.source, trip.cache = context.map, addon.travelRevision
-    local leg = planning.travelLeg(context, step.travelTarget)
+    local leg = step.localFlight and step.leg or planning.travelLeg(context, step.travelTarget)
     -- Transport loading screens and intermediate flight zones aren't destinations.
     if not leg and context.map and C_Map.GetMapInfo(context.map) and C_Map.GetMapInfo(context.map).mapType == Enum.UIMapType.Zone then
         planning.cancelTrip()
@@ -5670,7 +6090,7 @@ end
 
 function planning.applyFocus(route,context)
     local focus=compact.focus
-    if focus and focus.anchor.map==context.map and not planning.trip and not planning.returning
+    if focus and (not focus.row.instance or (IsInGroup and IsInGroup())) and focus.anchor.map==context.map and not planning.trip and not planning.returning
         and not (route[1] and route[1].escort) and not (destination and (destination.manual or destination.transport or not (destination.row and destination.row.active)))
         and GetTime()<focus.anchor.expires then
         local spot=mapPoint(focus.spot.map,focus.spot.x,focus.spot.y,context)
@@ -5690,6 +6110,29 @@ function planning.applyFocus(route,context)
             end
         end
     end
+end
+
+function planning.attachFlight(q)
+    if not q.localFlight or q.leg or q.travelZone or q.escort then return end
+    local f=q.localFlight
+    local action=L("Полёт").." — "..(f.to.npc or L("Полётка"))
+    local coords=coordinatePair(f.from.x,f.from.y)
+    q.leg={spot=f.from,key=f.key,kind="Полёт",action=action,coords=coords,
+        cost=q.legMinutes,lines={action.."  "..coords}}
+    q.travelTarget,q.travelZone,q.travelXP=q.spot.map,action,q.xp or 0
+end
+
+function planning.flightFromPlayer(row,ctx)
+    if not ctx.point or not row.spot or row.spot.map~=ctx.map or row.escort then return end
+    local x,y=ctx.point:GetXY()
+    local origin={map=ctx.map,x=x*100,y=y*100,world=ctx.world,continent=ctx.continent}
+    local minutes,flight=planning.localCosts(ctx)(origin,row.spot)
+    if not flight then return end
+    local step={}
+    for k,v in pairs(row) do step[k]=v end
+    step.localFlight,step.legMinutes=flight,minutes
+    planning.attachFlight(step)
+    return step
 end
 
 function planning.drawGuide(context)
@@ -5737,6 +6180,8 @@ function planning.drawGuide(context)
         end
     end
     local first = route[1]
+    -- Subsequent legs start at hypothetical stops until the player selects one.
+    if first and first.localFlight then planning.attachFlight(first) end
     local key = first and (first.id .. "/" .. (first.ready and "ready" or first.active and "work" or "new"))
     if first and first.travelZone then key = key .. "/travel/" .. (first.leg and first.leg.key or "") end
     if first and first.active and not first.ready then
@@ -5769,6 +6214,11 @@ function planning.drawGuide(context)
         compact.previousGuideID = first and first.id
     end
     if planning.returning or (destination and destination.manual) or (target and target.working) then advance=false end
+    if advance and first and first.localFlight and first.leg and not planning.trip
+        and not InCombatLockdown() and not (destination and destination.waypoint and not ownsWaypoint(destination.spot)) then
+        planning.beginTrip(first)
+        return
+    end
     if advance and (not first or first.travelZone) then planning.followGuide = nil end
     if advance then
         -- Continue only after a deliberate right click on step one. Never replace
@@ -5863,7 +6313,7 @@ function planning.learnZone(map,level,seconds,gain)
 end
 function planning.tripClock(trip)
     local from=C_Map.GetBestMapForUnit("player")
-    if from and trip.step.travelTarget then
+    if from and trip.step.travelTarget and not trip.step.localFlight then
         trip.paceKey=from.."/"..trip.step.travelTarget
         trip.started=GetTime()
     end
@@ -6007,18 +6457,19 @@ local function refreshCompact()
     compact.waitingCount=#ready-#ordered
     compact.count:SetText((L("%d  /  %d к сдаче")):format(total or #rows, #ordered))
     for _,q in ipairs(ready) do if q.waitEvent then ordered[#ordered+1]=q end end
-    ready=ordered
+    ready=planning.turnInList(ordered,context)
+    compact.readyRevision=addon.travelRevision
     if arrival and arrival.waitEvent and tab=="now" then arrival=nil end
-    local offers, pins = planning.mapQuestPins(context.map, context)
+    local done, found = completeSet(), {}
+    local offers, pins = planning.mapQuestPins(context.map, context, done)
     local zone = context.map and planning.localZone(context.map)
     if zone and zone ~= context.map then
-        local zoneOffers, zonePins = planning.mapQuestPins(zone, context)
+        local zoneOffers, zonePins = planning.mapQuestPins(zone, context, done)
         for id, spot in pairs(zonePins) do pins[id] = pins[id] or spot end
         for id, spot in pairs(zoneOffers) do
             if not offers[id] then offers[id] = spot end
         end
     end
-    local done, found = completeSet(), {}
     local candidates = {}
     for _, row in ipairs(rows) do
         row.escort = planning.isEscort(row)
@@ -6034,7 +6485,7 @@ local function refreshCompact()
     end
     local full = (C_QuestLog.IsQuestLogFull and C_QuestLog.IsQuestLogFull()) or (total or #rows) >= 40
     for id, spot in pairs(offers) do
-        if not active[id] and (not done[id] or spot.dialog) then
+        if not active[id] and not done[id] then
             local row = planning.applyLiveOffer(makeQuest(id, nil, context, true), spot, context)
             prepare(row)
             found[#found + 1] = row
@@ -6050,7 +6501,7 @@ local function refreshCompact()
     sortPriority(found)
     compact.pickupHints={}
     for _,hint in ipairs(planning.nearbyHints(context,active,done)) do
-        if not offers[hint.id] and not hint.waitEvent and not hint.failed then
+        if not done[hint.id] and not offers[hint.id] and not hint.waitEvent and not hint.failed then
             found[#found+1]=hint
             if not full and hint.level>=context.level-5 and hint.level<=context.level+3
                 and (not hint.group or (IsInGroup and IsInGroup())) then
@@ -6109,7 +6560,12 @@ function planning.updateLocalRoutePosition()
         end
         if tab=="new" and not planning.trip then return end
     end
-    if (planning.trip or (tab=="now" and arrival and arrival.leg)) and not InCombatLockdown() then
+    if tab=="ready" and compact and compact:IsShown() and compact.body:IsShown() and not InCombatLockdown()
+        and compact.readyRevision~=addon.travelRevision then
+        refreshCompact()
+        return
+    end
+    if (planning.trip or tab=="ready" or (tab=="now" and arrival and arrival.leg)) and not InCombatLockdown() then
         local side=UnitFactionGroup("player")
         local changed=addon.checkTravelOptions(side=="Horde" and 2 or side=="Alliance" and 1 or 0)
         if changed and not planning.trip then refreshCompact(); return end
@@ -6137,7 +6593,8 @@ function planning.updateLocalRoutePosition()
     if not world or not previous.world then return end
     local x, y = world:GetXY()
     local fromX, fromY = previous.world:GetXY()
-    if (x - fromX)^2 + (y - fromY)^2 < 35^2 then return end
+    if (x - fromX)^2 + (y - fromY)^2 < 35^2 and not addon.routeTimesChanged then return end
+    addon.routeTimesChanged=nil
     local context = questContext(false)
     compact.routeContext = context
     offset = 0
@@ -6704,7 +7161,7 @@ local function createCompact()
         if arrival and arrival.spot and not planning.returning and not planning.trip then
             local chosen=arrival
             startNavigation(chosen,false)
-            if destination and destination.id==chosen.id then
+            if not planning.trip and destination and destination.id==chosen.id then
                 arrival,compact.detailKind=chosen,"selected"
                 drawCompact(visibleRows)
             end
@@ -6804,7 +7261,8 @@ local function createCompact()
             if not quest or addon.LinkQuest(quest, button) then return end
             GameTooltip_Hide()
             if button == "RightButton" then
-                if quest.leg then planning.beginTrip(quest)
+                if quest.turnInRow then startNavigation(quest.turnInRow,false)
+                elseif quest.leg then planning.beginTrip(quest)
                 elseif quest.travelZone then planning.openQuestMap(quest)
                 else startNavigation(quest, tab == "now" and quest.routeStep == 1) end
             else
@@ -6879,6 +7337,9 @@ local function createCompact()
         GameTooltip:AddLine(L("Стрелка исчезнет у цели. ЛКМ — скрыть раньше."), 0.83, 0.91, 0.93, true)
         if destination and not destination.manual and not planning.returning then
             GameTooltip:AddLine(L("Shift + ПКМ — искать обход"),.48,1,.76)
+            if not destination.approach and not destination.transport then
+                GameTooltip:AddLine(L(destination.longActive and "Ctrl + ПКМ — отменить обход" or "Ctrl + ПКМ — рассчитать длинный обход"),.48,1,.76,true)
+            end
             GameTooltip:AddLine(L(destination.direct and "ПКМ — вернуть маршрут" or "ПКМ — по прямой к цели"),.48,1,.76)
         end
         GameTooltip:AddLine(L("Shift + перетаскивание — переместить стрелку."), 0.85, 0.76, 0.59, true)
@@ -6915,7 +7376,15 @@ local function createCompact()
         if not destination then return end
         if button=="RightButton" and not destination.manual then
             GameTooltip_Hide()
-            if IsShiftKeyDown() and addon.BlockApproach then
+            if IsControlKeyDown() and addon.LongRoad then
+                local _,cont,world=playerLocation()
+                local state=addon.LongRoad(destination,cont,world,function(status,yards)
+                    if status=="preview" then
+                        print("FQA  "..L("Обход %d м. Ctrl + ПКМ ещё раз, чтобы начать."):format(math.ceil(yards*.9144)))
+                    else print("FQA  "..L("Связный обход не найден.")) end
+                end)
+                if state=="unavailable" then print("FQA  "..L("Связный обход не найден.")) end
+            elseif IsShiftKeyDown() and addon.BlockApproach then
                 local _,cont,world=playerLocation()
                 addon.BlockApproach(destination,cont,world)
             else
@@ -7108,8 +7577,10 @@ events:SetScript("OnUpdate", function(_, delta)
             and not IsInInstance() and not IsFalling() and not IsSwimming()
             and not (IsFlying and IsFlying()) and not (UnitInVehicle and UnitInVehicle("player")) then
             local map,continent,world,point=playerLocation()
+            planning.observeSpeed(map,continent,world,GetTime())
             addon.observeExit(map,continent,world,point,GetTime())
         else
+            planning.walkFix=nil
             addon.observeExit()
         end
         planning.updateLocalRoutePosition()
@@ -7188,8 +7659,9 @@ function planning.autoQuest(event)
         -- A single owner must choose the page even if the two toggles are split.
         if cfg("autoTurnIn") or cfg("autoAccept") then return end
     end
+    local completed=accept and completeSet()
     local function eligible(id)
-        return id and id > 0 and not (log.IsOnQuest and log.IsOnQuest(id))
+        return id and id > 0 and not planning.alreadyDone(id,completed) and not (log.IsOnQuest and log.IsOnQuest(id))
             and not (log.IsQuestTrivial and log.IsQuestTrivial(id))
     end
     if event == "GOSSIP_SHOW" and C_GossipInfo then
@@ -7241,6 +7713,13 @@ events:SetScript("OnEvent", function(_, event, item)
         planning.refreshDeath()
         C_Timer.After(0,planning.refreshDeath)
         return
+    end
+    if event=="QUEST_TURNED_IN" or event=="QUEST_REMOVED" then
+        planning.forgetQuest(event,noSecret(item),compact)
+        if planning.questOfferID==item then
+            planning.questOfferID,planning.questOfferItems=nil,nil
+            if planning.questOfferCard then planning.questOfferCard:Hide() end
+        end
     end
     if event == "QUEST_ACCEPTED" and item then
         planning.acceptedMaps[item] = C_Map.GetBestMapForUnit("player")
@@ -7407,7 +7886,7 @@ events:SetScript("OnEvent", function(_, event, item)
     if event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED" then
         if planning.trip and planning.trip.step.id == item then planning.cancelTrip() end
         if planning.mapQuest and planning.mapQuest.id == item then planning.mapQuest = nil end
-        if destination and destination.id == item and destination.row.active then
+        if destination and destination.id == item and (event=="QUEST_TURNED_IN" or destination.row.active) then
             planning.clearDestination()
         end
         planning.refreshMapPanel()

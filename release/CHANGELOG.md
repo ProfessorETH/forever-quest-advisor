@@ -1,13 +1,15 @@
-## Forever Quest Advisor 0.1.11
+## Forever Quest Advisor 0.1.12
 
-- В чате появились каналы, цитаты, уведомления и карточка диалога. Окно можно перемещать и менять в размере. Для знакомых игре классов видны цвет имени и значок.
-- Включите чат командой `/fqa chat` у обоих игроков, чтобы обмениваться стикерами и миниатюрами в личных сообщениях. Для своих изображений скачайте [конвертер](https://github.com/ProfessorETH/forever-quest-advisor/raw/v0.1.11/FQA-Image.html) и откройте его локально в браузере.
-- Гид учитывает текущую цель в бою и прогресс задания. На миникарте отображается область поиска. Расширена база дорог, добавлено запоминание пройденных подходов.
-- Если проход неизвестен, гид показывает ориентир или сторону света. Такой участок нужно пройти самостоятельно. ПКМ включает направление по прямой.
+- Во вкладке «Взять» появились метки «Данж» и «Рейд». В соло гид пропускает такие задания, пока они не готовы к сдаче.
+- Гид сравнивает опыт в минуту с учётом времени на дорогу, боёв и сдачи заданий. Близкие цели можно закончить перед возвращением в город.
+- Гид учитывает известные полётки. При ручном выборе следующего шага он сравнивает полёт и наземный путь от текущей позиции.
+- Стрелка перестраивает путь при устойчивом отклонении от дороги. Расширена база подходов и обходов.
+- В проверке 10 198 маршрутов на 51 карте для 152 не найден путь. Часть остальных заканчивается ориентиром или неполным подходом. Проходимость склонов не гарантирована.
 
 ## English
 
-- Chat now includes channels, quotes, notifications, conversation details, class colors and icons when known. Move or resize the window to suit your layout.
-- Both players can enable `/fqa chat` to exchange stickers and thumbnails in whispers. Download the [image converter](https://github.com/ProfessorETH/forever-quest-advisor/raw/v0.1.11/FQA-Image.html) and open it locally in your browser for custom thumbnails.
-- The guide follows combat targets and quest progress. The minimap shows search areas. More trails are available and the guide remembers approaches you complete.
-- When a connection is unknown, the guide shows a landmark or compass bearing. Find your way to the trail manually or right-click for a straight bearing.
+- Dungeon and raid labels appear before pickup. Solo guidance skips these quests until they are ready to turn in.
+- The guide estimates XP per minute using travel, combat and turn-in time. It can prioritize nearby objectives before returning to town.
+- Known flights are considered. Selecting a later step compares flying and walking from your current position.
+- The arrow recalculates after sustained deviations. Expanded approach and detour coverage.
+- Across 10,198 route checks on 51 maps, 152 had no path. Some others end at a landmark or partial approach. Terrain may still block a route.

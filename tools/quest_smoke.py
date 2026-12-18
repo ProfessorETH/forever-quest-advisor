@@ -69,6 +69,12 @@ local oldDB=planning.questDB
 local db={}
 assert(loadfile("QuestDB.lua"))("",db)
 planning.questDB=db.questDB
+assert(planning.instanceLabel(2768)=="Данж" and planning.instanceLabel(2865)=="Данж")
+assert(planning.instanceLabel(5721)=="Рейд" and not planning.instanceLabel(2768,1))
+for id,t in pairs(planning.questDB.instanceTags) do
+    assert(planning.questDB.quests[id][4]==1)
+    assert(planning.instanceLabel(id)==(t==81 and "Данж" or "Рейд"))
+end
 local inventory={[17197]=2,[1179]=0}
 C_Item={GetItemCount=function(item)return inventory[item] end}
 for _,id in ipairs({6962,7025}) do
@@ -107,7 +113,112 @@ print("Craft and leather errands, no bogus arrival, hand-in transition OK")
 local ctx={level=12,map=1454,world=CreateVector2D(0,0),point=CreateVector2D(0,0),continent=1}
 local function row(id,map,x,active,live)
 return {id=id,level=12,active=active,liveOffer=live,spot=mapPoint(map,x,1,ctx),minutes=3} end
+do
+ local oldProjection=C_Map.GetWorldPosFromMapPos
+ C_Map.GetWorldPosFromMapPos=function(_,p)
+  local x,y=p:GetXY()
+  return 1,CreateVector2D(-8175+(.5-y)*4600,-3668.7+(.5-x)*6900)
+ end
+ local _,here=C_Map.GetWorldPosFromMapPos(1446,CreateVector2D(.479,.252))
+ local c={level=46,map=1446,world=here,point=CreateVector2D(.479,.252),continent=1}
+ local function task(id,x,y,ready)
+  return {id=id,level=45,active=true,ready=ready,spot=mapPoint(1446,x,y,c),minutes=3}
+ end
+ local dust=task(1,51.2,27.9,true)
+ local water=task(992,39.18,29.28,false)
+ water.handIn=mapPoint(1446,51,27,c)
+ local east=task(1690,57.51,24.65,false)
+ local function plan(...) return planning.localQuests({...},c,true) end
+ local result=plan(dust,east,water)
+ assert(result[1].id==992 and result[2].id==1 and result[3].id==1690,"Tanaris backtrack")
+ assert(planning.routeAction(result[2]):find("Сдать позже") and not dust.laterTurnIn)
+ assert(plan(dust)[1].id==1)
+ assert(plan(task(2,47.95,25.2,true),water)[1].id==2)
+ assert(plan(task(3,44,27,true),water)[1].id==3)
+ dust.event={left=5}
+ assert(plan(dust,water)[1].id==1)
+ dust.event=nil
+ C_QuestLog={IsQuestLogFull=function()return true end}
+ assert(plan(dust,water)[1].id==1)
+ C_QuestLog=nil
+ C_Map.GetWorldPosFromMapPos=oldProjection
+ print("Tanaris: work before backtracking, on-path hand-ins, event and full log OK")
+end
+do
+ local prev=addon
+ local db=ForeverQuestAdvisorDB
+ ForeverQuestAdvisorDB={}
+ local function pos(x) return {map=1454,world=CreateVector2D(x,0),continent=1,x=x/50,y=0,yards=x} end
+ planning.observeSpeed(1454,1,pos(0).world,1)
+ planning.observeSpeed(1454,1,pos(10).world,2)
+ planning.observeSpeed(1454,1,pos(2000).world,3)
+ assert(ForeverQuestAdvisorDB.walkSpeeds[1454]==10)
+ addon={RouteYards=function(a,b) return planning.travelMinutes(a,b)*540 end}
+ local travel=planning.localCosts(ctx)
+ assert(math.abs(travel(pos(0),pos(600))-1)<.001)
+ local start=pos(0)
+ local slow={id=2605,active=true,spot=pos(150),level=12,minutes=2,xp=100}
+ slow.spot.npcID,slow.spot.itemGoal,slow.spot.need,slow.spot.done=5481,true,1,0
+ local fast={id=2,active=true,spot=pos(160),level=12,minutes=2,xp=4000}
+ local q={slow,fast}
+ planning.optimizeLocal(q,start,travel,ctx)
+ assert(q[1]==fast and slow.workMinutes>=3.2 and fast.planRate>0)
+ local reference=slow.workMinutes
+ slow.spot.lootKey="2605:8428:5481"
+ ForeverQuestAdvisorDB.lootCounts={["2605:8428:5481"]={0,24}}
+ planning.optimizeLocal(q,start,travel,ctx)
+ assert(slow.workMinutes>reference and slow.workMinutes<math.huge)
+ slow.spot.measured,slow.spot.yards=true,60
+ planning.guideID=2605
+ local pinned={slow,fast}
+ planning.optimizeLocal(pinned,start,travel,ctx)
+ assert(pinned[1]==slow)
+ planning.guideID=nil
+ slow.spot.yards=150
+ local hub=pos(1000)
+ slow.handIn,fast.handIn=hub,hub
+ local before=fast.planRate
+ planning.optimizeLocal(q,start,travel,ctx)
+ assert(fast.planRate<before)
+ local flight={from=pos(50),to=pos(2900),minutes=1.5}
+ addon.LocalFlights=function()return {flight} end
+ local function coordinatePair() return "0 / 0" end
+"""+part("function planning.attachFlight","function planning.drawGuide")+"""
+ local future={spot=pos(3000),localFlight={}}
+ local choice=planning.flightFromPlayer(future,ctx)
+ assert(choice and choice.leg.spot==flight.from and not future.leg)
+ future.spot=pos(200)
+ assert(not planning.flightFromPlayer(future,ctx))
+ local air=planning.localCosts(ctx)
+ local m,f=air(start,pos(3000))
+ assert(f==flight and math.abs(m-1.75)<.001)
+ assert(not select(2,air(start,pos(200))))
+ local many,seen={},{}
+ for i=1,40 do
+    many[i]={id=i,active=true,level=12,spot=pos(i*45),minutes=5,xp=100*i,handIn=hub}
+ end
+ planning.optimizeLocal(many,start,travel,ctx)
+ for i,q in ipairs(many) do
+    assert(q.routeStep==i and not seen[q.id] and q.etaMinutes>0 and q.routeRate>0)
+    seen[q.id]=true
+ end
+ assert(many[1].planRate>0)
+ addon,ForeverQuestAdvisorDB=prev,db
+ planning.walkFix=nil
+ print("Zone speed, teleport guard, XP order, shared turn-in, gland and taxi time OK")
+end
 local rows={row(1,1420,1,true),row(2,1411,35,true),row(3,1411,2,false,false),row(4,1411,1,false,true)}
+do
+ local dungeon=row(2768,1411,1,true)
+ dungeon.instance,dungeon.group="Данж",true
+ assert(#planning.localQuests({dungeon},ctx,true)==0)
+ assert(#planning.localQuests({dungeon},ctx,false)==1)
+ IsInGroup=function() return true end
+ assert(#planning.localQuests({dungeon},ctx,true)==1)
+ IsInGroup=nil
+ dungeon.ready=true
+ assert(#planning.localQuests({dungeon},ctx,true)==1)
+end
 local escort=row(5,1411,45,true)
 escort.pending={"Сопроводите пленника"}
 C_QuestLog={GetLogIndexForQuestID=function() return 0 end}
@@ -476,12 +587,74 @@ for _,target in ipairs({1424,1416}) do
     assert(leg(1454,target).kind=="Дирижабль")
 end
 assert(leg(1454,1446).kind=="Полёт")
+do
+ local temple={id=3380,ready=true,active=true,spot={map=1446,x=52.7,y=45.9,npc="Марвон Клепальщик",yards=11000}}
+ local localQuest={id=2,ready=true,spot={map=1454,yards=45}}
+ local holiday={id=3,ready=true,waitEvent={},spot=temple.spot}
+ local list=planning.turnInList({temple,holiday,localQuest},ctx)
+ assert(list[1]==localQuest and list[3]==holiday)
+ local step=list[2]
+ assert(step.turnInRow==temple and step.leg.kind=="Полёт" and step.leg.spot.map==1454)
+ assert(step.travelTarget==1446 and not temple.leg and step.turnInLabel:find("Полёт"))
+ local batch=planning.turnInList({temple,{id=4,ready=true,spot=temple.spot}},ctx)
+ assert(batch[1].turnInLabel:find("(2)",1,true) and batch[2].leg==batch[1].leg)
+ local saved=ForeverQuestAdvisorDB.travelFlights
+ ForeverQuestAdvisorDB.travelFlights={}
+ cache=nil
+ local maybe=planning.turnInStep(temple,ctx)
+ assert(maybe.leg.kind=="Проверь рейс",maybe.leg.kind)
+ ForeverQuestAdvisorDB.travelFlights={[1454]={[1446]=false}}
+ cache=nil
+ local blocked=planning.turnInStep(temple,ctx)
+ assert(blocked.leg.kind~="Полёт" and blocked.leg.kind~="Проверь рейс")
+ ForeverQuestAdvisorDB.travelFlights=saved
+ cache=nil
+ local oldList=C_TaxiMap.GetTaxiNodesForMap
+ C_TaxiMap.GetTaxiNodesForMap=function(id)
+    local list=oldList(id)
+    if list[1] then list[1].isUndiscovered=nil end
+    return list
+ end
+ assert(planning.turnInStep(temple,ctx).leg.kind=="Полёт")
+ C_TaxiMap.GetTaxiNodesForMap=oldList
+ cache=nil
+ local oldNav=startNavigation
+ local finish
+ startNavigation=function(row) finish=row end
+ planning.trip={step=step}
+ planning.tripRoute(ctx)
+ assert(destination.transport and destination.spot.map==1454)
+ ctx.map=1446
+ planning.tripRoute(ctx)
+ assert(finish==temple and not planning.trip and not planning.turnInStep(temple,ctx))
+ startNavigation=oldNav
+ ctx.map=1454
+ local oldTaxi,oldTime,oldWorld=UnitOnTaxi,GetTime,ctx.world
+ local clock,aboard=10,false
+ GetTime=function()return clock end
+ UnitOnTaxi=function()return aboard end
+ local f={from=mapPoint(1454,45,63,ctx),to=mapPoint(1454,50,45,ctx),key="7/8"}
+ local localStep={id=55,localFlight=f,travelTarget=1454,leg={spot=f.from,key=f.key,kind="Полёт"}}
+ planning.trip={step=localStep}
+ startNavigation=function(row)finish=row end
+ planning.tripRoute(ctx)
+ assert(planning.trip and destination.spot==f.from)
+ aboard=true
+ planning.tripRoute(ctx)
+ assert(not destination)
+ clock,aboard,ctx.world,ctx.continent=70,false,f.to.world,f.to.continent
+ planning.tripRoute(ctx)
+ assert(not planning.trip and finish==localStep and not finish.localFlight)
+ assert(ForeverQuestAdvisorDB.flightTimes["7/8"]==1)
+ startNavigation,UnitOnTaxi,GetTime,ctx.world=oldNav,oldTaxi,oldTime,oldWorld
+ print("Orgrimmar turn-ins: local first, taxi to Tanaris, selected NPC after landing OK")
+end
 assert(leg(1446,2548).kind=="Корабль")
 print("Undercity to Booty Bay, hearth cooldown, bind, reagents and portals OK")
 
 """)
 print("Local guide, travel, live offers, progress OK")
-lua.execute(part("function planning.autoQuest","events:SetScript(\"OnEvent\"")+"""
+lua.execute(part("function planning.recordTurnIn","local function loadProviders")+part("function planning.autoQuest","events:SetScript(\"OnEvent\"")+"""
 local calls={}
 local function record(k) calls[#calls+1]=k end
 local function expect(event, expected)
@@ -516,6 +689,11 @@ ForeverQuestAdvisorDB.autoAccept=true
 expect("QUEST_DETAIL","accept")
 expect("GOSSIP_SHOW","take2")
 expect("QUEST_GREETING","take2")
+planning.recordTurnIn(2)
+expect("QUEST_DETAIL")
+expect("GOSSIP_SHOW")
+expect("QUEST_GREETING")
+ForeverQuestAdvisorDB.turnedIn={}
 full=true
 expect("QUEST_DETAIL")
 expect("QUEST_GREETING")
@@ -905,6 +1083,16 @@ natural=planning.objectiveLocations(3128,{})
 assert(natural[1].npcID==5304 and natural[1].farmItem==9592)
 journal[4].finished=true
 assert(#planning.objectiveLocations(3128,{})==0)
+journal={{type="monster",numRequired=10,numFulfilled=9,text="Shaman"}}
+local east,south=false,false
+for _,p in ipairs(planning.objectiveLocations(2980,{})) do
+ assert(p.npcID==5236 and p.map==1444)
+ east=east or p.x>=63
+ south=south or p.y>=72
+end
+assert(east and south)
+journal[1].numFulfilled=10
+assert(#planning.objectiveLocations(2980,{})==0)
 journal={{type="item",itemID=9463,numRequired=12,numFulfilled=0,text="Cobalt"},{type="item",itemID=9466,numRequired=1,finished=true}}
 local function dig()
     return planning.objectiveLocations(2987,{map=1444})
@@ -1001,7 +1189,10 @@ local C_GossipInfo={GetAvailableQuests=function() return {{questID=7,title="Pira
 local function GetNumAvailableQuests() return 1 end
 local function GetAvailableQuestInfo() return false,nil,nil,nil,8 end
 local function GetQuestID() return 9 end
-""" + part("planning.npcOffers = {}", "local function scanNearby") + """
+local ForeverQuestAdvisorDB={}
+local finished={}
+C_QuestLog.GetAllCompletedQuestIDs=function()return finished end
+""" + part("function planning.recordTurnIn", "local function loadProviders") + part("planning.npcOffers = {}", "local function scanNearby") + """
 local ctx={map=1434,world=true,level=43}
 local hints=planning.nearbyHints(ctx,{},{})
 assert(#hints==1 and hints[1].nearbyHint and not hints[1].liveOffer)
@@ -1016,6 +1207,50 @@ planning.captureOffers("QUEST_GREETING")
 planning.captureOffers("QUEST_DETAIL")
 offers=planning.mapQuestPins(1434,ctx)
 assert(not offers[7] and offers[8] and offers[9])
+planning.npcOffers[2863]={map=1434,x=26,y=70,at=now}
+assert(planning.mapQuestPins(1434,ctx)[2863])
+finished={2863}
+assert(not planning.mapQuestPins(1434,ctx)[2863])
+finished={}
+assert(completeSet()[2863])
+ForeverQuestAdvisorDB={}
+C_QuestLog.IsQuestFlaggedCompleted=function(id)return id==2863 end
+assert(planning.alreadyDone(2863))
+C_QuestLog.IsQuestFlaggedCompleted=nil
+ForeverQuestAdvisorDB={}
+planning.recordTurnIn(8)
+assert(not completeSet()[2863])
+planning.recordTurnIn(2863)
+offers=planning.mapQuestPins(1434,ctx)
+assert(completeSet()[2863] and not offers[2863] and not offers[8] and offers[9])
+planning.captureOffers("QUEST_GREETING")
+assert(not planning.mapQuestPins(1434,ctx)[8])
+C_QuestLog.GetQuestsOnMap=function()return {
+ {questID=8,x=.25,y=.7,isQuestStart=true},
+ {questID=10,x=.24,y=.72,isQuestStart=true},
+ {questID=11,x=.24,y=.73,isQuestStart=false}} end
+C_QuestLog.IsQuestFlaggedCompleted=function(id)return id==10 end
+local starts,progress=planning.mapQuestPins(1434,ctx)
+assert(not starts[8] and not starts[10] and progress[11])
+C_QuestLog.GetQuestsOnMap=nil
+C_QuestLog.IsQuestFlaggedCompleted=nil
+ForeverQuestAdvisorDB={alphaTurnedIn=true}
+assert(completeSet()[2863] and not completeSet()[8])
+local one,two={id=21},{id=22}
+local tracker={savedTabs={now={one,two},ready={two},new={one,two}},routeCandidates={one,two},focus={row=one}}
+planning.atlasActiveSnapshot={one,two}
+planning.currentWork={id=21}
+planning.forgetQuest("QUEST_REMOVED",21,tracker)
+assert(not completeSet()[21] and not tracker.focus and not planning.currentWork)
+assert(#tracker.savedTabs.now==1 and tracker.savedTabs.now[1]==two)
+planning.forgetQuest("QUEST_TURNED_IN",22,tracker)
+planning.forgetQuest("QUEST_REMOVED",22,tracker)
+assert(#tracker.routeCandidates==0 and #tracker.savedTabs.new==0 and #tracker.savedTabs.ready==0)
+assert(#planning.atlasActiveSnapshot==0)
+local saved=ForeverQuestAdvisorDB.turnedIn
+ForeverQuestAdvisorDB={turnedIn=saved}
+assert(completeSet()[22] and not completeSet()[21])
+print("Completed quests, combat cache, abandonment, reload and Alpha migration OK")
 now=185
 assert(not next((planning.mapQuestPins(1434,ctx))))
 print("NPC offers, map isolation, expiry and nearby hints OK")
@@ -1167,7 +1402,10 @@ local function questInstructions(row)
  return {"Цель","Цель"}
 end
 planning.priorityEvidence=noop
-"""+part("local function questInstructions(row)","function planning.questStory").replace("local function questInstructions(row)","function instructions(row)")+part("function planning.hideQuestTip","function planning.trackerDifficulty")+"""
+local escortDB={}
+assert(loadfile("QuestDB.lua"))("",escortDB)
+planning.questDB=escortDB.questDB
+"""+part("-- Escort starts can","function planning.questStory").replace("local function questInstructions(row)","function instructions(row)")+part("function planning.hideQuestTip","function planning.trackerDifficulty")+"""
 local owner=widget()
 showQuestTooltip(owner,{title="Чары Мок'тардина",ready=true,priorityReason="Отложить",spot={map=1,x=32.1,y=29.2,npc="Провозвестник"}})
 local function visible()
@@ -1176,6 +1414,20 @@ local function visible()
  return table.concat(out," ")
 end
 local v=visible()
+showQuestTooltip(owner,{id=2768,title="Test",instance="Данж",liveOffer=true,spot={map=1444,x=53,y=55}})
+assert(visible():find("Данж"))
+local chicken={id=2766,title="ККХ",active=true,ready=true,spot={map=1444,x=53.4,y=55.7,npc="Робот"}}
+local steps=instructions(chicken)
+assert(steps[2]:find("между пещерами") and steps[3]:find("смени слой"))
+showQuestTooltip(owner,chicken)
+assert(visible():find("между пещерами") and visible():find("сопровождают"))
+for _,id in ipairs({351,485,4243}) do assert(planning.escortMeeting({id=id,ready=true,spot={}})) end
+for _,id in ipairs({2767,648,836,4245,94556,2742}) do
+ assert(planning.escortMeeting({id=id,spot={}}))
+ assert(not planning.escortMeeting({id=id,active=true,spot={}}))
+ assert(not planning.escortMeeting({id=id,ready=true,spot={}}))
+end
+assert(not planning.escortMeeting({id=2766,ready=true,spot={npcID=7406}}))
 assert(v:find("Готово к сдаче") and not v:find("Отложить"))
 assert(select(2,v:gsub("Провозвестник",""))==1 and select(2,v:gsub("32,1 / 29,2",""))==1)
 showQuestTooltip(owner,{title="Test",active=true})
@@ -1225,7 +1477,8 @@ lua.execute("""
 local planning={}
 local function L(k)return k end
 local function mapPoint(map,x,y) return {map=map,x=x,y=y} end
-"""+part("planning.winter={","local function makeQuest(")+part("local function available(id, active, done, context)","    local guide = planning.questGuides[id]")+"""
+local C_QuestLog={}
+"""+part("function planning.recordTurnIn","local function loadProviders")+part("planning.winter={","local function makeQuest(")+part("local function available(id, active, done, context)","    local guide = planning.questGuides[id]")+"""
 end
 assert(planning.winterLevel(6962,60,44)==44 and planning.winterLevel(123,60,44)==60)
 assert(planning.winterLevel(8746,60,20)==40)
@@ -1622,6 +1875,7 @@ for _,lang in ipairs({"ruRU","enUS","deDE"}) do
     for _,value in ipairs({"4/14","8/16","3/11","3/14","1/7","Classic 60%"}) do assert(text:find(value,1,true),text) end
     assert(not loot.rate(loot.find(2862,9237,5249)):find("60%%"))
 end
+assert(loot.rate(loot.find(2605,8428,5481),2605,8428):find("1/12",1,true))
 assert(not loot.rate({1,1,1,0}):find("100%%"))
 obj.itemID=123
 assert(not loot.story(row))
